@@ -22,6 +22,26 @@ public final class NativeRoutingSafetyTest {
         check(NativeRoutingSafety.held(1,1,1,30000));
         check(!NativeRoutingSafety.held(0,1,1,30000));
         check(!NativeRoutingSafety.held(1,1,30000,30000));
-        System.out.println("Bounded bootstrap retry and isolation safety PASS");
+        long[] partial={0,20,-1};
+        check(NativeRoutingSafety.internetReady(3,partial));
+        check(NativeRoutingSafety.homeUnavailable(3,partial));
+        check(NativeRoutingSafety.peerTrafficAllowed(0,3,partial));
+        check(NativeRoutingSafety.peerTrafficAllowed(1,3,partial));
+        check(!NativeRoutingSafety.peerTrafficAllowed(2,3,partial));
+        check(!NativeRoutingSafety.peerTrafficAllowed(-1,3,partial));
+        check(!NativeRoutingSafety.peerTrafficAllowed(3,3,partial));
+        check(!NativeRoutingSafety.homeUnavailable(2,partial));
+        check(!NativeRoutingSafety.peerTrafficAllowed(2,2,partial));
+        check(!NativeRoutingSafety.internetReady(3,new long[]{-1,0,0}));
+        check(!NativeRoutingSafety.peerTrafficAllowed(2,3,new long[]{0,-1,0}));
+        check(!NativeRoutingSafety.internetReady(1,new long[]{0,0,0}));
+        check(!NativeRoutingSafety.internetReady(3,null));
+        check(!NativeRoutingSafety.internetReady(3,new long[]{0,0}));
+        partial[2]=0;
+        check(!NativeRoutingSafety.homeUnavailable(3,partial));
+        check(NativeRoutingSafety.peerTrafficAllowed(2,3,partial));
+        partial[2]=-1;
+        check(!NativeRoutingSafety.peerTrafficAllowed(2,3,partial));
+        System.out.println("Bounded bootstrap retry, isolation and Home degradation safety PASS");
     }
 }
