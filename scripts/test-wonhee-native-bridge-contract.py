@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(173)' in gradle
+assert 'versionCode.set(174)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.27.1-protection-modes')" in gradle
+assert "versionName.set('0.27.2-peer-diagnostics')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -404,3 +404,14 @@ assert '.remove(KEY).remove(BOOT).putString(RECEIPT,receipt)' in egress
 assert 'Explicit offline recovery: prior filter ' in egress and 'Explicit Stop: owned rules absent after cleanup' in egress
 assert 'terminal DROP packets=' in egress_runtime and 'p.mode==NativeEgressGuardPlan.STRICT_IP' in egress_runtime
 assert 'counters=runtime.counters(p);runtime.verify(p)' in egress
+
+# 0.27.2: report every peer at initial timeout; no change to the all-peer gate.
+assert 'evidence.append(NativePeerProfiles.SLOTS[i])' in app_routing
+assert 'evidence.append("unverified")' in app_routing
+assert 'evidence.append("verified (")' in app_routing
+assert 'peerEvidence=evidence.toString()' in app_routing
+assert '"PEER_HANDSHAKE_TIMEOUT".equals(why)?"; peers: "+peerEvidence' in app_routing
+assert app_routing.index('if(ready())break;', app_routing.index('stage="handshakes";')) < app_routing.index('tun=builder.establish()')
+assert 'return missing==null;' in app_routing
+assert 'Overrides apply only to hostname profiles' in ui_activity
+assert 'state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")' in ui_activity
