@@ -25,7 +25,7 @@ public final class NativeAppRoutingService extends VpnService {
     private final java.util.concurrent.atomic.AtomicInteger roleRecoveryRequest=new java.util.concurrent.atomic.AtomicInteger(-1);
     private final NativeRecoveryPlan.RoleRetry[] roleRetry={new NativeRecoveryPlan.RoleRetry(),new NativeRecoveryPlan.RoleRetry(),new NativeRecoveryPlan.RoleRetry()};
     private final long[] roleRestarts=new long[3],roleRecovered=new long[3];
-    private long expectedProtected;
+    private long expectedProtected,homeGraceUntil;
     private boolean roleReady(int role){
         return NativeRoutingSafety.verifiedRole(role,count,peerAge)&&handles[role]>0&&!roleRetry[role].pending;
     }
@@ -248,11 +248,11 @@ public final class NativeAppRoutingService extends VpnService {
         if(best==null){Network active=cm().getActiveNetwork();if(usable(active))best=active;}
         return networks.get(NativeUnderlayPolicy.pick(networkPreference,id(underlay),id(best),candidates));
     }
-    private Network migrationCandidate(){
+    private Network migrationCandidate(boolean peerReady){
         if(!guardedSession())return preferredNetwork();
         // Do not follow Android's best-network score off a still-working link
         // merely because the direct validation probes are blocked.
-        if(NativeUnderlayPolicy.retainUnvalidated(networkPreference,true,eligibleLink(underlay),usable(underlay),true))return underlay;
+        if(NativeUnderlayPolicy.retainUnvalidated(networkPreference,true,eligibleLink(underlay),usable(underlay),peerReady))return underlay;
         // Explicit Wi-Fi/cellular preferences may trial an attached but
         // unvalidated candidate. A failed authenticated trial is cooled down.
         if(networkPreference==NativeUnderlayPolicy.WIFI_FIRST||networkPreference==NativeUnderlayPolicy.CELL_FIRST)
@@ -330,6 +330,7 @@ public final class NativeAppRoutingService extends VpnService {
             +" physical callback="+callbacksRegistered+" system best callback="+bestRegistered
             +" last verified underlay="+lastVerifiedUnderlay
             +" Android validation losses="+validationLosses+" peer evidence="+peerEvidence
+            +" health classification="+NativeUnderlayPolicy.healthLabel(eligibleLink(underlay),usable(underlay),NativeRoutingSafety.anyInternetReady(count,peerAge)&&protectedSockets(),guardedSession())
             +" candidate cooldowns="+underlayCooldown.size()+" trial="+trialStatus;
     }
     private boolean captureIntact(){return tun!=null&&ownNetwork()&&VpnService.prepare(this)==null;}
@@ -371,6 +372,7 @@ public final class NativeAppRoutingService extends VpnService {
         if(!physical(underlay))throw new NativePeerProfiles.Rejected("PHYSICAL_UNDERLAY_LOST");
         if(sessionConfigs==null)throw new NativePeerProfiles.Rejected("SESSION_CONFIG_MISSING");
         count=sessionConfigs.length;
+        homeGraceUntil=0;
         for(NativeRecoveryPlan.RoleRetry r:roleRetry)r.reset();
         expectedProtected=2L*count;
         if(!RootlessNativeBridge.setVpnService(this))throw new NativePeerProfiles.Rejected("JNI_SERVICE_REGISTRATION_FAILED");registered=true;
@@ -410,7 +412,10 @@ public final class NativeAppRoutingService extends VpnService {
     private void advanceRoleRecovery(long now)throws Exception{
         for(int role=0;role<count;role++){
             NativeRecoveryPlan.RoleRetry r=roleRetry[role];
-            if(!r.pending&&peerAge[role]<0)beginRoleRecovery(role,now);
+            if(!r.pending&&peerAge[role]<0){
+                if(role==2&&handles[role]>0&&now<homeGraceUntil)continue;
+                beginRoleRecovery(role,now);
+            }
             if(!r.pending)continue;
             if(handles[role]>0&&NativeRoutingSafety.verifiedRole(role,count,peerAge)){
                 if(role<2&&(dnsStrategy!=NativeAppRoutingPolicy.DNS_GLOBAL||role==dnsRole)){
@@ -484,8 +489,9 @@ public final class NativeAppRoutingService extends VpnService {
                 while(!stopping&&!guardTest){
                     if(!captureIntact()||!dnsOff()||!sessionUsable(next)||!protectedSockets()||(egressGuard!=null&&egressGuard.failed()))throw new IllegalStateException();
                     discardCaptured();
-                    if(ready())break;
-                    if(SystemClock.elapsedRealtime()>=deadline){if(internetReady())break;throw new IllegalStateException();}
+                    // Optional LAN peer must not consume the whole cellular trial.
+                    if(ready()||internetReady())break;
+                    if(SystemClock.elapsedRealtime()>=deadline)throw new IllegalStateException();
                     Thread.sleep(100);
                 }
                 ready(); // Refresh every peer; optional Home may remain held.
@@ -493,6 +499,7 @@ public final class NativeAppRoutingService extends VpnService {
                 discardCaptured();
                 ledger.entries.clear();
                 newRelay();
+                homeGraceUntil=homeUnavailable()?SystemClock.elapsedRealtime()+60000L:0;
                 recoverySuccess++;
                 if(recoveryFrom!=null&&!recoveryFrom.equals(next))networkMigrations++;
                 lastRecoveryMs=SystemClock.elapsedRealtime()-recoveryStarted;
@@ -660,22 +667,23 @@ public final class NativeAppRoutingService extends VpnService {
                     if(!captureIntact()){stage="vpn-capture-lost";throw new IllegalStateException();}
                     boolean androidValidated=usable(underlay);
                     ready();
-                    boolean peerReady=protectedSockets()&&internetReady();
+                    boolean socketProof=protectedSockets();
+                    boolean peerReady=socketProof&&NativeRoutingSafety.anyInternetReady(count,peerAge);
                     if(androidValidated!=lastAndroidValidated){
                         if(!androidValidated){validationLosses++;validationProbePending=guardedSession();}
                         Log.i(TAG,"UNDERLAY VALIDATION — "+(androidValidated?"Android validated":"Android validation lost")
-                            +"; link eligible="+eligibleLink(underlay)+"; recent peer proof="+peerReady);
+                            +"; link eligible="+eligibleLink(underlay)+"; recent peer proof="+peerReady+"; guard verified="+guardedSession());
                         lastAndroidValidated=androidValidated;
                     }
                     if(!sessionUsable(underlay))reason="physical-underlay-lost";
-                    else if(!protectedSockets()||(!internetReady()&&(!autoRecovery||!NativeRoutingSafety.anyInternetReady(count,peerAge))))reason="peer-health";
-                    else if(autoRecovery){
-                        Network candidate=migrationCandidate();
+                    else if(!socketProof||(!internetReady()&&(!autoRecovery||!peerReady)))reason="peer-health";
+                    else if(autoRecovery&&internetReady()&&!roleRetry[0].pending&&!roleRetry[1].pending){
+                        Network candidate=migrationCandidate(peerReady);
                         NetworkCapabilities target=candidate==null?null:cm().getNetworkCapabilities(candidate);
                         boolean targetWifi=target!=null&&target.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
                         long settle=NativeUnderlayPolicy.migrationSettle(validationRelayReady(now),androidValidated,targetWifi,usable(candidate));
                         if(migration.due(id(underlay),id(candidate),now,settle)){reason="preferred-network-migration";requestedMigration=candidate;}
-                    }
+                    }else migration.reset();
                     nextHealth=now+1000;
                 }
                 if(guardTest){stage="controlled-guard-test";throw new IllegalStateException();}
@@ -707,7 +715,7 @@ public final class NativeAppRoutingService extends VpnService {
                     if(roleRetry[roleRequest].pending&&!roleRetry[roleRequest].canAttempt()&&handles[roleRequest]==0)roleRetry[roleRequest].reset();
                     beginRoleRecovery(roleRequest,now);
                 }
-                if(autoRecovery&&now>=nextHealth-1000&&sessionUsable(underlay)&&protectedSockets())advanceRoleRecovery(now);
+                if(autoRecovery&&sessionUsable(underlay)&&protectedSockets())advanceRoleRecovery(now);
                 // Diagnostic only: a resolver outage must not be mistaken for
                 // physical link loss. Probe fixed example.com inside active
                 // encrypted relays only, never a held exit or direct underlay.

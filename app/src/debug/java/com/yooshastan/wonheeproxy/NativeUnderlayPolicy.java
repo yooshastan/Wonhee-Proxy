@@ -17,6 +17,13 @@ final class NativeUnderlayPolicy {
     static boolean retainUnvalidated(int mode,boolean guarded,boolean physicalEligible,boolean validated,boolean peerReady){
         return guarded&&physicalEligible&&!validated&&peerReady&&(mode==SYSTEM||mode==STICKY);
     }
+    // Diagnostic only: no synthetic validation and no permission grants.
+    static String healthLabel(boolean eligible,boolean validated,boolean peerProof,boolean guardVerified){
+        if(!eligible)return "physical link unavailable";
+        if(!peerProof)return validated?"Android validated; tunnel proof missing":"Android unvalidated; tunnel proof missing";
+        return (validated?"Android validated":"Android unvalidated; authenticated exit available")
+            +(guardVerified?"; root guard verified":"; root guard not verified");
+    }
     static boolean trialAllowed(long now,long cooldownUntil){return now>=cooldownUntil;}
     // A scheduled migration must try its selected target, not re-read the
     // Android score after closing the current peer sessions. On failure prefer

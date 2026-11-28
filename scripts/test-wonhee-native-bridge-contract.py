@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(179)' in gradle
+assert 'versionCode.set(180)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.28.0-independent-recovery')" in gradle
+assert "versionName.set('0.28.1-validation-stability')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -306,7 +306,7 @@ assert 'private Network preferredNetwork(){return pickNetwork(false,false);}' in
 assert 'NativeUnderlayPolicy.sessionCandidate(eligibleLink(n),usable(n),guardedSession())' in app_routing
 assert 'NET_CAPABILITY_CAPTIVE_PORTAL' in app_routing
 assert 'if(!sessionUsable(underlay))reason="physical-underlay-lost"' in app_routing
-assert 'else if(!peerReady)reason="peer-health"' in app_routing
+assert 'else if(!socketProof||(!internetReady()&&(!autoRecovery||!peerReady)))reason="peer-health"' in app_routing
 assert 'NativeUnderlayPolicy.retainUnvalidated' in app_routing and 'Network next=recoveryCandidate(attempt)' in app_routing
 assert 'FAILED_TRIAL_COOLDOWN_MS' in app_routing and 'UNDERLAY TRIAL — ' in app_routing
 assert 'if(!captureIntact()||!dnsOff()||!sessionUsable(next)||!protectedSockets()' in app_routing
@@ -418,7 +418,7 @@ assert 'state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")' in ui
 
 # 0.27.3: require both Internet peers and deny unverified Home traffic.
 assert 'if(internetReady())break; // Home stays captured' in app_routing
-assert 'boolean peerReady=protectedSockets()&&internetReady()' in app_routing
+assert 'boolean peerReady=socketProof&&NativeRoutingSafety.anyInternetReady(count,peerAge)' in app_routing
 assert app_routing.index('roleReady(role)') < app_routing.index('RootlessNativeBridge.injectPacket(handles[role],translated)')
 assert app_routing.index('roleReady(i)') < app_routing.index('ledger.reply(key,i,now)')
 assert 'if(homeUnavailable())ledger.entries.entrySet().removeIf' in app_routing
@@ -447,3 +447,9 @@ assert "expectedProtected+=2" in app_routing and "p[0]==expectedProtected&&p[1]=
 assert "ledger.entries.entrySet().removeIf(e->e.getValue().role==role)" in app_routing
 assert "dnsLedger.entries.entrySet().removeIf(e->e.getValue().role==role)" in app_routing
 assert "NativeRoutingSafety.anyInternetReady(count,peerAge)" in app_routing
+
+# Optional Home cannot consume the full physical migration trial; both public exits still gate initial/full recovery.
+assert "if(ready()||internetReady())break;" in app_routing
+assert "homeGraceUntil=homeUnavailable()?SystemClock.elapsedRealtime()+60000L:0" in app_routing
+assert "internetReady()&&!roleRetry[0].pending&&!roleRetry[1].pending" in app_routing
+assert "NativeUnderlayPolicy.healthLabel" in app_routing
