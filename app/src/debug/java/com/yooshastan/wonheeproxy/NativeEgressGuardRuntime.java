@@ -24,6 +24,7 @@ final class NativeEgressGuardRuntime {
     }
     private static final class Snapshot {
         boolean chain,anchor,first;
+        final List<String> preceding=new ArrayList<>();
         final List<String> rules=new ArrayList<>();
     }
     private Snapshot inspect(OwnedPlan p,int f,boolean full)throws Exception{
@@ -36,6 +37,7 @@ final class NativeEgressGuardRuntime {
                     if(state.anchor)throw new IllegalStateException("EGRESS_DUPLICATE_ANCHOR");
                     state.anchor=true;state.first=!sawOutput;
                 }else if(line.contains(chain)||line.contains(tag))throw new IllegalStateException("EGRESS_FOREIGN_REFERENCE");
+                if(!state.anchor)state.preceding.add(line);
                 sawOutput=true;continue;
             }
             if(line.equals("-N "+chain)){if(state.chain)throw new IllegalStateException("EGRESS_DUPLICATE_CHAIN");state.chain=true;continue;}
@@ -119,6 +121,40 @@ final class NativeEgressGuardRuntime {
     }
     void verify(OwnedPlan p)throws Exception{
         for(int f:p.families())inspect(p,f,true);
+    }
+    // Only the observed AFWall displacement is repairable. No missing,
+    // altered, duplicate or foreign rule/anchor may be reconstructed here.
+    private List<Integer> displacedByAfwall(NativeEgressGuardPlan p)throws Exception{
+        List<Integer> moved=new ArrayList<>();
+        for(int f:p.families()){
+            Snapshot s=inspect(p,f,false);
+            if(!s.chain||!s.anchor||!s.rules.equals(p.rules(f)))
+                throw new IllegalStateException("EGRESS_REPAIR_INCOMPLETE");
+            if(!s.first){
+                if(!s.preceding.equals(Collections.singletonList("-A OUTPUT -j afwall")))
+                    throw new IllegalStateException("EGRESS_REPAIR_FOREIGN_PREDECESSOR");
+                moved.add(f);
+            }
+        }
+        if(p.validationPlan()!=null)verify(p.validationPlan());
+        return moved;
+    }
+    boolean repairAfwallDisplacement(NativeEgressGuardPlan p)throws Exception{
+        List<Integer> moved=displacedByAfwall(p);
+        if(moved.isEmpty())return false;
+        // Recheck all families before any mutation. Restore uses a single
+        // no-flush commit per family, with exact deletion and insertion of
+        // only our own anchor. Never fall back to sequential delete/insert.
+        if(!moved.equals(displacedByAfwall(p)))throw new IllegalStateException("EGRESS_REPAIR_RACE");
+        for(int f:moved){
+            String anchor=p.anchor(f);
+            String command="printf '%s\\n' '*filter' '-D OUTPUT "+anchor+"' '-I OUTPUT 1 "+anchor+"' 'COMMIT' | "
+                +(f==4?"iptables-restore":"ip6tables-restore")+" -w 3 --noflush";
+            checked(command);
+        }
+        verify(p);
+        if(p.validationPlan()!=null)verify(p.validationPlan());
+        return true;
     }
     void remove(OwnedPlan p)throws Exception{
         // Refuse foreign or duplicate objects in all owned families before mutation.

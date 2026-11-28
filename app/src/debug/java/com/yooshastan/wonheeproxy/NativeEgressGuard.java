@@ -19,6 +19,8 @@ final class NativeEgressGuard {
     private volatile String status="Not installed";
     private volatile boolean failed,closing;
     private final NativeGuardProof proof=new NativeGuardProof();
+    private int anchorRepairs;
+    private static final int MAX_ANCHOR_REPAIRS=2;
     NativeEgressGuard(Context context){
         this.context=context.getApplicationContext();
         RootShell shell=new RootShell(this.context);
@@ -90,7 +92,7 @@ final class NativeEgressGuard {
             try{result+=" · "+runtime.validationCounters(plan.validationPlan());}
             catch(Exception e){result+=" · NAT counters unavailable";}
         }else result+=" · NAT redirect off";
-        return result;
+        return result+" · AFWall anchor repairs="+anchorRepairs;
     }
     private void verifyAndPublish()throws Exception{
         // Age is measured from the beginning, not end, of the audit.
@@ -105,9 +107,31 @@ final class NativeEgressGuard {
             try{
                 verifyAndPublish();
             }catch(Exception error){
+                proof.clear();
+                status="Guard audit failed · holding forwarding while checking owned anchor";
+                android.util.Log.w("WonheeAppRouting","GUARD AUDIT — verification failed: "+auditReason(error));
+                // Restore only the exact observed displacement; never relax
+                // guard rules, move AFWall's rule itself or retry indefinitely.
+                if(!closing&&anchorRepairs<MAX_ANCHOR_REPAIRS){
+                    try{
+                        if(runtime.repairAfwallDisplacement(plan)){
+                            anchorRepairs++;
+                            if(closing)return;
+                            verifyAndPublish();
+                            android.util.Log.i("WonheeAppRouting","GUARD AUDIT — AFWall displacement repaired; count="+anchorRepairs);
+                            return;
+                        }
+                    }catch(Exception repairError){
+                        android.util.Log.w("WonheeAppRouting","GUARD AUDIT — repair refused/failed: "+auditReason(repairError));
+                    }
+                }
                 failed=true;proof.clear();status="Verification failed · captured traffic held; protection unconfirmed";
             }
         }
+    }
+    private static String auditReason(Exception e){
+        String message=e.getMessage();
+        return message!=null&&message.matches("EGRESS_[A-Z_]+")?message:e.getClass().getSimpleName();
     }
     void retain(){
         closing=true;proof.clear();auditor.shutdown();

@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(181)' in gradle
+assert 'versionCode.set(182)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.29.0-guard-integrity')" in gradle
+assert "versionName.set('0.29.1-afwall-anchor-recovery')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -460,3 +460,7 @@ assert "EGRESS_CHANGED_DURING_AUDIT" in egress_runtime and "ownedView(listing(p,
 assert "NativeGuardProof.waitExpired(guardWaitStarted,awake)" in app_routing
 assert "if(egressGuard!=null&&!egressGuard.proofFresh())return;" in app_routing
 assert "root-egress-proof-timeout" in app_routing
+
+assert "repairAfwallDisplacement(plan)" in egress and "MAX_ANCHOR_REPAIRS=2" in egress
+assert "Collections.singletonList(\"-A OUTPUT -j afwall\")" in egress_runtime
+assert " -w 3 --noflush" in egress_runtime and "EGRESS_REPAIR_FOREIGN_PREDECESSOR" in egress_runtime

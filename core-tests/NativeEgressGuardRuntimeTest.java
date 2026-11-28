@@ -8,6 +8,17 @@ public final class NativeEgressGuardRuntimeTest {
   Runnable afterMembershipCheck;
   Fake(){for(int f:new int[]{4,6,14,16}){Map<String,List<String>> m=new LinkedHashMap<>();m.put("OUTPUT",new ArrayList<>(Arrays.asList("-j AFWALL")));m.put("AFWALL",new ArrayList<>(Arrays.asList("-j RETURN")));tables.put(f,m);}}
   public int run(List<String> out,String command){
+   if(command.startsWith("printf ")){
+    int f=command.endsWith("| iptables-restore -w 3 --noflush")?4:command.endsWith("| ip6tables-restore -w 3 --noflush")?6:0;
+    if(f==0)return 1;
+    String[] parts=command.split("'");
+    if(parts.length!=11||!parts[3].equals("*filter")||!parts[5].startsWith("-D OUTPUT ")||!parts[7].startsWith("-I OUTPUT 1 ")||!parts[9].equals("COMMIT"))return 1;
+    String anchor=parts[5].substring(10);
+    if(!parts[7].substring(12).equals(anchor))return 1;
+    List<String> output=tables.get(f).get("OUTPUT");
+    if(!output.contains(anchor))return 1;
+    mutations.add(command);output.remove(anchor);output.add(0,anchor);return 0;
+   }
    for(String cmd:command.split(" && ")){
     String[] a=cmd.split(" ",8);int f=(a[0].equals("iptables")?4:6)+(a[4].equals("nat")?10:0);Map<String,List<String>> m=tables.get(f);String op=a[5];String chain=a.length>6?a[6]:"";String rule=a.length>7?a[7]:"";
     if(op.equals("-S")){
@@ -53,6 +64,22 @@ public final class NativeEgressGuardRuntimeTest {
   Collections.swap(rules,0,1);reject(()->runtime.verify(p));Collections.swap(rules,0,1);
   fake.tables.get(4).get("OUTPUT").add(0,"-j RETURN");reject(()->runtime.verify(p));fake.tables.get(4).get("OUTPUT").remove(0);
   rules.add("-j ACCEPT");int before=fake.mutations.size();reject(()->runtime.remove(p));check(fake.mutations.size()==before);rules.remove(rules.size()-1);
+  // AFWall reapply moves only our existing exact anchor to second.
+  for(int f:new int[]{4,6}){
+   List<String> output=fake.tables.get(f).get("OUTPUT");output.set(1,"-j afwall");Collections.swap(output,0,1);
+  }
+  check(runtime.repairAfwallDisplacement(p));runtime.verify(p);
+  for(int f:new int[]{4,6})check(fake.tables.get(f).get("OUTPUT").equals(Arrays.asList(p.anchor(f),"-j afwall")));
+  check(!runtime.repairAfwallDisplacement(p));
+  // Foreign predecessor or missing rule in either family: no mutation.
+  Collections.swap(fake.tables.get(4).get("OUTPUT"),0,1);
+  fake.tables.get(6).get("OUTPUT").add(0,"-j RETURN");
+  int repairBefore=fake.mutations.size();reject(()->runtime.repairAfwallDisplacement(p));check(fake.mutations.size()==repairBefore);
+  fake.tables.get(6).get("OUTPUT").remove(0);
+  List<String> sixRules=fake.tables.get(6).get(p.chain(6));String missing=sixRules.remove(sixRules.size()-1);
+  reject(()->runtime.repairAfwallDisplacement(p));check(fake.mutations.size()==repairBefore);sixRules.add(missing);
+  check(runtime.repairAfwallDisplacement(p));
+  for(int f:new int[]{4,6})fake.tables.get(f).get("OUTPUT").set(1,"-j AFWALL");
   runtime.remove(p);
   for(int f:new int[]{4,6}){check(fake.tables.get(f).get("OUTPUT").equals(Arrays.asList("-j AFWALL")));check(!fake.tables.get(f).containsKey(p.chain(f)));check(fake.tables.get(f).get("AFWALL").equals(Arrays.asList("-j RETURN")));}
   // Simulated crash during installation, before anchors.
