@@ -27,6 +27,7 @@ type protectedBind struct {
 	inner conn.Bind
 	protector SocketProtector
 	ready bool
+	lastFailure int // fixed diagnostic code, no profile or endpoint data
 }
 
 func newProtectedBind(inner conn.Bind, protector SocketProtector) *protectedBind {
@@ -41,15 +42,19 @@ func (b *protectedBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	if b.ready {
 		return nil, 0, conn.ErrBindAlreadyOpen
 	}
+	b.lastFailure = 0
 	if b.inner == nil || b.protector == nil {
+		b.lastFailure = 1
 		return nil, 0, errProtection
 	}
 	peek, ok := b.inner.(conn.PeekLookAtSocketFd)
 	if !ok {
+		b.lastFailure = 2
 		return nil, 0, errProtection
 	}
 	fns, actual, err := b.inner.Open(port)
 	if err != nil {
+		b.lastFailure = 3
 		_ = b.inner.Close()
 		return nil, 0, errProtection
 	}
@@ -62,19 +67,31 @@ func (b *protectedBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	// The pinned StdNetBind has exactly one receive function per active
 	// address family, and its Android peek methods require both sockets.
 	if len(fns) != 2 || actual == 0 || fns[0] == nil || fns[1] == nil {
+		b.lastFailure = 4
 		return nil, 0, errProtection
 	}
 	v4, e4 := peek.PeekLookAtSocketFd4()
 	v6, e6 := peek.PeekLookAtSocketFd6()
 	if e4 != nil || e6 != nil || v4 < 0 || v6 < 0 || v4 == v6 {
+		b.lastFailure = 5
 		return nil, 0, errProtection
 	}
-	if !b.protector.Protect(v4) || !b.protector.Protect(v6) {
+	if !b.protector.Protect(v4) {
+		b.lastFailure = 6
+		return nil, 0, errProtection
+	}
+	if !b.protector.Protect(v6) {
+		b.lastFailure = 7
 		return nil, 0, errProtection
 	}
 	b.ready = true
 	success = true
 	return fns, actual, nil
+}
+
+func (b *protectedBind) failureCode() int {
+	b.mu.RLock(); defer b.mu.RUnlock()
+	return b.lastFailure
 }
 
 func (b *protectedBind) Close() error {

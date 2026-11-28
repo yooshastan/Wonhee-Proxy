@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(176)' in gradle
+assert 'versionCode.set(177)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.27.4-path-evidence')" in gradle
+assert "versionName.set('0.27.4.1-startup-evidence')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -430,3 +430,7 @@ assert 'nativeReplyDrop[i]++' in app_routing and 'javaReplyDrop[i]++' in app_rou
 assert 'System.arraycopy(outgoing,0,generationOut,0,3)' in app_routing
 assert 'SocketFailureCode()' in dns_jni and 'dnsSocketErrorCode' in advanced
 assert 'last classified socket failure=' in app_routing
+
+# 0.27.4.1: preserve redacted native refusal codes rather than swallowing them.
+assert "nativeStartupReason(h)" in app_routing and "IPV4_SOCKET_PROTECT_REFUSED" in app_routing and "IPV6_SOCKET_PROTECT_REFUSED" in app_routing
+assert "StartupFailureCode()" in go and "return C.int64_t(-20-code)" in go

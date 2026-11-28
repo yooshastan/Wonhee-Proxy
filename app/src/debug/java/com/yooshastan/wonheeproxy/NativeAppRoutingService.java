@@ -357,15 +357,38 @@ public final class NativeAppRoutingService extends VpnService {
         System.arraycopy(outgoing,0,generationOut,0,3);System.arraycopy(incoming,0,generationIn,0,3);
         peerEvidence="Awaiting fresh protected peer handshakes";
         Arrays.fill(peerAge,-1);Arrays.fill(peerRx,0);Arrays.fill(peerTx,0);
-        if(stopping||!dnsOff()||!physical(underlay)||sessionConfigs==null)throw new IllegalStateException();
+        if(stopping)throw new NativePeerProfiles.Rejected("START_CANCELLED");
+        if(!dnsOff())throw new NativePeerProfiles.Rejected("PRIVATE_DNS_CHANGED");
+        if(!physical(underlay))throw new NativePeerProfiles.Rejected("PHYSICAL_UNDERLAY_LOST");
+        if(sessionConfigs==null)throw new NativePeerProfiles.Rejected("SESSION_CONFIG_MISSING");
         count=sessionConfigs.length;
-        if(!RootlessNativeBridge.setVpnService(this))throw new IllegalStateException();registered=true;
+        if(!RootlessNativeBridge.setVpnService(this))throw new NativePeerProfiles.Rejected("JNI_SERVICE_REGISTRATION_FAILED");registered=true;
         for(int i=0;i<count;i++){
             rewrite[i]=new MultiTunnelIpv4Rewriter("10.253.0.1",sessionAddresses[i]);
             long h=RootlessNativeBridge.createRouteSession(NativePeerProfiles.IDS[i],sessionConfigs[i],sessionAddresses[i],i==2?sessionHomeCidr:"");
-            if(h<=0)throw new IllegalStateException("peer creation rejected");
+            if(h<=0){
+                long[] p=RootlessNativeBridge.protectionStats();
+                String counts=p!=null&&p.length>=2?"; protected="+p[0]+"; failed="+p[1]:"; protection counters unavailable";
+                throw new NativePeerProfiles.Rejected(NativePeerProfiles.SLOTS[i]+"/"+nativeStartupReason(h)+" (code "+h+")"+counts);
+            }
             handles[i]=h;
         }
+    }
+    private static String nativeStartupReason(long code){
+        if(code==-1)return "JNI_INPUT_OR_SERVICE_UNAVAILABLE";
+        if(code==-2)return "SESSION_CONSTRUCTION_FAILED";
+        if(code==-4)return "WIREGUARD_IPC_CONFIG_REJECTED";
+        if(code==-5)return "NATIVE_DEVICE_START_FAILED";
+        if(code==-6)return "HANDLE_ALLOCATION_FAILED";
+        if(code==-7)return "ROUTE_SCOPE_REJECTED";
+        if(code==-21)return "BIND_OR_PROTECTOR_MISSING";
+        if(code==-22)return "SOCKET_DESCRIPTOR_API_UNAVAILABLE";
+        if(code==-23)return "UDP_BIND_OPEN_FAILED";
+        if(code==-24)return "DUAL_FAMILY_BIND_INCOMPLETE";
+        if(code==-25)return "SOCKET_DESCRIPTOR_INVALID";
+        if(code==-26)return "IPV4_SOCKET_PROTECT_REFUSED";
+        if(code==-27)return "IPV6_SOCKET_PROTECT_REFUSED";
+        return "UNKNOWN_NATIVE_START_FAILURE";
     }
     private boolean recover()throws InterruptedException{
         if(!autoRecovery||guardTest||cleanupFailed||!captureIntact()||(egressGuard!=null&&egressGuard.failed()))return false;
@@ -419,7 +442,7 @@ public final class NativeAppRoutingService extends VpnService {
                     Log.i(TAG,"UNDERLAY TRIAL — not verified; candidate cooled down for 120 seconds");
                 }
                 if(cleanupFailed||(egressGuard!=null&&egressGuard.failed()))return false;
-                report(stats("RECOVERING — attempt refused; forwarding remains disabled"));
+                report(stats("RECOVERING — attempt refused; forwarding remains disabled; "+(failure instanceof NativePeerProfiles.Rejected?((NativePeerProfiles.Rejected)failure).code:failure.getClass().getSimpleName())));
                 if(failure instanceof InterruptedException)throw (InterruptedException)failure;
             }
         }
