@@ -21,6 +21,14 @@ public final class NativeAppRoutingService extends VpnService {
     static final String GUARD_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_GUARD_TEST";
     static final String RECOVERY_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_RECOVERY_TEST";
     private volatile boolean guardTest,recoveryTest;
+    static final String ROLE_RECOVERY_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_ROLE_RECOVERY_TEST";
+    private final java.util.concurrent.atomic.AtomicInteger roleRecoveryRequest=new java.util.concurrent.atomic.AtomicInteger(-1);
+    private final NativeRecoveryPlan.RoleRetry[] roleRetry={new NativeRecoveryPlan.RoleRetry(),new NativeRecoveryPlan.RoleRetry(),new NativeRecoveryPlan.RoleRetry()};
+    private final long[] roleRestarts=new long[3],roleRecovered=new long[3];
+    private long expectedProtected;
+    private boolean roleReady(int role){
+        return NativeRoutingSafety.verifiedRole(role,count,peerAge)&&handles[role]>0&&!roleRetry[role].pending;
+    }
     static final String ISOLATION_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_ISOLATION_TEST";
     private final java.util.concurrent.atomic.AtomicInteger isolationRequest=new java.util.concurrent.atomic.AtomicInteger(-2);
     private int isolationRole=-1;
@@ -115,7 +123,7 @@ public final class NativeAppRoutingService extends VpnService {
     }
     private String dnsRouteLabel(){return dnsStrategy==NativeAppRoutingPolicy.DNS_GLOBAL?"Global "+NativePeerProfiles.SLOTS[dnsRole]:dnsStrategy==NativeAppRoutingPolicy.DNS_STRICT?"Follow DNS route · unattributed blocked":"Follow DNS route · unattributed via "+NativePeerProfiles.SLOTS[dnsRole];}
     private void runDnsTests(boolean functional,long now){
-        for(NativeProtectedDnsRelay r:dnsRelays)if(r!=null&&!NativeRoutingSafety.held(r.role,isolationRole,now,isolationUntil)){
+        for(NativeProtectedDnsRelay r:dnsRelays)if(r!=null&&roleReady(r.role)&&!NativeRoutingSafety.held(r.role,isolationRole,now,isolationUntil)){
             if(functional)r.testFunctional();else r.testProvider();
         }
     }
@@ -130,7 +138,7 @@ public final class NativeAppRoutingService extends VpnService {
     private NativeEgressGuard egressGuard;
     private NativeValidationDnsBridge validationBridge;
     private boolean validationRelayReady(long now){
-        return validationBridge!=null&&NativeUnderlayPolicy.validationRelayAllowed(guardedSession(),stopping,NativeRoutingSafety.held(0,isolationRole,now,isolationUntil),dnsRelays[0]!=null);
+        return validationBridge!=null&&NativeUnderlayPolicy.validationRelayAllowed(guardedSession(),stopping,NativeRoutingSafety.held(0,isolationRole,now,isolationUntil),dnsRelays[0]!=null&&roleReady(0));
     }
     private void refreshValidationRelay(long now){
         if(validationBridge!=null)validationBridge.setRelay(validationRelayReady(now)?dnsRelays[0]:null);
@@ -156,6 +164,7 @@ public final class NativeAppRoutingService extends VpnService {
         String action=intent==null?null:intent.getAction();
         if(DNS_FUNCTIONAL_TEST.equals(action)){if(started.get())functionalTest.set(true);else stopSelf();return START_NOT_STICKY;}
         if(DNS_TEST.equals(action)){if(started.get())dnsTest.set(true);else stopSelf();return START_NOT_STICKY;}
+        if(ROLE_RECOVERY_TEST.equals(action)){if(started.get()&&autoRecovery)roleRecoveryRequest.set(intent.getIntExtra("role",-1));else if(!started.get())stopSelf();return START_NOT_STICKY;}
         if(RECOVERY_TEST.equals(action)){if(started.get()&&autoRecovery)recoveryTest=true;else if(!started.get())stopSelf();return START_NOT_STICKY;}
         if(ISOLATION_TEST.equals(action)){if(started.get())isolationRequest.set(intent.getIntExtra("role",-1));else stopSelf();return START_NOT_STICKY;}
         if(GUARD_TEST.equals(action)){if(started.get())guardTest=true;else stopSelf();return START_NOT_STICKY;}
@@ -362,6 +371,8 @@ public final class NativeAppRoutingService extends VpnService {
         if(!physical(underlay))throw new NativePeerProfiles.Rejected("PHYSICAL_UNDERLAY_LOST");
         if(sessionConfigs==null)throw new NativePeerProfiles.Rejected("SESSION_CONFIG_MISSING");
         count=sessionConfigs.length;
+        for(NativeRecoveryPlan.RoleRetry r:roleRetry)r.reset();
+        expectedProtected=2L*count;
         if(!RootlessNativeBridge.setVpnService(this))throw new NativePeerProfiles.Rejected("JNI_SERVICE_REGISTRATION_FAILED");registered=true;
         for(int i=0;i<count;i++){
             rewrite[i]=new MultiTunnelIpv4Rewriter("10.253.0.1",sessionAddresses[i]);
@@ -372,6 +383,65 @@ public final class NativeAppRoutingService extends VpnService {
                 throw new NativePeerProfiles.Rejected(NativePeerProfiles.SLOTS[i]+"/"+nativeStartupReason(h)+" (code "+h+")"+counts);
             }
             handles[i]=h;
+        }
+    }
+    // Only the worker mutates role state. Never change endpoint, policy, VPN
+    // registration or another role's ledger during a scoped replacement.
+    private void retireRole(int role)throws Exception{
+        if(role==0&&validationBridge!=null)validationBridge.setRelay(null);
+        if(role<2&&dnsRelays[role]!=null){
+            NativeProtectedDnsRelay old=dnsRelays[role];
+            old.close();if(!old.awaitStopped()){cleanupFailed=true;throw new IllegalStateException("role DNS cleanup unconfirmed");}
+            priorBlocked+=old.blocked.get();dnsRelays[role]=null;
+        }
+        ledger.entries.entrySet().removeIf(e->e.getValue().role==role);
+        dnsLedger.entries.entrySet().removeIf(e->e.getValue().role==role);
+        if(handles[role]>0){
+            if(!RootlessNativeBridge.closeSession(handles[role])){cleanupFailed=true;throw new IllegalStateException("role close unconfirmed");}
+            handles[role]=0;
+        }
+        peerAge[role]=-1;peerRx[role]=0;peerTx[role]=0;
+    }
+    private void beginRoleRecovery(int role,long now)throws Exception{
+        if(roleRetry[role].pending)return;
+        roleRetry[role].begin(now);retireRole(role);
+        Log.i(TAG,"ROLE RECOVERY — "+NativePeerProfiles.SLOTS[role]+" held; other assigned routes retained");
+    }
+    private void advanceRoleRecovery(long now)throws Exception{
+        for(int role=0;role<count;role++){
+            NativeRecoveryPlan.RoleRetry r=roleRetry[role];
+            if(!r.pending&&peerAge[role]<0)beginRoleRecovery(role,now);
+            if(!r.pending)continue;
+            if(handles[role]>0&&NativeRoutingSafety.verifiedRole(role,count,peerAge)){
+                if(role<2&&(dnsStrategy!=NativeAppRoutingPolicy.DNS_GLOBAL||role==dnsRole)){
+                    Network vpn=vpnNetwork();if(vpn==null)throw new IllegalStateException();
+                    dnsRelays[role]=new NativeProtectedDnsRelay(vpn,dnsProvider,role,dnsMode,dnsAlternate,blocklist);
+                    dnsGeneration++;
+                }
+                r.reset();roleRecovered[role]++;
+                if(role<2&&dnsRelays[role]!=null)dnsRelays[role].testProvider();
+                Log.i(TAG,"ROLE RECOVERY — "+NativePeerProfiles.SLOTS[role]+" verified; original TUN retained");
+                continue;
+            }
+            if(!r.due(now))continue;
+            if(handles[role]>0)retireRole(role);
+            if(!r.canAttempt())continue; // held until explicit retry or full recovery
+            if(!protectedSockets())throw new IllegalStateException("socket protection accounting changed");
+            r.attempt(now);roleRestarts[role]++;
+            long h=RootlessNativeBridge.createRouteSession(NativePeerProfiles.IDS[role],sessionConfigs[role],sessionAddresses[role],role==2?sessionHomeCidr:"");
+            if(h>0){
+                handles[role]=h;
+                expectedProtected+=2;
+                if(!protectedSockets())throw new IllegalStateException("replacement socket protection unverified");
+                generationOut[role]=outgoing[role];generationIn[role]=incoming[role];
+                rewrite[role]=new MultiTunnelIpv4Rewriter("10.253.0.1",sessionAddresses[role]);
+                r.waitHandshake(now);
+            }else{
+                // A refusal before any protect callback is safe to retry. A
+                // changed counter cannot be attributed safely: block globally.
+                if(!protectedSockets())throw new NativePeerProfiles.Rejected("ROLE_REPLACEMENT_PROTECTION_UNCONFIRMED");
+                Log.i(TAG,"ROLE RECOVERY — "+NativePeerProfiles.SLOTS[role]+"/"+nativeStartupReason(h));
+            }
         }
     }
     private static String nativeStartupReason(long code){
@@ -598,7 +668,7 @@ public final class NativeAppRoutingService extends VpnService {
                         lastAndroidValidated=androidValidated;
                     }
                     if(!sessionUsable(underlay))reason="physical-underlay-lost";
-                    else if(!peerReady)reason="peer-health";
+                    else if(!protectedSockets()||(!internetReady()&&(!autoRecovery||!NativeRoutingSafety.anyInternetReady(count,peerAge))))reason="peer-health";
                     else if(autoRecovery){
                         Network candidate=migrationCandidate();
                         NetworkCapabilities target=candidate==null?null:cm().getNetworkCapabilities(candidate);
@@ -632,6 +702,12 @@ public final class NativeAppRoutingService extends VpnService {
                     if(!recover())throw new IllegalStateException("recovery unavailable");
                     stage="forwarding";nextHealth=0;nextReport=0;continue;
                 }
+                int roleRequest=roleRecoveryRequest.getAndSet(-1);
+                if(autoRecovery&&roleRequest>=0&&roleRequest<count){
+                    if(roleRetry[roleRequest].pending&&!roleRetry[roleRequest].canAttempt()&&handles[roleRequest]==0)roleRetry[roleRequest].reset();
+                    beginRoleRecovery(roleRequest,now);
+                }
+                if(autoRecovery&&now>=nextHealth-1000&&sessionUsable(underlay)&&protectedSockets())advanceRoleRecovery(now);
                 // Diagnostic only: a resolver outage must not be mistaken for
                 // physical link loss. Probe fixed example.com inside active
                 // encrypted relays only, never a held exit or direct underlay.
@@ -647,7 +723,7 @@ public final class NativeAppRoutingService extends VpnService {
                 // Prime configured encrypted relays after the pump is running;
                 // skip any held role and never use the physical resolver.
                 if(startupProbePending){startupProbePending=false;runDnsTests(false,now);}
-                for(NativeProtectedDnsRelay r:dnsRelays)if(r!=null&&NativeRoutingSafety.peerTrafficAllowed(r.role,count,peerAge)&&!NativeRoutingSafety.held(r.role,isolationRole,now,isolationUntil))r.retryUnhealthyProbe(now);
+                for(NativeProtectedDnsRelay r:dnsRelays)if(r!=null&&roleReady(r.role)&&!NativeRoutingSafety.held(r.role,isolationRole,now,isolationUntil))r.retryUnhealthyProbe(now);
                 if(now>=nextReport){report(stats("ACTIVE"));nextReport=now+2000;}
                 Thread.sleep(2);
             }
@@ -694,7 +770,7 @@ public final class NativeAppRoutingService extends VpnService {
             stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
         }
     }
-    private boolean protectedSockets(){long[] p=RootlessNativeBridge.protectionStats();return p!=null&&p.length>=2&&p[0]==2L*count&&p[1]==0;}
+    private boolean protectedSockets(){long[] p=RootlessNativeBridge.protectionStats();return p!=null&&p.length>=2&&p[0]==expectedProtected&&p[1]==0;}
     private boolean ready(){
         long now=System.currentTimeMillis()/1000L;
         String missing=null;
@@ -775,6 +851,7 @@ public final class NativeAppRoutingService extends VpnService {
                     if(owner==UNKNOWN_DNS)dnsUnattributedDropped++;
                     dnsFirewallDrops++;continue;
                 }
+                if(!roleReady(route)){unavailableOut++;continue;}
                 if(NativeRoutingSafety.held(route,isolationRole,now,isolationUntil)){dnsIsolationDropped++;continue;}
                 if(dnsLedger.admit(key,syn,owner,route,now)==null){dnsReplyRejected++;continue;}
                 NativeProtectedDnsRelay dnsRelay=dnsRelays[route];
@@ -786,7 +863,7 @@ public final class NativeAppRoutingService extends VpnService {
             NativeProtectedDnsRelay dnsRelay=owner==RELAY_UID?relayForSocket(key):null;
             int role=owner==RELAY_UID?(dnsRelay==null?-1:dnsRelay.role):policy.choose(key,owners.get(owner),false);
             if(role<0||role>=count){policyDrop++;if(owner==RELAY_UID)relayEnded++;else deniedRoute++;continue;}
-            if(!NativeRoutingSafety.peerTrafficAllowed(role,count,peerAge)){unavailableOut++;continue;}
+            if(!roleReady(role)){unavailableOut++;continue;}
             if(NativeRoutingSafety.held(role,isolationRole,now,isolationUntil)){isolationOut[role]++;continue;}
             byte[] translated=rewrite[role].toSession(p);
             if(translated==null){unsupported++;continue;}
@@ -802,7 +879,7 @@ public final class NativeAppRoutingService extends VpnService {
             outgoing[role]++;outBytes[role]+=n;
         }
         for(NativeProtectedDnsRelay dnsRelay:dnsRelays)if(dnsRelay!=null){
-            boolean held=NativeRoutingSafety.held(dnsRelay.role,isolationRole,now,isolationUntil);
+            boolean held=!roleReady(dnsRelay.role)||NativeRoutingSafety.held(dnsRelay.role,isolationRole,now,isolationUntil);
             if(!held)dnsRelay.drainTcpQueries();
             for(int k=0;k<64;k++){
             byte[] response=dnsRelay.poll();if(response==null)break;
@@ -814,9 +891,10 @@ public final class NativeAppRoutingService extends VpnService {
             }
         }
         for(int i=0;i<count;i++)for(int k=0;k<64;k++){
+            if(handles[i]<=0)break;
             int n=RootlessNativeBridge.pollRoutePacket(handles[i],buffer);
             if(n==0)break;if(n==-4){foreignReply++;nativeReplyDrop[i]++;continue;}if(n<0)throw new IllegalStateException();
-            if(!NativeRoutingSafety.peerTrafficAllowed(i,count,peerAge)){unavailableIn++;continue;}
+            if(!roleReady(i)){unavailableIn++;continue;}
             if(NativeRoutingSafety.held(i,isolationRole,now,isolationUntil)){isolationIn[i]++;continue;}
             byte[] p=rewrite[i].toTun(Arrays.copyOf(buffer,n));
             NativeAppRoutingPolicy.Key key=NativeAppRoutingPolicy.key(p,true);
@@ -839,6 +917,7 @@ public final class NativeAppRoutingService extends VpnService {
     }
     private String stats(String prefix){
         StringBuilder b=new StringBuilder(prefix);
+        for(int i=0;i<count;i++)b.append("\nRole recovery ").append(NativePeerProfiles.SLOTS[i]).append(" pending=").append(roleRetry[i].pending).append(" attempts=").append(roleRestarts[i]).append(" verified=").append(roleRecovered[i]);
         b.append("\nUnavailable peer drops out/in=").append(unavailableOut).append("/").append(unavailableIn);
         b.append("\nRoot egress guard=").append(egressStatus());
         b.append("\nValidation DNS bridge=").append(validationStatus());

@@ -42,6 +42,11 @@ public final class NativeRoutingSafetyTest {
         check(NativeRoutingSafety.peerTrafficAllowed(2,3,partial));
         partial[2]=-1;
         check(!NativeRoutingSafety.peerTrafficAllowed(2,3,partial));
-        System.out.println("Bounded bootstrap retry, isolation and Home degradation safety PASS");
+        check(NativeRoutingSafety.verifiedRole(0,3,new long[]{0,-1,0}));
+        check(NativeRoutingSafety.verifiedRole(2,3,new long[]{0,-1,0}));
+        check(!NativeRoutingSafety.verifiedRole(1,3,new long[]{0,-1,0}));
+        check(!NativeRoutingSafety.anyInternetReady(3,new long[]{-1,-1,0}));
+        check(NativeRoutingSafety.anyInternetReady(3,new long[]{-1,0,-1}));
+        System.out.println("Bounded bootstrap retry, isolation and independent verified role safety PASS");
     }
 }

@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(178)' in gradle
+assert 'versionCode.set(179)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.27.5-home-preflight-dns-recheck')" in gradle
+assert "versionName.set('0.28.0-independent-recovery')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -373,7 +373,7 @@ assert 'if(udp6!=null)udp6.close()' in validation_bridge
 
 # 0.26.7: no resolver dependency on current physical network type.
 assert 'validationWifi' not in app_routing
-assert 'validationRelayAllowed(guardedSession(),stopping,NativeRoutingSafety.held(0,isolationRole,now,isolationUntil),dnsRelays[0]!=null)' in app_routing
+assert 'validationRelayAllowed(guardedSession(),stopping,NativeRoutingSafety.held(0,isolationRole,now,isolationUntil),dnsRelays[0]!=null&&roleReady(0))' in app_routing
 assert 'validationBridge.setRelay(validationRelayReady(now)?dnsRelays[0]:null)' in app_routing
 assert 'dnsGeneration++;startupProbePending=true;\n        refreshValidationRelay(SystemClock.elapsedRealtime());' in app_routing
 assert 'migrationSettle(validationRelayReady(now),androidValidated,targetWifi,usable(candidate))' in app_routing
@@ -419,8 +419,8 @@ assert 'state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")' in ui
 # 0.27.3: require both Internet peers and deny unverified Home traffic.
 assert 'if(internetReady())break; // Home stays captured' in app_routing
 assert 'boolean peerReady=protectedSockets()&&internetReady()' in app_routing
-assert app_routing.index('NativeRoutingSafety.peerTrafficAllowed(role,count,peerAge)') < app_routing.index('RootlessNativeBridge.injectPacket(handles[role],translated)')
-assert app_routing.index('NativeRoutingSafety.peerTrafficAllowed(i,count,peerAge)') < app_routing.index('ledger.reply(key,i,now)')
+assert app_routing.index('roleReady(role)') < app_routing.index('RootlessNativeBridge.injectPacket(handles[role],translated)')
+assert app_routing.index('roleReady(i)') < app_routing.index('ledger.reply(key,i,now)')
 assert 'if(homeUnavailable())ledger.entries.entrySet().removeIf' in app_routing
 assert 'Partially connected · Home blocked' in ui_activity
 assert 'ACTIVE — PARTIAL; Home traffic blocked' in app_routing
@@ -440,3 +440,10 @@ assert "NativePeerProfiles.requireSavedHomeRoute(this,cidr)" in ui_activity
 assert "NativePeerProfiles.requireSavedHomeRoute(this,homeCidr)" in app_routing
 assert app_routing.index("NativePeerProfiles.requireHomeRoute(configs[2],homeCidr)") < app_routing.index("sessionConfigs=configs.clone()")
 assert "r.retryUnhealthyProbe(now)" in app_routing and "freshBackoff.waiting(now)" in protected_dns
+
+# Scoped restart preserves other native handles, DNS relays and ledgers.
+assert "ROLE_RECOVERY_TEST" in app_routing and "ROLE_RECOVERY_TEST" in ui_activity
+assert "expectedProtected+=2" in app_routing and "p[0]==expectedProtected&&p[1]==0" in app_routing
+assert "ledger.entries.entrySet().removeIf(e->e.getValue().role==role)" in app_routing
+assert "dnsLedger.entries.entrySet().removeIf(e->e.getValue().role==role)" in app_routing
+assert "NativeRoutingSafety.anyInternetReady(count,peerAge)" in app_routing
