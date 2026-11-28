@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(174)' in gradle
+assert 'versionCode.set(175)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.27.2-peer-diagnostics')" in gradle
+assert "versionName.set('0.27.3-home-isolation')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -405,7 +405,7 @@ assert 'Explicit offline recovery: prior filter ' in egress and 'Explicit Stop: 
 assert 'terminal DROP packets=' in egress_runtime and 'p.mode==NativeEgressGuardPlan.STRICT_IP' in egress_runtime
 assert 'counters=runtime.counters(p);runtime.verify(p)' in egress
 
-# 0.27.2: report every peer at initial timeout; no change to the all-peer gate.
+# 0.27.2: report every peer at initial timeout; preserve peer evidence.
 assert 'evidence.append(NativePeerProfiles.SLOTS[i])' in app_routing
 assert 'evidence.append("unverified")' in app_routing
 assert 'evidence.append("verified (")' in app_routing
@@ -415,3 +415,12 @@ assert app_routing.index('if(ready())break;', app_routing.index('stage="handshak
 assert 'return missing==null;' in app_routing
 assert 'Overrides apply only to hostname profiles' in ui_activity
 assert 'state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")' in ui_activity
+
+# 0.27.3: require both Internet peers and deny unverified Home traffic.
+assert 'if(internetReady())break; // Home stays captured' in app_routing
+assert 'boolean peerReady=protectedSockets()&&internetReady()' in app_routing
+assert app_routing.index('NativeRoutingSafety.peerTrafficAllowed(role,count,peerAge)') < app_routing.index('RootlessNativeBridge.injectPacket(handles[role],translated)')
+assert app_routing.index('NativeRoutingSafety.peerTrafficAllowed(i,count,peerAge)') < app_routing.index('ledger.reply(key,i,now)')
+assert 'if(homeUnavailable())ledger.entries.entrySet().removeIf' in app_routing
+assert 'Partially connected · Home blocked' in ui_activity
+assert 'ACTIVE — PARTIAL; Home traffic blocked' in app_routing
