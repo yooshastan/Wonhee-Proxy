@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(180)' in gradle
+assert 'versionCode.set(181)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.28.1-validation-stability')" in gradle
+assert "versionName.set('0.29.0-guard-integrity')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -453,3 +453,10 @@ assert "if(ready()||internetReady())break;" in app_routing
 assert "homeGraceUntil=homeUnavailable()?SystemClock.elapsedRealtime()+60000L:0" in app_routing
 assert "internetReady()&&!roleRetry[0].pending&&!roleRetry[1].pending" in app_routing
 assert "NativeUnderlayPolicy.healthLabel" in app_routing
+
+# 0.29 Batch F: current kernel proof, read-only order recheck and bounded forwarding hold.
+assert "proof.publish(began)" in egress and "proof.fresh(android.os.SystemClock.elapsedRealtime())" in egress
+assert "EGRESS_CHANGED_DURING_AUDIT" in egress_runtime and "ownedView(listing(p,f),chain,tag)" in egress_runtime
+assert "NativeGuardProof.waitExpired(guardWaitStarted,awake)" in app_routing
+assert "if(egressGuard!=null&&!egressGuard.proofFresh())return;" in app_routing
+assert "root-egress-proof-timeout" in app_routing

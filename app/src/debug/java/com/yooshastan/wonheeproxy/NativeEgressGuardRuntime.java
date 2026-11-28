@@ -57,7 +57,21 @@ final class NativeEgressGuardRuntime {
         if(state.anchor)checks.add(p.prefix(f)+" -C OUTPUT "+p.anchor(f));
         for(String rule:state.rules)checks.add(p.prefix(f)+" -C "+chain+" "+rule);
         if(!checks.isEmpty())checked(String.join(" && ",checks));
+        // -C proves individual rules, not order or anchor position. Detect a
+        // concurrent AFWall reapply between the listing and membership checks.
+        // Compare the owned objects and first OUTPUT rule, ignoring unrelated
+        // changes behind our anchor. This is bounded observation, not atomic.
+        if(full&&!ownedView(lines,chain,tag).equals(ownedView(listing(p,f),chain,tag)))
+            throw new IllegalStateException("EGRESS_CHANGED_DURING_AUDIT");
         return state;
+    }
+    private static List<String> ownedView(List<String> lines,String chain,String tag){
+        List<String> result=new ArrayList<>();boolean first=true;
+        for(String line:lines){
+            if(line.startsWith("-A OUTPUT ")&&first){result.add(line);first=false;}
+            if(line.contains(chain)||line.contains(tag))result.add(line);
+        }
+        return result;
     }
     void preflight(OwnedPlan p)throws Exception{
         for(int f:p.families()){

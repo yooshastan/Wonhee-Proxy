@@ -5,6 +5,7 @@ public final class NativeEgressGuardRuntimeTest {
  static final class Fake implements NativeEgressGuardRuntime.Runner {
   final Map<Integer,Map<String,List<String>>> tables=new HashMap<>();
   final List<String> mutations=new ArrayList<>();
+  Runnable afterMembershipCheck;
   Fake(){for(int f:new int[]{4,6,14,16}){Map<String,List<String>> m=new LinkedHashMap<>();m.put("OUTPUT",new ArrayList<>(Arrays.asList("-j AFWALL")));m.put("AFWALL",new ArrayList<>(Arrays.asList("-j RETURN")));tables.put(f,m);}}
   public int run(List<String> out,String command){
    for(String cmd:command.split(" && ")){
@@ -18,7 +19,7 @@ public final class NativeEgressGuardRuntimeTest {
         String target=r.substring(r.lastIndexOf("-j ")+3).split(" ")[0];
         out.add((++idx)+" 100 "+target+" all -- * * 0.0.0.0/0 0.0.0.0/0 /* "+tag+" */");
       }
-    }else if(op.equals("-C")){if(!m.containsKey(chain)||!m.get(chain).contains(rule))return 1;}
+    }else if(op.equals("-C")){if(!m.containsKey(chain)||!m.get(chain).contains(rule))return 1;if(afterMembershipCheck!=null){Runnable hook=afterMembershipCheck;afterMembershipCheck=null;hook.run();}}
     else{
      mutations.add(cmd);
      if(op.equals("-N")){if(m.containsKey(chain))return 1;m.put(chain,new ArrayList<>());}
@@ -38,6 +39,14 @@ public final class NativeEgressGuardRuntimeTest {
   NativeEgressGuardPlan p=new NativeEgressGuardPlan("123456abcdef","tun0",10123,1,false,endpoints);
   Fake fake=new Fake();NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(fake);
   runtime.install(p);runtime.verify(p);
+  // AFWall can insert an earlier OUTPUT rule between listing and -C.
+  int mutationCount=fake.mutations.size();
+  fake.afterMembershipCheck=()->fake.tables.get(4).get("OUTPUT").add(0,"-j RETURN");
+  reject(()->runtime.verify(p));check(fake.mutations.size()==mutationCount);
+  fake.tables.get(4).get("OUTPUT").remove(0);runtime.verify(p);
+  // A change behind the guard does not invalidate its own first anchor.
+  fake.afterMembershipCheck=()->fake.tables.get(4).get("OUTPUT").add("-j RETURN");
+  runtime.verify(p);fake.tables.get(4).get("OUTPUT").remove(2);
   String counters=runtime.counters(p);check(counters.contains("DNS53=")&&counters.contains("DNS853=")&&counters.contains("mDNS=")&&counters.contains("SSDP=")&&counters.contains("other="));
   check(fake.tables.get(4).get("OUTPUT").get(1).equals("-j AFWALL"));
   List<String> rules=fake.tables.get(6).get(p.chain(6));

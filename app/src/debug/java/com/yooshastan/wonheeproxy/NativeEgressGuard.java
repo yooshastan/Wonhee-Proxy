@@ -18,6 +18,7 @@ final class NativeEgressGuard {
     private NativeEgressGuardPlan plan;
     private volatile String status="Not installed";
     private volatile boolean failed,closing;
+    private final NativeGuardProof proof=new NativeGuardProof();
     NativeEgressGuard(Context context){
         this.context=context.getApplicationContext();
         RootShell shell=new RootShell(this.context);
@@ -43,8 +44,9 @@ final class NativeEgressGuard {
             .putLong(RECEIPT_AT,System.currentTimeMillis()).commit();
     }
     static String staleStatus(Context c){return pending(c)?"Owned guard journal present · protection unconfirmed · inspect or recover before Start · "+bootEvidence(c):"No owned guard journal · "+lastCleanup(c);}
-    String status(){return status;}
+    String status(){return !failed&&!closing&&proof.hasEvidence()&&!proofFresh()?"Verification stale · forwarding held pending fresh audit":status;}
     boolean failed(){return failed;}
+    boolean proofFresh(){return !failed&&!closing&&proof.fresh(android.os.SystemClock.elapsedRealtime());}
     // Read-only capability check before Android captures apps. A nonzero
     // IPv6 NAT listing means unavailable/unverified, not a filter exemption.
     static boolean validationDualAvailable(Context context)throws Exception{
@@ -68,10 +70,12 @@ final class NativeEgressGuard {
             try{
                 if(strictIp)runtime.installStrict(plan);else runtime.install(plan);
                 if(plan.validationPlan()!=null)runtime.installValidation(plan.validationPlan());
-                status=verifiedStatus();
+                // Recheck both families after all owned anchors are installed.
+                verifyAndPublish();
+                if(!proofFresh())throw new IllegalStateException("EGRESS_INITIAL_PROOF_STALE");
                 auditor.scheduleWithFixedDelay(this::audit,5,5,TimeUnit.SECONDS);
             }catch(Exception error){
-                failed=true;status="Install unconfirmed · Stop to remove exact owned rules";
+                failed=true;proof.clear();status="Install unconfirmed · Stop to remove exact owned rules";
                 throw error;
             }
         }
@@ -88,18 +92,25 @@ final class NativeEgressGuard {
         }else result+=" · NAT redirect off";
         return result;
     }
+    private void verifyAndPublish()throws Exception{
+        // Age is measured from the beginning, not end, of the audit.
+        long began=android.os.SystemClock.elapsedRealtime();
+        runtime.verify(plan);if(plan.validationPlan()!=null)runtime.verify(plan.validationPlan());
+        proof.publish(began);
+        status=verifiedStatus();
+    }
     private void audit(){
         synchronized(LOCK){
             if(closing||plan==null||failed)return;
             try{
-                runtime.verify(plan);if(plan.validationPlan()!=null)runtime.verify(plan.validationPlan());status=verifiedStatus();
+                verifyAndPublish();
             }catch(Exception error){
-                failed=true;status="Verification failed · captured traffic held; protection unconfirmed";
+                failed=true;proof.clear();status="Verification failed · captured traffic held; protection unconfirmed";
             }
         }
     }
     void retain(){
-        closing=true;auditor.shutdown();
+        closing=true;proof.clear();auditor.shutdown();
         synchronized(LOCK){
             // Unexpected orderly teardown: try removing the NAT redirect before
             // closing the listener. Keep the original journal for offline cleanup.
@@ -109,7 +120,7 @@ final class NativeEgressGuard {
         }
     }
     boolean remove(){
-        closing=true;auditor.shutdown();
+        closing=true;proof.clear();auditor.shutdown();
         synchronized(LOCK){
             try{
                 // Never clear a mismatching or unreadable persistent record.

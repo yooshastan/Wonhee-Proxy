@@ -208,7 +208,7 @@ public final class NativeAppRoutingService extends VpnService {
     private long validationLosses,nextValidationProbe;
     private boolean validationProbePending;
     private boolean lastAndroidValidated=true;
-    private boolean guardedSession(){return egressGuard!=null&&!egressGuard.failed();}
+    private boolean guardedSession(){return egressGuard!=null&&!egressGuard.failed()&&egressGuard.proofFresh();}
     private boolean eligibleLink(Network n){
         NetworkCapabilities c=n==null?null:cm().getNetworkCapabilities(n);
         if(!physical(n)||c==null||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -657,10 +657,20 @@ public final class NativeAppRoutingService extends VpnService {
             lastVerifiedUnderlay=physicalLabel(underlay);lastAndroidValidated=usable(underlay);
             validationProbePending=guardedSession()&&!lastAndroidValidated;
             stage="forwarding";report("ACTIVE — "+(homeUnavailable()?2:count)+" verified peers; "+(allApps?"all-app preview":apps.length+" selected apps")+"; configured "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel()+"; hosts="+blocklist.size()+"; IPv6 blocked");
-            long nextReport=0,nextHealth=0;
+            long nextReport=0,nextHealth=0,guardWaitStarted=-1;
             while(!stopping){
                 long now=SystemClock.elapsedRealtime();
                 if(egressGuard!=null&&egressGuard.failed()){stage="root-egress-verification";throw new IllegalStateException();}
+                if(egressGuard!=null&&!egressGuard.proofFresh()){
+                    // Keep capture in place; do not pump or start migrations on
+                    // stale evidence. The periodic auditor can restore freshness.
+                    if(validationBridge!=null)validationBridge.setRelay(null);
+                    long awake=SystemClock.uptimeMillis();
+                    if(guardWaitStarted<0){guardWaitStarted=awake;report(stats("RECOVERING — guard proof stale; forwarding held pending audit"));}
+                    if(NativeGuardProof.waitExpired(guardWaitStarted,awake)){stage="root-egress-proof-timeout";throw new IllegalStateException();}
+                    discardCaptured();Thread.sleep(50);continue;
+                }
+                if(guardWaitStarted>=0){guardWaitStarted=-1;nextHealth=0;nextReport=0;Log.i(TAG,"GUARD AUDIT — fresh proof restored; rechecking peer health");}
                 String reason=null;Network requestedMigration=null;
                 if(now>=nextHealth||networkDirty.getAndSet(false)){
                     if(!dnsOff()){stage="private-dns-changed";throw new IllegalStateException();}
@@ -840,6 +850,7 @@ public final class NativeAppRoutingService extends VpnService {
         return -1;
     }
     private void pump(long now)throws Exception{
+        if(egressGuard!=null&&!egressGuard.proofFresh())return;
         ledger.sweep(now);dnsLedger.sweep(now);
         for(int k=0;k<64;k++){
             int n;try{n=Os.read(tun.getFileDescriptor(),buffer,0,buffer.length);}catch(ErrnoException e){if(e.errno==OsConstants.EAGAIN)break;throw e;}
