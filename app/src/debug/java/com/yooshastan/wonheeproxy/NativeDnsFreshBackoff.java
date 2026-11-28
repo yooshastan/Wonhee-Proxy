@@ -24,5 +24,17 @@ final class NativeDnsFreshBackoff {
     static boolean canRetryHandshake(int freshAttempt,boolean reusedFailed,boolean closed,boolean handshakeTimeout){
         return freshAttempt==0&&!reusedFailed&&!closed&&handshakeTimeout;
     }
+    // Worker-independent budget for fixed-name health rechecks only.
+    // Three attempts per outage, at least 30 seconds apart; a new authenticated
+    // response resets the budget. Does not alter the connection circuit.
+    static final class Reprobe {
+        private long successSeen,next;
+        private int attempts;
+        boolean take(long now,long success,long failure){
+            if(success>successSeen){successSeen=success;attempts=0;next=0;}
+            if(failure<=success||now-failure<30000L||now<next||attempts>=3)return false;
+            attempts++;next=now+30000L;return true;
+        }
+    }
     synchronized boolean waiting(long now){return retryAfter!=0&&(now<retryAfter||trial);}
 }

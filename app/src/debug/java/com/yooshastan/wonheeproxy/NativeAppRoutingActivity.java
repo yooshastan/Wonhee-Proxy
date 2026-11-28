@@ -55,7 +55,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.27.4.1 PREVIEW",12);
+        label(header,"PROXY  /  0.27.5 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -102,7 +102,7 @@ public final class NativeAppRoutingActivity extends Activity {
             EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;root.addView(ip);
         }
         home=new CheckBox(this);home.setText("Include Home private route");home.setChecked(draft.getBoolean("home",true));root.addView(home);
-        homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setHint("Private Home IPv4 CIDR");homeCidr.setText(draft.getString("homeCidr","10.0.0.169/32"));root.addView(homeCidr);
+        homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setHint("Private Home IPv4 CIDR");homeCidr.setText(draft.getString("homeCidr",""));root.addView(homeCidr);
         button(root,"Choose authorized Home route",this::pickHomeRoute);
         label(root,"Default Internet exit",15);fallback=spinner(root,new String[]{"Exit A","Exit B"},draft.getInt("default",0));
         button(root,"Save & return home",()->{save();showPage(0);});
@@ -443,6 +443,7 @@ public final class NativeAppRoutingActivity extends Activity {
         for(int i=0;i<proto.length;i++)proto[i]=value(protocols[i]);
         for(int i=0;i<3;i++)ips[i]=overrides[i].getText().toString().trim();
         int def=fallback.getSelectedItemPosition();
+        if(useHome)NativePeerProfiles.requireSavedHomeRoute(this,cidr);
         new NativeAppRoutingPolicy(useHome?new NativeAppRoutingPolicy.Prefix(cidr):null,def,cat,proto);
         List<AppRow> selected=new ArrayList<>();for(AppRow r:apps)if(allApps.isChecked()?(r.category.getSelectedItemPosition()!=r.suggested||value(r.role)!=NativeAppRoutingPolicy.INHERIT):r.selected.isChecked())selected.add(r);
         if(!allApps.isChecked()&&selected.isEmpty())throw new NativePeerProfiles.Rejected("SELECT_APPS_OR_ENABLE_ALL_APP_CAPTURE");
@@ -458,7 +459,8 @@ public final class NativeAppRoutingActivity extends Activity {
                 for(String member:shared){int j=Arrays.asList(names).indexOf(member);if(!included.contains(member)||j<0||appCat[j]!=appCat[i]||appRole[j]!=appRole[i])throw new NativePeerProfiles.Rejected("SHARED_UID_REQUIRES_ALL_MEMBERS_SAME_RULE_OR_ALL_APP_MODE");}
             }
         }
-        String[] checked=NativePeerProfiles.prepare(this,useHome,ips,new String[3]);Arrays.fill(checked,null);
+        String[] checked=NativePeerProfiles.prepare(this,useHome,ips,new String[3]);
+        try{if(useHome)NativePeerProfiles.requireHomeRoute(checked[2],cidr);}finally{Arrays.fill(checked,null);}
         return new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.START)
             .putExtra("home",useHome).putExtra("homeCidr",cidr).putExtra("default",def).putExtra("categories",cat).putExtra("protocols",proto)
             .putExtra("autoRecovery",autoRecovery.isChecked()).putExtra("networkPreference",networkPreference.getSelectedItemPosition()).putExtra("rootEgressGuard",rootGuardSelected()).putExtra("rootLocalDiscovery",discoverySelected()).putExtra("validationCompat",bridgeSelected()).putExtra("strictIpGuard",strictSelected()).putExtra("dnsStrategy",dnsStrategy.getSelectedItemPosition()).putExtra("dnsMode",dnsMode.getSelectedItemPosition()).putExtra("dnsProvider",dnsProvider.getSelectedItemPosition()).putExtra("dnsRole",dnsRole.getSelectedItemPosition()).putExtra("dnsAlternate",dnsAlternate.getSelectedItemPosition()).putExtra("hostsEnabled",hostsEnabled.isChecked()).putExtra("blockExternal853",blockExternal853.isChecked())
@@ -473,6 +475,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 case "EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE":return "Inspect or recover the retained guard under Protection before starting.";
                 case "STRICT_IP_REQUIRES_GUARD_NO_BRIDGE_NO_DISCOVERY":return "Strict IP cannot be combined with Wi-Fi recovery or local discovery.";
                 case "INVALID_PROTECTION_MODE":return "Choose a protection mode.";
+                case "home/HOME_CIDR_NOT_COVERED":return "Home route missing or not covered by the imported profile. Open Tunnels → Choose authorized Home route, then Save & return home. No profile or route was changed.";
                 default:return code;
             }
         }

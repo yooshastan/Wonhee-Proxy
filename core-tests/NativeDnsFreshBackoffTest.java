@@ -18,6 +18,12 @@ public final class NativeDnsFreshBackoffTest {
   check(!NativeDnsFreshBackoff.canRetryHandshake(0,true,false,true));
   check(!NativeDnsFreshBackoff.canRetryHandshake(0,false,true,true));
   check(!NativeDnsFreshBackoff.canRetryHandshake(0,false,false,false));
-  System.out.println("Fresh QUIC backoff and half-open trial PASS");
+  NativeDnsFreshBackoff.Reprobe r=new NativeDnsFreshBackoff.Reprobe();
+  check(!r.take(30000,0,0));check(!r.take(30000,0,1));
+  check(r.take(30001,0,1));check(!r.take(60000,0,1));
+  check(r.take(60001,0,1));check(r.take(90001,0,1));check(!r.take(120001,0,1));
+  check(!r.take(120002,120002,1));check(r.take(150003,120002,120003));
+  check(!r.take(150004,120002,150004));
+  System.out.println("Fresh QUIC backoff, half-open trial and bounded rechecks PASS");
  }
 }

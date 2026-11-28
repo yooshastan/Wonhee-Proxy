@@ -44,6 +44,8 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicBoolean probeRunning=new java.util.concurrent.atomic.AtomicBoolean();
     private volatile long lastSuccessMs,lastFailureMs;
     private final NativeDnsFreshBackoff freshBackoff=new NativeDnsFreshBackoff();
+    private final NativeDnsFreshBackoff.Reprobe reprobe=new NativeDnsFreshBackoff.Reprobe();
+    final AtomicLong autoProbeAttempts=new AtomicLong();
     private final Object coldQuicGate=new Object();
     private volatile boolean quicEstablished;
     final AtomicLong coldQuicTrials=new AtomicLong();
@@ -273,6 +275,13 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
     String probeStatus(){return probeStatus;}
     // User-requested, fixed public test name, directly through the active relay.
     // Do not consult the cache or send application names; no provider/exit change.
+    // Called only by the active pump for an authenticated, non-held exit.
+    // Same fixed public question, endpoint, transport and certificate checks.
+    void retryUnhealthyProbe(long now){
+        if(closed||probeRunning.get()||lastFailureMs<=lastSuccessMs)return;
+        if(mode!=NativeDnsTransportPolicy.DOT&&freshBackoff.waiting(now))return;
+        if(reprobe.take(now,lastSuccessMs,lastFailureMs)){autoProbeAttempts.incrementAndGet();testProvider();}
+    }
     void testProvider(){
         if(closed||!probeRunning.compareAndSet(false,true))return;
         probeStatus="Testing…";

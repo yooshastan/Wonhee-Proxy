@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(177)' in gradle
+assert 'versionCode.set(178)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.27.4.1-startup-evidence')" in gradle
+assert "versionName.set('0.27.5-home-preflight-dns-recheck')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -434,3 +434,9 @@ assert 'last classified socket failure=' in app_routing
 # 0.27.4.1: preserve redacted native refusal codes rather than swallowing them.
 assert "nativeStartupReason(h)" in app_routing and "IPV4_SOCKET_PROTECT_REFUSED" in app_routing and "IPV6_SOCKET_PROTECT_REFUSED" in app_routing
 assert "StartupFailureCode()" in go and "return C.int64_t(-20-code)" in go
+
+# 0.27.5: validate selected route before sockets, repeat on immutable snapshot.
+assert "NativePeerProfiles.requireSavedHomeRoute(this,cidr)" in ui_activity
+assert "NativePeerProfiles.requireSavedHomeRoute(this,homeCidr)" in app_routing
+assert app_routing.index("NativePeerProfiles.requireHomeRoute(configs[2],homeCidr)") < app_routing.index("sessionConfigs=configs.clone()")
+assert "r.retryUnhealthyProbe(now)" in app_routing and "freshBackoff.waiting(now)" in protected_dns
