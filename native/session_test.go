@@ -174,8 +174,11 @@ func TestThreeScopedLivePeerRoundTrips(t *testing.T) {
  }
  packet:=func(p *pair,proto byte,reply bool)[]byte{
   b:=routePacket(p.remote,proto,reply,!reply)
-  if reply{copy(b[16:20],p.local[:]);binary.BigEndian.PutUint16(b[22:24],p.port)}
-  else{copy(b[12:16],p.local[:]);binary.BigEndian.PutUint16(b[20:22],p.port)}
+  if reply {
+   copy(b[16:20],p.local[:]);binary.BigEndian.PutUint16(b[22:24],p.port)
+  } else {
+   copy(b[12:16],p.local[:]);binary.BigEndian.PutUint16(b[20:22],p.port)
+  }
   return b
  }
  waitPacket:=func(s *Session,role string)[]byte{
