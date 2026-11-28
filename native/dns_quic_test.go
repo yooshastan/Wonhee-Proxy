@@ -5,6 +5,8 @@ import (
  "crypto/x509"
  "net"
  "testing"
+ "syscall"
+ "fmt"
 )
 func TestDNSProviderMatrix(t *testing.T){
  for p:=0;p<4;p++{for m:=1;m<=2;m++{
@@ -27,4 +29,15 @@ func TestDNSAlternateAddressMatrix(t *testing.T){
   if e!=nil||f!=nil||a.IP!=v.ip||a.IP==b.IP||a.Host!=b.Host||a.Port!=b.Port||a.Mode!=b.Mode{t.Fatalf("alternate mismatch %v %v",a,e)}
  }
  if _,e:=DNSProviderAddress(1,1,2);e==nil{t.Fatal("arbitrary address index admitted")}
+}
+
+func TestRedactedDnsSocketFailure(t *testing.T){
+ for _,v:=range []struct{err error;code int}{{syscall.EPERM,-12},{syscall.EACCES,-12},{syscall.ENETUNREACH,-13},{syscall.EHOSTUNREACH,-13},{syscall.ECONNREFUSED,-14},{syscall.EMSGSIZE,-15},{syscall.EADDRNOTAVAIL,-16},{fmt.Errorf("unknown"),0}}{
+  if got:=dnsSocketErrorCode(fmt.Errorf("wrapped: %w",v.err));got!=v.code{t.Fatalf("error class: got %d want %d",got,v.code)}
+ }
+ p:=&dnsObservedConn{}
+ p.record(0,syscall.EPERM,true);p.record(0,syscall.ECONNREFUSED,false)
+ if p.failureCode()!=-12||p.snapshot()[6]!=1||p.snapshot()[7]!=1{t.Fatal("write error evidence lost")}
+ p.clearFailures();if p.failureCode()!=0||p.snapshot()[6]!=1{t.Fatal("exchange reset changed cumulative metrics")}
+ p.record(0,syscall.ENETUNREACH,false);if p.failureCode()!=-13{t.Fatal("read failure not captured")}
 }

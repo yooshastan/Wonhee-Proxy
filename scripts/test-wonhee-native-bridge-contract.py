@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(175)' in gradle
+assert 'versionCode.set(176)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.27.3-home-isolation')" in gradle
+assert "versionName.set('0.27.4-path-evidence')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -424,3 +424,9 @@ assert app_routing.index('NativeRoutingSafety.peerTrafficAllowed(i,count,peerAge
 assert 'if(homeUnavailable())ledger.entries.entrySet().removeIf' in app_routing
 assert 'Partially connected · Home blocked' in ui_activity
 assert 'ACTIVE — PARTIAL; Home traffic blocked' in app_routing
+
+# 0.27.4 diagnostics must preserve packet and protection gates.
+assert 'nativeReplyDrop[i]++' in app_routing and 'javaReplyDrop[i]++' in app_routing and 'rewriteReplyDrop[i]++' in app_routing
+assert 'System.arraycopy(outgoing,0,generationOut,0,3)' in app_routing
+assert 'SocketFailureCode()' in dns_jni and 'dnsSocketErrorCode' in advanced
+assert 'last classified socket failure=' in app_routing

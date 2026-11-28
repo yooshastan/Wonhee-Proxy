@@ -26,6 +26,11 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
     final AtomicLong quicSocketTx=new AtomicLong(),quicSocketRx=new AtomicLong(),quicTxMin=new AtomicLong(),quicTxMax=new AtomicLong(),quicRxMin=new AtomicLong(),quicRxMax=new AtomicLong(),quicWriteErrors=new AtomicLong(),quicReadErrors=new AtomicLong();
     final AtomicLong quicTunTx=new AtomicLong(),quicTunRx=new AtomicLong(),quicTunRejected=new AtomicLong();
     final AtomicLong lastTimeoutTx=new AtomicLong(),lastTimeoutRx=new AtomicLong();
+    private volatile String lastSocketFailure="None classified";
+    String socketFailure(){return lastSocketFailure;}
+    private static String socketFailureLabel(int code){
+        switch(code){case -12:return "Permission denied";case -13:return "Network/host unreachable";case -14:return "Connection refused";case -15:return "Datagram too large";case -16:return "Local address unavailable";default:return "Unclassified";}
+    }
     private static void minimum(AtomicLong a,long v){if(v>0)a.accumulateAndGet(v,(x,y)->x==0?y:Math.min(x,y));}
     private static final class HandshakeTimeout extends IOException {
         HandshakeTimeout(){super("QUIC handshake timeout");}
@@ -307,6 +312,7 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
                 if(exchanges==0)quicFreshExchangeLastMs.set(elapsed);
                 if(n<12||n>output.length){
                     if(n==-3)quicTimeout.incrementAndGet();else if(n==-7){quicTimeout.incrementAndGet();quicHandshakeTimeout.incrementAndGet();quicHandshakeTimeoutLastMs.set(elapsed);throw new HandshakeTimeout();}else if(n==-8)quicStreamReset.incrementAndGet();else if(n==-9)quicRemoteClose.incrementAndGet();else if(n==-10)quicTransportError.incrementAndGet();else if(n==-11)quicTlsError.incrementAndGet();else if(n==-4)quicCertificate.incrementAndGet();
+                    else if(n<=-12&&n>=-16){quicSocketError.incrementAndGet();lastSocketFailure=socketFailureLabel(n);}
                     else if(n==-1||n==-2)quicSocketError.incrementAndGet();else if(n==-6){quicInvalid.incrementAndGet();throw new InvalidQuicResponse();}else quicOther.incrementAndGet();
                     throw new IOException("QUIC exchange refused");
                 }

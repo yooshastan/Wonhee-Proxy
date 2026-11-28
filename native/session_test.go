@@ -146,13 +146,15 @@ func TestThreeScopedLivePeerRoundTrips(t *testing.T) {
   }
   own,err:=curve.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
   remote,err:=curve.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
-  p.server,err=NewProtectedSession("srv-"+role,1280,16,smokeNoProtect{})
+  p.server,err=NewInactiveSession("srv-"+role,1280,16)
   if err!=nil{t.Fatal(err)}
   defer p.server.Close()
   serverIPC:=fmt.Sprintf("private_key=%x\nlisten_port=0\nreplace_peers=true\npublic_key=%x\nallowed_ip=%s/32\n",
    remote.Bytes(),own.PublicKey().Bytes(),netip.AddrFrom4(p.local))
   if err=p.server.Configure(serverIPC);err!=nil{t.Fatalf("%s server configure: %v",role,err)}
-  if err=p.server.Start();err!=nil{t.Fatalf("%s server start: %v",role,err)}
+  // Linux CI has no Android VpnService. Activate only this ephemeral test device.
+  if err=p.server.device.Up();err!=nil{t.Fatalf("%s server start: %v",role,err)}
+  p.server.started=true
   raw,err:=p.server.device.IpcGet();if err!=nil{t.Fatal("server IPC unavailable")}
   listen:=0
   for _,line:=range strings.Split(raw,"\n"){
@@ -166,11 +168,12 @@ func TestThreeScopedLivePeerRoundTrips(t *testing.T) {
   if err!=nil{t.Fatalf("%s scope creation: %v",role,err)}
   // Replace only the test transport endpoint after production validation.
   ipc=strings.Replace(ipc,"endpoint=192.0.2.1:","endpoint=127.0.0.1:",1)
-  p.client,err=NewProtectedSession(role,1280,16,smokeNoProtect{})
+  p.client,err=NewInactiveSession(role,1280,16)
   if err!=nil{t.Fatal(err)}
   defer p.client.Close()
   if err=p.client.Configure(ipc);err!=nil{t.Fatalf("%s client configure: %v",role,err)}
-  if err=p.client.Start();err!=nil{t.Fatalf("%s client start: %v",role,err)}
+  if err=p.client.device.Up();err!=nil{t.Fatalf("%s client start: %v",role,err)}
+  p.client.started=true
  }
  packet:=func(p *pair,proto byte,reply bool)[]byte{
   b:=routePacket(p.remote,proto,reply,!reply)

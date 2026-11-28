@@ -57,8 +57,8 @@ android {
 androidComponents {
     onVariants(selector().withBuildType('debug')) { variant ->
         variant.outputs.forEach { output ->
-            output.versionCode.set(175)
-            output.versionName.set('0.27.3-home-isolation')
+            output.versionCode.set(176)
+            output.versionName.set('0.27.4-path-evidence')
         }
     }
 }
