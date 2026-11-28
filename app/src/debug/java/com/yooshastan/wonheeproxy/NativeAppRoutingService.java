@@ -632,7 +632,8 @@ public final class NativeAppRoutingService extends VpnService {
                         discardCaptured();
                         try{Thread.sleep(10);}catch(InterruptedException ignored){}
                     }
-                }else report("NOT STARTED — "+stage+"/"+why+"; apps were not captured");
+                }else report("NOT STARTED — "+stage+"/"+why+"; apps were not captured"+
+                    ("PEER_HANDSHAKE_TIMEOUT".equals(why)?"; peers: "+peerEvidence:""));
             }
         }finally{
             unwatchNetworks();
@@ -658,16 +659,21 @@ public final class NativeAppRoutingService extends VpnService {
     private boolean ready(){
         long maxAge=0,now=System.currentTimeMillis()/1000L;
         String missing=null;
+        StringBuilder evidence=new StringBuilder();
         for(int i=0;i<count;i++){
+            if(i>0)evidence.append("; ");
+            evidence.append(NativePeerProfiles.SLOTS[i]).append('=');
             long[] s=RootlessNativeBridge.peerStats(handles[i]);
             if(s==null||s.length<3||s[0]<=0||s[1]<=0||s[2]<=0||now-s[0]>240||now-s[0]<-5){
                 peerAge[i]=-1;peerRx[i]=0;peerTx[i]=0;
-                if(missing==null)missing=NativePeerProfiles.SLOTS[i];continue;
+                if(missing==null)missing=NativePeerProfiles.SLOTS[i];
+                evidence.append("unverified");continue;
             }
             peerAge[i]=Math.max(0,now-s[0]);peerRx[i]=s[1];peerTx[i]=s[2];
             maxAge=Math.max(maxAge,peerAge[i]);
+            evidence.append("verified (").append(peerAge[i]).append(" s)");
         }
-        peerEvidence=missing==null?count+" peers · oldest handshake "+maxAge+" s":missing+" lacks recent authenticated handshake evidence";
+        peerEvidence=evidence.toString();
         return missing==null;
     }
     // Resolve a reported UID, never infer an owner from a packet or default-route an unknown UID.
