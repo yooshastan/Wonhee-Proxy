@@ -18,7 +18,8 @@ public final class NativeAppRoutingService extends VpnService {
     static final String START="com.yooshastan.wonheeproxy.APP_ROUTE_START",STOP="com.yooshastan.wonheeproxy.APP_ROUTE_STOP";
     static final String PREFS="native_app_route_status",TAG="WonheeAppRouting";
     static final String BOOT_RECOVERY="com.yooshastan.wonheeproxy.APP_ROUTE_BOOT_RECOVERY";
-    private boolean automaticStart,automaticOutcomeRecorded;
+    static final String MANUAL_LOCKDOWN_RETRY="com.yooshastan.wonheeproxy.APP_ROUTE_LOCKDOWN_RETRY";
+    private boolean automaticStart,manualRetry,automaticOutcomeRecorded;
     static final int UNKNOWN_DNS=-2, RELAY_UID=-3;
     static final String GUARD_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_GUARD_TEST";
     static final String RECOVERY_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_RECOVERY_TEST";
@@ -162,31 +163,37 @@ public final class NativeAppRoutingService extends VpnService {
     private NativeAppRoutingPolicy policy;
     private int count;
     private final byte[] buffer=new byte[1280];
+    // Android uses the most recent onStartCommand result. Diagnostic commands
+    // must not cancel restart eligibility of an existing persistent session.
+    private int restartPolicy(){
+        return NativeGuardLifecycle.keepSticky(started.get(),persistentSession,stopping,explicitStop,revoked)?START_STICKY:START_NOT_STICKY;
+    }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         String action=intent==null?null:intent.getAction();
-        if(DNS_FUNCTIONAL_TEST.equals(action)){if(started.get())functionalTest.set(true);else stopSelf();return START_NOT_STICKY;}
-        if(DNS_TEST.equals(action)){if(started.get())dnsTest.set(true);else stopSelf();return START_NOT_STICKY;}
-        if(ROLE_RECOVERY_TEST.equals(action)){if(started.get()&&autoRecovery)roleRecoveryRequest.set(intent.getIntExtra("role",-1));else if(!started.get())stopSelf();return START_NOT_STICKY;}
-        if(RECOVERY_TEST.equals(action)){if(started.get()&&autoRecovery)recoveryTest=true;else if(!started.get())stopSelf();return START_NOT_STICKY;}
-        if(ISOLATION_TEST.equals(action)){if(started.get())isolationRequest.set(intent.getIntExtra("role",-1));else stopSelf();return START_NOT_STICKY;}
-        if(GUARD_TEST.equals(action)){if(started.get())guardTest=true;else stopSelf();return START_NOT_STICKY;}
+        if(DNS_FUNCTIONAL_TEST.equals(action)){if(started.get())functionalTest.set(true);else stopSelf();return restartPolicy();}
+        if(DNS_TEST.equals(action)){if(started.get())dnsTest.set(true);else stopSelf();return restartPolicy();}
+        if(ROLE_RECOVERY_TEST.equals(action)){if(started.get()&&autoRecovery)roleRecoveryRequest.set(intent.getIntExtra("role",-1));else if(!started.get())stopSelf();return restartPolicy();}
+        if(RECOVERY_TEST.equals(action)){if(started.get()&&autoRecovery)recoveryTest=true;else if(!started.get())stopSelf();return restartPolicy();}
+        if(ISOLATION_TEST.equals(action)){if(started.get())isolationRequest.set(intent.getIntExtra("role",-1));else stopSelf();return restartPolicy();}
+        if(GUARD_TEST.equals(action)){if(started.get())guardTest=true;else stopSelf();return restartPolicy();}
         if(STOP.equals(action)){
-            if(lockdownActive()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return started.get()&&persistentSession?START_STICKY:START_NOT_STICKY;}
+            if(lockdownActive()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return restartPolicy();}
             explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;
         }
         boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action)||BOOT_RECOVERY.equals(action);
-        if(!START.equals(action)&&!systemStart){if(!started.get())stopSelf();return START_NOT_STICKY;}
-        if(!started.compareAndSet(false,true))return persistentSession?START_STICKY:START_NOT_STICKY;
-        persistentSession=systemStart||lockdownActive();
-        automaticStart=systemStart;
-        if(automaticStart){
-            String source=BOOT_RECOVERY.equals(action)?"BOOT_COMPLETED":action==null?"sticky restart":"Android VPN start";
-            NativeBootAudit.record(this,"automatic",source+" · service entry · lockdown="+lockdownActive());
+        boolean userRetry=MANUAL_LOCKDOWN_RETRY.equals(action);
+        if(!START.equals(action)&&!systemStart&&!userRetry){if(!started.get())stopSelf();return restartPolicy();}
+        if(!started.compareAndSet(false,true))return restartPolicy();
+        persistentSession=systemStart||userRetry||lockdownActive();
+        automaticStart=systemStart;manualRetry=userRetry;
+        if(automaticStart||manualRetry){
+            String source=manualRetry?"Manual saved retry":BOOT_RECOVERY.equals(action)?"BOOT_COMPLETED":action==null?"sticky restart":"Android VPN start";
+            NativeBootAudit.record(this,manualRetry?"manual":"automatic",source+" · pid="+android.os.Process.myPid()+" · flags="+flags+" · startId="+id+" · lockdown at entry="+lockdownActive());
         }
         serviceRunning=true;
         Notification n=notification();
         if(Build.VERSION.SDK_INT>=34)startForeground(8402,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(8402,n);
-        report(systemStart?"STARTING — restoring strict configuration for held VPN capture":persistentSession?"STARTING — Android lockdown requested; restoring saved strict configuration":"STARTING — apps are not captured until VPN establishment");
+        report((systemStart||userRetry)?"STARTING — restoring strict configuration for held VPN capture":persistentSession?"STARTING — Android lockdown requested; restoring saved strict configuration":"STARTING — apps are not captured until VPN establishment");
         worker=new Thread(()->{
             Intent chosen=intent;
             if(persistentSession){
@@ -198,7 +205,7 @@ public final class NativeAppRoutingService extends VpnService {
             }
             run(chosen);
         },"WonheeAppRoutingWorker");worker.start();
-        return (persistentSession||systemStart)?START_STICKY:START_NOT_STICKY;
+        return restartPolicy();
     }
     private void requestStop(){stopping=true;NativeEndpointBootstrap b=bootstrap;if(b!=null)b.close();if(worker!=null)worker.interrupt();}
     @Override public void onRevoke(){revoked=true;requestStop();super.onRevoke();}
@@ -1036,11 +1043,11 @@ public final class NativeAppRoutingService extends VpnService {
     }
     private void report(String s){
         if(s.startsWith("ACTIVE")&&homeUnavailable())s="ACTIVE — PARTIAL; Home traffic blocked pending authenticated handshake\n"+s;
-        if(automaticStart&&!automaticOutcomeRecorded&&(s.startsWith("ACTIVE")||s.startsWith("NOT STARTED")||s.startsWith("BLOCKED")||s.startsWith("CAPTURE LOST")||s.startsWith("STOPPED"))){
+        if((automaticStart||manualRetry)&&!automaticOutcomeRecorded&&(s.startsWith("ACTIVE")||s.startsWith("NOT STARTED")||s.startsWith("BLOCKED")||s.startsWith("CAPTURE LOST")||s.startsWith("STOPPED"))){
             automaticOutcomeRecorded=true;
             // Existing status headlines are redacted; do not retain traffic,
             // profiles or the multiline diagnostic payload.
-            NativeBootAudit.record(this,"outcome",s.split("\\n",2)[0]);
+            NativeBootAudit.record(this,manualRetry?"manualOutcome":"outcome",s.split("\\n",2)[0]);
         }
         Log.i(TAG,s);getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("status",s).apply();
         String state=s.startsWith("ACTIVE")?"ACTIVE":s.startsWith("BLOCKED")?"BLOCKED":s.startsWith("RECOVERING")?"RECOVERING":s.startsWith("CAPTURE LOST")?"CAPTURE_LOST":s.startsWith("STOPPED")?"STOPPED":s.startsWith("NOT STARTED")?"FAILED":"STARTING";

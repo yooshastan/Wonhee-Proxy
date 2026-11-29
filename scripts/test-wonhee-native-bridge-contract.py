@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(187)' in gradle
+assert 'versionCode.set(188)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.29.6-lockdown-capture-first')" in gradle
+assert "versionName.set('0.29.7-crash-restart-policy')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -477,7 +477,7 @@ assert "NativePeerProfiles.requireSavedHomeRoute(this,selected)" in ui_activity
 lockdown = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLockdownSnapshot.java").read_text()
 assert "isAlwaysOn()&&isLockdownEnabled()" in app_routing
 assert "NativeLockdownSnapshot.restore(this)" in app_routing
-assert "persistentSession?START_STICKY:START_NOT_STICKY" in app_routing
+assert "NativeGuardLifecycle.keepSticky(started.get(),persistentSession,stopping,explicitStop,revoked)?START_STICKY:START_NOT_STICKY" in app_routing
 assert "NativeEgressGuard.reconcileUnderLockdown(this)" in app_routing
 assert "if(persistentSession&&!lockdownActive())return;" in app_routing
 assert "NativeLockdownSnapshot.save(this,config)" in ui_activity
@@ -492,13 +492,24 @@ assert 'android:name=".NativeLockdownBootReceiver" android:exported="false"' in 
 assert 'Intent.ACTION_BOOT_COMPLETED.equals' in boot and 'isUserUnlocked()' in boot
 assert 'NativeLockdownSnapshot.present(context)' in boot and 'NativeAppRoutingService.BOOT_RECOVERY' in boot
 assert 'BOOT_RECOVERY.equals(action)' in app_routing and 'LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE' in app_routing
-assert 'NativeBootAudit.record(this,"outcome"' in app_routing and 'NativeBootAudit.summary(this)' in ui_activity
+assert 'NativeBootAudit.record(this,manualRetry?"manualOutcome":"outcome"' in app_routing and 'NativeBootAudit.summary(this)' in ui_activity
 
 # Android 16's VPN owner query requires a running interface. Persistent startup
 # holds full capture first, then validates both flags before bootstrap or cleanup.
-assert 'persistentSession=systemStart||lockdownActive()' in app_routing
+assert 'persistentSession=systemStart||userRetry||lockdownActive()' in app_routing
 assert app_routing.index('stage="lockdown-held-capture"') < app_routing.index('if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE")') < app_routing.index('NativeEgressGuard.reconcileUnderLockdown(this)') < app_routing.index('stage="bootstrap";')
 assert 'return persistentSession?captureIntact()&&lockdownActive():noVpn();' in app_routing
 assert 'if(captured)discardCaptured();' in app_routing
 assert 'persistentSession&&!startupCaptureIntact()' in app_routing
 assert 'Retry saved lockdown connection' in ui_activity
+
+# F4: non-terminal diagnostic actions retain the existing service policy;
+# manual retry is not automatic boot evidence.
+for action in ("DNS_FUNCTIONAL_TEST","DNS_TEST","ROLE_RECOVERY_TEST","RECOVERY_TEST","ISOLATION_TEST","GUARD_TEST"):
+    line=next(x for x in app_routing.splitlines() if ("if("+action+".equals(action))") in x)
+    assert "return restartPolicy();" in line and "START_NOT_STICKY" not in line
+assert "explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;" in app_routing
+assert "MANUAL_LOCKDOWN_RETRY" in app_routing and "setAction(NativeAppRoutingService.MANUAL_LOCKDOWN_RETRY)" in ui_activity
+audit=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeBootAudit.java").read_text()
+assert 'if(key.equals("manual"))edit.remove("manualOutcome")' in audit
+assert 'if(key.equals("automatic"))edit.remove("outcome")' in audit

@@ -14,11 +14,12 @@ final class NativeBootAudit {
     }
     static synchronized void record(Context c,String key,String value){
         try{
-            if(!key.equals("boot")&&!key.equals("automatic")&&!key.equals("outcome"))return;
+            if(!key.equals("boot")&&!key.equals("automatic")&&!key.equals("outcome")&&!key.equals("manual")&&!key.equals("manualOutcome"))return;
             SharedPreferences prefs=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
             String text=value.length()>280?value.substring(0,280):value;
             SharedPreferences.Editor edit=prefs.edit();
             if(key.equals("automatic"))edit.remove("outcome");
+            if(key.equals("manual"))edit.remove("manualOutcome");
             edit.putString(key,"boot "+boot(c)+" · "+new java.util.Date()+" · "+text);
             if(!edit.commit())Log.w("WonheeAppRouting","BOOT AUDIT — receipt not persisted");
             Log.i("WonheeAppRouting","BOOT AUDIT — "+key+": "+text);
@@ -30,7 +31,9 @@ final class NativeBootAudit {
             return "Automatic startup receipts (may be from an earlier boot)\n"
                 +"Receiver: "+p.getString("boot","None")+"\n"
                 +"Service: "+p.getString("automatic","None")+"\n"
-                +"Result: "+p.getString("outcome","None");
+                +"Result: "+p.getString("outcome","None")+"\n"
+                +"Manual retry: "+p.getString("manual","None")+"\n"
+                +"Manual result: "+p.getString("manualOutcome","None");
         }catch(RuntimeException failure){return "Automatic startup receipts unavailable";}
     }
 }

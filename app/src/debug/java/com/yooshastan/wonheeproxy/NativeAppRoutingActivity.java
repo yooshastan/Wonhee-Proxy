@@ -56,7 +56,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.29.6 PREVIEW",12);
+        label(header,"PROXY  /  0.29.7 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -192,7 +192,7 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Retry saved lockdown connection",()->{
             if(NativeAppRoutingService.running()||!NativeLockdownSnapshot.present(this))return;
             if(VpnService.prepare(this)!=null){new android.app.AlertDialog.Builder(this).setMessage("Enable Always-on VPN and Block connections without VPN for Wonhee first.").setPositiveButton("OK",null).show();return;}
-            startForegroundService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.BOOT_RECOVERY));
+            startForegroundService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.MANUAL_LOCKDOWN_RETRY));
         });
         button(root,"Open Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
         label(root,"Encrypted DNS protocol",14);

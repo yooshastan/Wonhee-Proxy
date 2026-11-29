@@ -9,6 +9,10 @@ public final class NativeGuardLifecycleTest {
         check(!NativeGuardLifecycle.laterBoot(5,-1));
         for(String s:new String[]{"ACTIVE","BLOCKED","RECOVERING","CAPTURE_LOST","STARTING"})check(NativeGuardLifecycle.liveState(s));
         for(String s:new String[]{"IDLE","STOPPED","INACTIVE","FAILED","STALE"})check(!NativeGuardLifecycle.liveState(s));
-        System.out.println("Guard reboot and live-state classification PASS");
+        for(int mask=0;mask<32;mask++){
+            boolean started=(mask&1)!=0,persistent=(mask&2)!=0,stopping=(mask&4)!=0,explicitStop=(mask&8)!=0,revoked=(mask&16)!=0;
+            check(NativeGuardLifecycle.keepSticky(started,persistent,stopping,explicitStop,revoked)==(mask==3));
+        }
+        System.out.println("Guard reboot, live-state and restart-policy classification PASS");
     }
 }
