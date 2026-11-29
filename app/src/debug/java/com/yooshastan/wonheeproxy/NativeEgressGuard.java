@@ -32,6 +32,9 @@ final class NativeEgressGuard {
         try{return android.provider.Settings.Global.getInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);}
         catch(RuntimeException e){return -1;}
     }
+    static boolean rebootCheckAvailable(Context c){
+        return pending(c)&&NativeGuardLifecycle.laterBoot(prefs(c).getInt(BOOT,-1),bootCount(c));
+    }
     private static String bootEvidence(Context c){
         int old=prefs(c).getInt(BOOT,-1),now=bootCount(c);
         return old<0||now<0?"Boot continuity unknown (legacy or unavailable)":old==now?"Same boot as installation":"Boot changed since installation";
@@ -177,6 +180,23 @@ final class NativeEgressGuard {
                 +" · filter: "+filter+" · NAT: "+nat+"\n"+bootEvidence(c)+"\n"+counters
                 +"\nJournal retained; counters are cumulative, packet protection not proven";
 
+        }
+    }
+    // Explicit user action only; no kernel mutation or automatic VPN start.
+    static String acknowledgeReboot(Context c)throws Exception{
+        synchronized(LOCK){
+            if(NativeAppRoutingService.running())throw new IllegalStateException("STOP_VPN_FIRST");
+            String data=prefs(c).getString(KEY,null);
+            if(data==null||!rebootCheckAvailable(c))throw new IllegalStateException("EGRESS_REBOOT_UNCONFIRMED");
+            NativeEgressGuardPlan p=NativeEgressGuardPlan.decode(data);
+            RootShell shell=new RootShell(c.getApplicationContext());
+            NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(shell::run);
+            runtime.requireRebootAbsence(p);
+            if(!data.equals(prefs(c).getString(KEY,null))||!rebootCheckAvailable(c)||NativeAppRoutingService.running())
+                throw new IllegalStateException("EGRESS_JOURNAL_MISMATCH");
+            if(!clearJournal(c,"Later boot: owned rules absent; no reboot protection established"))
+                throw new IllegalStateException("EGRESS_JOURNAL_CLEAR_FAILED");
+            return "Previous rules absent · VPN not active; start manually to establish new protection";
         }
     }
     static String recover(Context c)throws Exception{

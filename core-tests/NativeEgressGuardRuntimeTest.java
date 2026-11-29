@@ -118,6 +118,10 @@ public final class NativeEgressGuardRuntimeTest {
   restarted.remove(restored);check(restarted.offlineState(restored).equals("Absent"));
   for(int f:new int[]{4,6})check(fake.tables.get(f).size()==2&&fake.tables.get(f).get("OUTPUT").equals(Arrays.asList("-j AFWALL")));
   // Journal persisted but kernel state absent (e.g. reboot): never report protected.
+  before=fake.mutations.size();restarted.requireRebootAbsence(restored);check(fake.mutations.size()==before);
+  fake.tables.get(4).put(restored.chain(4),new ArrayList<>());
+  reject(()->restarted.requireRebootAbsence(restored));check(fake.mutations.size()==before);
+  fake.tables.get(4).remove(restored.chain(4));
   check(restarted.offlineState(restored).equals("Absent"));
   check(fake.mutations.stream().noneMatch(x->x.contains(" -F ")||x.contains(" -P ")||x.contains(" -D OUTPUT -j AFWALL")));
   NativeEgressGuardPlan bridge=new NativeEgressGuardPlan("123456abcdef","tun0",10123,1,false,endpoints,34567);
@@ -174,7 +178,12 @@ public final class NativeEgressGuardRuntimeTest {
   fake.tables.remove(16);
   runtime.install(v4root);runtime.installValidation(v4nat);runtime.verify(v4root);runtime.verify(v4nat);
   check(runtime.validationCounters(v4nat).equals("NAT IPv4 redirect UDP=1 TCP=2 · IPv6 redirect not installed"));
+  reject(()->runtime.requireRebootAbsence(v4root));
   runtime.remove(v4nat);runtime.remove(v4root);
+  before=fake.mutations.size();runtime.requireRebootAbsence(v4root);check(fake.mutations.size()==before);
+  fake.tables.get(14).put(v4nat.chain(4),new ArrayList<>());
+  reject(()->runtime.requireRebootAbsence(v4root));check(fake.mutations.size()==before);
+  fake.tables.get(14).remove(v4nat.chain(4));
   for(int f:new int[]{4,6,14})check(fake.tables.get(f).size()==2&&fake.tables.get(f).get("OUTPUT").equals(Arrays.asList("-j AFWALL")));
   System.out.println("Native egress guard, dual-stack and IPv4-only validation NAT rollback PASS");
  }

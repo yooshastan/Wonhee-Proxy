@@ -38,7 +38,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private static final int PROTECT_OFF=0,PROTECT_DNS=1,PROTECT_WIFI=2,PROTECT_STRICT=3;
     private static final String[] PROTECTION_MODES={"VPN only · no root guard","DNS / IPv6 guard","DNS / IPv6 + Wi-Fi recovery","Strict IP · crash-survival test"};
     private TextView rootGuardStatus,peerDetailsStatus,validationStatus;
-    private Button rootRecoverButton,rootInspectButton;
+    private Button rootRecoverButton,rootInspectButton,rootRebootButton;
     private boolean rootRecoveryBusy;
     private TextView hostsStatus,dnsHealth,dnsPending;
     private Button dnsTestButton,functionalTestButton;
@@ -55,7 +55,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.29.1 PREVIEW",12);
+        label(header,"PROXY  /  0.29.2 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -146,6 +146,21 @@ public final class NativeAppRoutingActivity extends Activity {
                         String msg;
                         try{msg=NativeEgressGuard.recover(this);}
                         catch(Exception e){msg="Root guard recovery refused or unconfirmed; journal retained";}
+                        final String result=msg;
+                        runOnUiThread(()->{rootRecoveryBusy=false;notice.setText(result);updateLive();});
+                    }).start();
+                }).setNegativeButton("Cancel",null).show();
+        });
+        rootRebootButton=button(root,"Check previous guard after reboot",()->{
+            if(rootRecoveryBusy||NativeAppRoutingService.running()||!NativeEgressGuard.rebootCheckAvailable(this))return;
+            new android.app.AlertDialog.Builder(this).setTitle("Check old guard without changing firewall?")
+                .setMessage("Only if a later boot is confirmed and every owned rule is absent will the old journal be acknowledged. This does not enable protection or start VPN.")
+                .setPositiveButton("Check",(d,b)->{
+                    rootRecoveryBusy=true;updateLive();
+                    new Thread(()->{
+                        String msg;
+                        try{msg=NativeEgressGuard.acknowledgeReboot(this);}
+                        catch(Exception e){msg="Reboot check refused or unconfirmed; journal retained. Inspect before explicit recovery.";}
                         final String result=msg;
                         runOnUiThread(()->{rootRecoveryBusy=false;notice.setText(result);updateLive();});
                     }).start();
@@ -276,12 +291,13 @@ public final class NativeAppRoutingActivity extends Activity {
         String state=prefs.getString("state","IDLE"),report=prefs.getString("status","Not started");
         long age=android.os.SystemClock.elapsedRealtime()-prefs.getLong("heartbeat",0);
         if(!NativeAppRoutingService.running()&&(state.equals("ACTIVE")||state.equals("BLOCKED")||state.equals("RECOVERING")||state.equals("CAPTURE_LOST")||state.equals("STARTING")))state="INACTIVE";
-        if(state.equals("ACTIVE")&&(age<0||age>8000))state="STALE";
+        if(NativeGuardLifecycle.liveState(state)&&(age<0||age>8000)&&NativeAppRoutingService.running())state="STALE";
+        if(state.equals("INACTIVE")||state.equals("STALE"))report="Last recorded diagnostics — NOT current protection evidence\n"+report;
         boolean busy=NativeAppRoutingService.running();
         int heldRole=prefs.getInt("isolationRole",-1);
         long holdSeconds=Math.max(0,(prefs.getLong("isolationUntil",0)-android.os.SystemClock.elapsedRealtime()+999)/1000);
         headline.setText(state.equals("ACTIVE")?(prefs.getBoolean("homeUnavailable",false)?"Partially connected · Home blocked":heldRole>=0&&heldRole<3&&holdSeconds>0?"Connected · "+NativePeerProfiles.SLOTS[heldRole]+" held · "+holdSeconds+" s":"Connected"):state.equals("BLOCKED")?"Traffic blocked":state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"Capture lost · protection unconfirmed":state.equals("STARTING")?"Connecting…":state.equals("STALE")?"Status stale":state.equals("FAILED")?"Connection refused":state.equals("INACTIVE")?"Service ended · protection unconfirmed":"Disconnected");
-        if(!busy&&NativeEgressGuard.pending(this))headline.setText("Guard recovery required · protection unconfirmed");
+        if(!busy&&NativeEgressGuard.pending(this))headline.setText(NativeEgressGuard.rebootCheckAvailable(this)?"Reboot detected · protection unconfirmed":"Guard recovery required · protection unconfirmed");
         if(peerDetailsStatus!=null)peerDetailsStatus.setText(state.equals("ACTIVE")?prefs.getString("peerDetails","Awaiting peer evidence")+"\n"+prefs.getString("trialStatus","No recovery trial"):state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")?report:"Not active");
         if(underlayStatus!=null)underlayStatus.setText(busy?"Physical connection · "+prefs.getString("underlay","pending")+"\n"+prefs.getString("networkPreference","")+" · migrations "+prefs.getLong("networkMigrations",0)+"\nPeer evidence: "+prefs.getString("peerEvidence","Not verified")+" · validation losses "+prefs.getLong("validationLosses",0)+"\nLast recovery: "+prefs.getString("lastRecoveryReason","none")+" · "+prefs.getLong("lastRecoveryMs",0)+" ms":"Physical connection · disconnected");
         speed.setText("↓ "+NativeRoutingMetrics.rate(state.equals("ACTIVE")?prefs.getLong("downRate",0):0)+"    ↑ "+NativeRoutingMetrics.rate(state.equals("ACTIVE")?prefs.getLong("upRate",0):0));
@@ -305,9 +321,10 @@ public final class NativeAppRoutingActivity extends Activity {
         int selected=0;for(AppRow r:apps)if(r.selected.isChecked())selected++;
         if(summary!=null)summary.setText("Configuration · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
         if(validationStatus!=null)validationStatus.setText("Validation bridge · "+(busy?prefs.getString("validationStatus","Pending"):"Off"));
-        if(rootGuardStatus!=null)rootGuardStatus.setText("Root guard · "+(busy?prefs.getString("egressGuardStatus","Waiting for VPN") : NativeEgressGuard.staleStatus(this)));
+        if(rootGuardStatus!=null)rootGuardStatus.setText("Root guard · "+(state.equals("STALE")?"Service heartbeat stale · protection unconfirmed":busy?prefs.getString("egressGuardStatus","Waiting for VPN") : NativeEgressGuard.staleStatus(this)));
         if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
         if(rootRecoverButton!=null)rootRecoverButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
+        if(rootRebootButton!=null)rootRebootButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.rebootCheckAvailable(this));
         startButton.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));stopButton.setEnabled(busy);status.setText(formatActivity(report));
     }
     private static String formatActivity(String report){

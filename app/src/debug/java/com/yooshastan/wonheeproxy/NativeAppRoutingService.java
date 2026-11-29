@@ -134,7 +134,7 @@ public final class NativeAppRoutingService extends VpnService {
     private int dnsProvider,dnsRole,dnsMode,dnsAlternate;
     private Set<String> blocklist=Collections.emptySet();
     private final AtomicBoolean started=new AtomicBoolean();
-    private volatile boolean stopping,explicitStop;
+    private volatile boolean stopping,explicitStop,revoked;
     private NativeEgressGuard egressGuard;
     private NativeValidationDnsBridge validationBridge;
     private boolean validationRelayReady(long now){
@@ -179,7 +179,7 @@ public final class NativeAppRoutingService extends VpnService {
         return START_NOT_STICKY;
     }
     private void requestStop(){stopping=true;NativeEndpointBootstrap b=bootstrap;if(b!=null)b.close();if(worker!=null)worker.interrupt();}
-    @Override public void onRevoke(){requestStop();super.onRevoke();}
+    @Override public void onRevoke(){revoked=true;requestStop();super.onRevoke();}
     @Override public void onDestroy(){requestStop();super.onDestroy();}
     private ConnectivityManager cm(){return (ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);}
     private boolean dnsOff(){return "off".equals(Settings.Global.getString(getContentResolver(),"private_dns_mode"));}
@@ -783,7 +783,12 @@ public final class NativeAppRoutingService extends VpnService {
             }
             if(validationBridge!=null)validationBridge.close();
             if(tun!=null){try{tun.close();}catch(Exception e){ok=false;}tun=null;}
-            if(stopping||captured)report(stats(ok?"STOPPED — peer sessions released; TUN closed; normal networking resumes":NativeEgressGuard.pending(this)?"STOPPED — owned guard journal retained; inspect/recover offline; protection unconfirmed":"STOPPED — cleanup unconfirmed"));
+            if(stopping||captured){
+                String end=revoked?"CAPTURE LOST — Android revoked VPN; protection unconfirmed":
+                    ok?"STOPPED — peer sessions released; TUN closed; normal networking resumes":
+                    NativeEgressGuard.pending(this)?"STOPPED — owned guard journal retained; inspect/recover offline; protection unconfirmed":"STOPPED — cleanup unconfirmed";
+                report(stats(end));
+            }
             serviceRunning=false;
             stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
         }

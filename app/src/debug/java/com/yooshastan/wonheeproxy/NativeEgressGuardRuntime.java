@@ -156,6 +156,13 @@ final class NativeEgressGuardRuntime {
         if(p.validationPlan()!=null)verify(p.validationPlan());
         return true;
     }
+    // Read-only: unavailable table listings are not evidence of absence.
+    void requireRebootAbsence(NativeEgressGuardPlan p)throws Exception{
+        for(int pass=0;pass<2;pass++){
+            preflight(p);
+            if(p.validationPlan()!=null)preflight(p.validationPlan());
+        }
+    }
     void remove(OwnedPlan p)throws Exception{
         // Refuse foreign or duplicate objects in all owned families before mutation.
         Map<Integer,Snapshot> snapshots=new LinkedHashMap<>();
