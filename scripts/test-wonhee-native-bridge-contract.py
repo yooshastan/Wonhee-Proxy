@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(197)' in gradle
+assert 'versionCode.set(198)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.0-rootless-preview')" in gradle
+assert "versionName.set('0.33.1-guided-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -616,3 +616,8 @@ assert 'this::chooseTopology' in ui_activity and 'this::guidedConnection' in ui_
 assert 'NativeRoutingSafety.setupProblem' in ui_activity and 'HOME_CONFIRMATION_REQUIRED' in ui_activity
 assert 'this::connectFromDashboard' in ui_activity and 'failureGuidance(report)' in ui_activity
 assert 'Confirming networks does not enable Home' in ui_activity
+
+# Guided preview status is a local receipt, not inferred from imported profiles.
+assert 'putInt("activePeerCount"' in app_routing and 'putInt("readyPeerMask",readyMask)' in app_routing
+assert 'prefs.getInt("readyPeerMask",0)' in ui_activity and 'homeCidr.setKeyListener(null)' in ui_activity
+assert 'if(!setupProblem().isEmpty()){guidedConnection();return;}' in ui_activity

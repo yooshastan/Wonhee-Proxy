@@ -68,7 +68,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.33.0",12);
+        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.33.1",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
@@ -131,7 +131,7 @@ public final class NativeAppRoutingActivity extends Activity {
         singleExit=new CheckBox(this);singleExit.setChecked(draft.getBoolean("singleExit",!draft.contains("home")));singleExit.setVisibility(View.GONE);root.addView(singleExit);
         home=new CheckBox(this);home.setChecked(draft.getBoolean("home",false));home.setVisibility(View.GONE);root.addView(home);
         label(root,"3 · Home networks (only needed for A + B + Home)",18);
-        homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setSaveEnabled(false);homeCidr.setHint("Home networks, e.g. 192.168.1.0/24");homeCidr.setText(restoreHomeSelection());root.addView(homeCidr);
+        homeCidr=new EditText(this);homeCidr.setSingleLine(false);homeCidr.setSaveEnabled(false);homeCidr.setHint("No confirmed Home networks");homeCidr.setText(restoreHomeSelection());homeCidr.setKeyListener(null);homeCidr.setFocusable(false);homeCidr.setContentDescription("Home network review; use Configure your home network to edit");root.addView(homeCidr);
         button(root,"Configure your home network",this::pickHomeRoute);
         label(root,"Effective Home networks only · separate multiple ranges with commas. The imported profile is unchanged. IPv6 remains blocked in this preview.",13);
         label(root,"Default Internet exit",15);fallback=spinner(root,new String[]{"Exit A","Exit B"},draft.getInt("default",0));
@@ -475,13 +475,28 @@ public final class NativeAppRoutingActivity extends Activity {
         if(functionalTestButton!=null)functionalTestButton.setEnabled(busy&&active);
         if(functionalStatus!=null)functionalStatus.setText("Functional DNS test · "+(active?prefs.getString("dnsFunctional","Not tested"):"Not active"));
         int selected=0;for(AppRow r:apps)if(r.selected.isChecked())selected++;
-        if(setupStatus!=null)setupStatus.setText(topologyName()+"\n"+(setupProblem().isEmpty()?"Profiles and topology ready · Connect runs final checks.":preflightReason(new NativePeerProfiles.Rejected(setupProblem()))));
+        String problem=setupProblem();
+        if(setupStatus!=null)setupStatus.setText("Next connection · "+topologyName()+"\n"+(problem.isEmpty()?"Profiles and topology ready · Connect runs final checks.":preflightReason(new NativePeerProfiles.Rejected(problem))));
+        for(int i=0;i<3;i++)if(profileReceipts[i]!=null){
+            boolean enabled=i==0||i==1&&!singleExit.isChecked()||i==2&&home.isChecked()&&!singleExit.isChecked();
+            String receipt=!profileInventoryReady?"Profile status unavailable":!profilePresent[i]?(enabled?"Required · import profile":"Optional · not imported"):!enabled?"Saved · not enabled for next connection":i==2&&problem.equals("HOME_CONFIRMATION_REQUIRED")?"Saved · confirm Home networks":"Saved · enabled for next connection";
+            if(busy&&state.equals("ACTIVE")){
+                int activeCount=prefs.getInt("activePeerCount",0),readyMask=prefs.getInt("readyPeerMask",0);
+                boolean held=heldRole==i&&holdSeconds>0;
+                receipt+="\nCurrent session · "+(i>=activeCount?"Not enabled":held?"Held / blocked":(readyMask&(1<<i))!=0?"Peer authenticated":"Peer unavailable / blocked");
+            }
+            profileReceipts[i].setText(receipt);
+        }
+        if(!busy)startButton.setText(problem.isEmpty()?"Connect":"Continue setup");
         if(topologyButton!=null){topologyButton.setText("Connection type · "+topologyName());topologyButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);}
         if(setupButton!=null)setupButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);
         if(connectionHelp!=null){
             boolean failed=state.equals("FAILED")||state.equals("BLOCKED")||state.equals("CAPTURE_LOST");
             connectionHelp.setVisibility(failed?View.VISIBLE:View.GONE);
-            if(failed)connectionHelp.setText(failureGuidance(report)+"\n\nDetails: "+report+"\nOpen Activity for the complete local report.");
+            if(failed){
+                String firstLine=report.split("\\n",2)[0];
+                connectionHelp.setText(failureGuidance(report)+"\n\nReason: "+firstLine+"\nOpen Activity for the complete local report.");
+            }
         }
         if(summary!=null)summary.setText("Next connection · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(singleExit.isChecked()?"1 exit · Exit A":home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
         if(validationStatus!=null)validationStatus.setText("Validation bridge · "+(busy?prefs.getString("validationStatus","Pending"):"Off"));
@@ -898,7 +913,7 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean live=NativeAppRoutingService.running()&&age>=0&&age<=8000;
         String state=p.getString("state","IDLE");
         if(!NativeGuardLifecycle.liveState(state)&&!"STOPPED".equals(state)&&!"FAILED".equals(state)&&!"IDLE".equals(state))state="UNKNOWN";
-        StringBuilder out=new StringBuilder("Wonhee VPN 0.33.0 · local health report\n").append(new java.util.Date())
+        StringBuilder out=new StringBuilder("Wonhee VPN 0.33.1 · local health report\n").append(new java.util.Date())
             .append("\nAndroid SDK: ").append(android.os.Build.VERSION.SDK_INT)
             .append("\nUID: ").append(android.os.Process.myUid())
             .append("\nService running: ").append(NativeAppRoutingService.running())
@@ -1043,6 +1058,7 @@ public final class NativeAppRoutingActivity extends Activity {
             .setPositiveButton("Connect",(d,b)->{showPage(0);connectFromDashboard();}).setNeutralButton("Connection type",(d,b)->chooseTopology()).setNegativeButton("Review",null).show();
     }
     private void connectFromDashboard(){
+        if(!setupProblem().isEmpty()){guidedConnection();return;}
         try{
             makeIntent();confirmHomeSelection();save();
             if(!"off".equals(android.provider.Settings.Global.getString(getContentResolver(),"private_dns_mode")))
@@ -1182,12 +1198,14 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         if(request>=IMPORT&&request<IMPORT+3&&data!=null&&data.getData()!=null){
             try(InputStream in=getContentResolver().openInputStream(data.getData())){
-                NativePeerProfiles.save(this,request-IMPORT,in);refresh();
+                NativePeerProfiles.save(this,request-IMPORT,in);
                 if(request==IMPORT+2){
                     // Imported credentials are saved, not activated; leave
                     // chosen topology intact and require Home confirmation.
-                    draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).commit();
-                    pickHomeRoute();
+                    if(!draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).commit())throw new java.io.IOException("Home confirmation state not saved");
+                    refresh();pickHomeRoute();
+                }else{
+                    refresh();notice.setText(NativePeerProfiles.SLOTS[request-IMPORT]+" profile saved. Connection type unchanged.");
                 }
             }catch(NativePeerProfiles.Rejected e){notice.setText("Import refused: "+e.code);showPage(0);}
             catch(Exception|LinkageError e){notice.setText("Import refused");showPage(0);}

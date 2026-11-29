@@ -50,3 +50,6 @@ Status: source audit and compatibility-preserving contract/test groundwork only.
 
 ## 0.33.0 rootless device preview (versionCode 197)
 This is an intermediate Batch I acceptance build, not the public beta or a completion claim. The debug package and local signer remain unchanged; official release version and package remain unchanged. Same signed debug APK on stock Samsung A36 and rooted Pixel 8a. No Shizuku or ADB runtime dependency. IPv4 forwarding only; captured IPv6 is explicitly denied, never bypassed. Enhanced single-exit, full IPv6 support and release packaging remain later acceptance gates. Existing rooted update audit remains mandatory on Pixel even for Standard. Stock first-install and update checks are separate and must not be used to bypass a failed rooted audit.
+
+## 0.33.1 guided preview (versionCode 198)
+Consolidates verified Home IPv4 multi-range implementation and topology guidance. Read-only Home review plus explicit confirmation, separate import and activation, draft vs current authenticated peer status, guided setup before Connect, actionable failure reason. Same debug app identity and dev signer, no production version change, no commercial integration. Home DNS forwarding and IPv6 forwarding remain blocked/pending. No security downgrade or route fallback. Physical device verification required.
