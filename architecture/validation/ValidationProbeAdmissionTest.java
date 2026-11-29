@@ -56,6 +56,10 @@ public final class ValidationProbeAdmissionTest {
         ValidationProbeAdmission.Lease max=ValidationProbeAdmission.fromAuthenticatedAnswer(s,q,answer(q,IP,3600),1000);
         check(!max.allows(s,61000,1073,IP,443,host));
         reject(s,q,a,Long.MAX_VALUE);
+        reject(s,new byte[0],a,1000);
+        reject(s,new byte[1],a,1000);
+        reject(s,q,new byte[0],1000);
+        reject(s,null,a,1000);
         System.out.println("Offline validation destination lease and fail-closed lifecycle PASS");
     }
 }

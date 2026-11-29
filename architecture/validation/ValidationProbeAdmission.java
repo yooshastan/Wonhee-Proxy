@@ -55,7 +55,7 @@ final class ValidationProbeAdmission {
      * physical DNS or data from the requesting socket.
      */
     static Lease fromAuthenticatedAnswer(Session s,byte[] query,byte[] answer,long now)throws IOException{
-        if(s==null||!s.eligible()||now<0||now>Long.MAX_VALUE-MAX_LEASE_MS||query==null||answer==null)
+        if(s==null||!s.eligible()||now<0||now>Long.MAX_VALUE-MAX_LEASE_MS||query==null||query.length<17||answer==null||answer.length<17)
             throw new IOException("session not eligible");
         byte[] canonical=NativeValidationDnsPolicy.canonical(query,u16(query,0));
         if(!Arrays.equals(canonical,query))throw new IOException("not canonical");
