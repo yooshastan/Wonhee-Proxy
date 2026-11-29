@@ -77,6 +77,11 @@ public final class NativeAppRoutingService extends VpnService {
             return s.isAlwaysOn()||s.isLockdownEnabled()?"PERSISTENT":"OFF";
         }catch(RuntimeException e){return "UNKNOWN";}
     }
+    static boolean liveLockdownProof(){
+        NativeAppRoutingService s=currentService;
+        try{return s!=null&&serviceRunning&&!s.stopping&&s.captureIntact()&&s.lockdownActive();}
+        catch(RuntimeException e){return false;}
+    }
     // Local, process-memory-only diagnostic. Never include names, remote
     // addresses, or per-UID activity in exported logs or persistent preferences.
     private static volatile Map<Integer,String> uidEvidence=Collections.emptyMap();

@@ -24,6 +24,10 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
         catch(RuntimeException e){return -1;}
     }
     private static boolean hint(Context c){
+        // For a live service, use actual owned capture and public VPN APIs.
+        // For an absent service, retain the old strict owner+lockdown hint;
+        // if Android hides the owner, let system Always-on recover instead.
+        if(NativeAppRoutingService.running())return NativeAppRoutingService.liveLockdownProof();
         try{return c.getPackageName().equals(Settings.Secure.getString(c.getContentResolver(),"always_on_vpn_app"))
                 &&Settings.Secure.getInt(c.getContentResolver(),"always_on_vpn_lockdown",0)==1;}
         catch(RuntimeException e){return false;}
@@ -92,7 +96,7 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
                 boolean same=b>=0&&p.getInt("boot",-1)==b,saved=NativeLockdownSnapshot.present(context),lock=hint(context);
                 UserManager user=context.getSystemService(UserManager.class);
                 if(pausedForDisconnect(context)||!opted||!armed||!same||!saved||!lock||user==null||!user.isUserUnlocked()){
-                    disarm(context,"Monitor suspended · opt-in, boot, unlock, snapshot or lockdown hint missing");return;
+                    disarm(context,"Monitor suspended · opt-in, boot, unlock, snapshot or lockdown proof unavailable; Android Always-on remains responsible for system recovery");return;
                 }
                 p.edit().putString("lastTick",new java.util.Date()+" · "+(NativeAppRoutingService.running()?"service present":"service absent"))
                     .putLong("lastTickElapsed",SystemClock.elapsedRealtime()).commit();

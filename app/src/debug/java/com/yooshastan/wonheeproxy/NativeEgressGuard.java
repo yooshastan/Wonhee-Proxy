@@ -280,7 +280,12 @@ final class NativeEgressGuard {
     // Android 16 restricts normal app reads of the always-on owner.
     // Existing owned journal only; background thread; no settings writes.
     static boolean rootDisconnectSwitchesOff(Context c){
-        if(android.os.Process.myUid()/100000!=0||!pending(c))return false;
+        return pending(c)&&rootMaintenanceSwitchesOff(c);
+    }
+    // Explicit rooted maintenance may audit even after the journal was cleared.
+    // Never call from ordinary Standard connection/stop or UI polling.
+    static boolean rootMaintenanceSwitchesOff(Context c){
+        if(android.os.Process.myUid()/100000!=0)return false;
         try{
             RootShell shell=new RootShell(c.getApplicationContext());
             List<String> values=new ArrayList<>();

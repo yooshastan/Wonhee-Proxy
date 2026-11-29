@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(200)' in gradle
+assert 'versionCode.set(201)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.3-disconnect-preview')" in gradle
+assert "versionName.set('0.33.4-shutdown-audit-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -552,8 +552,8 @@ assert 'else{egressGuard.retain();ok=false;}' in app_routing
 # H1/H2: explicit maintenance and local health report. No network authority.
 assert 'android:label="Wonhee VPN Preview"' in manifest
 assert 'this::prepareForUpdate' in ui_activity and 'NativeRecoveryMonitor.disable(this)' in ui_activity
-assert 'if(NativeAppRoutingService.running()||!updateSwitchesOff())throw' in ui_activity
-assert 'NativeEgressGuard.recover(this);\n                NativeEgressGuard.verifyUpdateFirewallClean(this);' in ui_activity
+assert 'NativeEgressGuard.rootMaintenanceSwitchesOff(this)' in ui_activity
+assert 'NativeEgressGuard.verifyUpdateFirewallClean(this);' in ui_activity and 'NativeEgressGuard.recoverForDisconnect(this,' in ui_activity
 assert 'static void verifyUpdateFirewallClean' in egress and 'new String[]{"iptables-save","ip6tables-save"}' in egress
 assert 'EXPORT_DIAGNOSTICS' in ui_activity and 'out.write(healthReport().getBytes' in ui_activity
 assert 'No tunnel keys, endpoints, raw packet data, app inventory or raw status included.' in ui_activity
@@ -644,3 +644,11 @@ assert 'pending?NativeEgressGuard.rootDisconnectSwitchesOff(this)' in ui_activit
 assert 'settings --user 0 get secure always_on_vpn_app' in egress
 assert 'NativeGuardLifecycle.rootSwitchesOff' in egress
 assert 'recoverForDisconnect(this,()->!NativeAppRoutingService.running()' in ui_activity
+
+# Shutdown and rooted maintenance use independent live/privileged evidence.
+assert 'NativeAppRoutingService.liveLockdownProof()' in monitor
+assert 'static boolean rootMaintenanceSwitchesOff(Context c)' in egress
+assert 'return pending(c)&&rootMaintenanceSwitchesOff(c)' in egress
+assert 'Recovery suspension not persisted' in ui_activity
+assert 'this::finishDisconnect' in ui_activity
+assert 'no running service or guard journal. Android switches and stock device state must be checked by workstation installer.' in ui_activity
