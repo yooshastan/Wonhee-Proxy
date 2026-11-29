@@ -22,3 +22,18 @@ regression, unless the user explicitly changes this ordering.
 All product batches are gated by safe, device-verified behavior; CI-only
 compilation does not establish network security or leak freedom. Components
 remain opt-in until protection, rollback and compatibility are demonstrated.
+
+## 2027 commercial architecture overlay (non-disruptive)
+Original A–I sequence and acceptance gates above are retained. The historical position column is a baseline, not a claim of current completion. See [rootless foundation](ROOTLESS_STANDARD_ENHANCED_FOUNDATION.md), [0.33.0 device acceptance](PRODUCT_BATCH_I_0330_DEVICE_ACCEPTANCE.md), and [commercial architecture](COMMERCIAL_ARCHITECTURE_2027.md).
+
+| Batch | Architectural addition, not a new delivery gate for earlier batches |
+| --- | --- |
+| A–B | Native and root capabilities independent of licensing; user-supplied profiles, multi-exit and routing remain local and free. No commercial code dependency. |
+| C | Baseline recovery stays free. Define a future optional scheduler/automation port that cannot mutate safety rules or override fail-closed behavior. |
+| D–E | Encrypted DNS and baseline filtering remain free. Synthetic fixtures and controlled benchmark methodology only; no DNS, traffic or ad-behavior export. |
+| F | Security invariants: no entitlement/consent checks in protection, packet, routing, DNS, egress or recovery decisions; no commercial failure may relax policy. |
+| G | Preserve recovery monitor independently. Optional jobs must have bounded resource budgets, cancellation, no protected socket authority, no new startup work. |
+| H | Document independent settings for operating mode, software plan, local benchmarks, optional future research; do not show misleading inactive toggles or upsell security. |
+| I | Preserve existing rootless/Enhanced regression gates and public beta preparation; parallel standalone contract checks, license and permission review. No new production dependencies, telemetry, licensing calls, accounts or provisioning. |
+
+Post-I commercial phases, after baseline release readiness (retain existing Moka backlog priority): C1 local synthetic benchmarks; C2 optional Pro software entitlements; C3 independently approved privacy-preserving research/YS Intelligence; C4 optional managed Connect; C5 Studio Pass. C1–C5 are commercial phase labels, not replacements for Product Batch C. No fixed launch dates or payment pricing until validated. Research and Connect each require independent approval and formal legal/store review; no commercial activation via a remote switch in this phase.
