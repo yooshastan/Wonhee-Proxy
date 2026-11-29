@@ -610,3 +610,9 @@ assert 'NativeAppRoutingPolicy.forHomeRanges(home?homeCidr:null' in app_routing
 assert 'NativeHomeRoutes.normalize(homeCidr).split(",")' in app_routing
 assert 'Configure your home network' in ui_activity and 'NativeHomeRoutes.dnsHostSuggestions' in ui_activity
 assert 'homeCovered[i]' in native_route and 'for _,p:=range s.home' in native_route
+
+# Guided topology keeps internal legacy flags but exposes one explicit choice.
+assert 'this::chooseTopology' in ui_activity and 'this::guidedConnection' in ui_activity
+assert 'NativeRoutingSafety.setupProblem' in ui_activity and 'HOME_CONFIRMATION_REQUIRED' in ui_activity
+assert 'this::connectFromDashboard' in ui_activity and 'failureGuidance(report)' in ui_activity
+assert 'Confirming networks does not enable Home' in ui_activity

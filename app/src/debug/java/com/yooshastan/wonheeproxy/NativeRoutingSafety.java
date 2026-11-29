@@ -23,6 +23,18 @@ final class NativeRoutingSafety {
         if(single&&(home||rootGuard))throw new IllegalArgumentException("SINGLE_REQUIRES_STANDARD_WITHOUT_HOME");
         return single?1:home?3:2;
     }
+    // Offline setup readiness: profile import is not activation. Report the
+    // first actionable blocker without mutating any chosen route or mode.
+    static String setupProblem(boolean single,boolean home,boolean enhanced,boolean hasA,boolean hasB,boolean hasHome,boolean confirmed,int fallback,int dns){
+        if(single&&home)return "CHOOSE_ONE_TOPOLOGY";
+        if(single&&enhanced)return "SINGLE_REQUIRES_STANDARD";
+        if(!hasA)return "exit-a/PROFILE_MISSING";
+        if(!single&&!hasB)return "exit-b/PROFILE_MISSING";
+        if(home&&!hasHome)return "home/PROFILE_MISSING";
+        if(home&&!confirmed)return "HOME_CONFIRMATION_REQUIRED";
+        if(single&&(fallback!=0||dns!=0))return "SINGLE_REQUIRES_STANDARD_EXIT_A";
+        return "";
+    }
     static boolean activeRole(int role,int count){return count>=1&&count<=3&&role>=0&&role<count;}
     static boolean internetReady(int count,long[] ages){
         return activeRole(0,count)&&ages!=null&&ages.length>=count&&ages[0]>=0&&(count==1||ages[1]>=0);

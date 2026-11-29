@@ -19,7 +19,11 @@ public final class NativeAppRoutingActivity extends Activity {
     private final Spinner[] protocols=new Spinner[NativeAppRoutingPolicy.SELECTORS.length];
     private final EditText[] overrides=new EditText[3];
     private TextView status,profiles,headline,speed,blocked,summary,sectionTitle,notice,underlayStatus;
-    private Button startButton,stopButton;
+    private Button startButton,stopButton,setupButton,topologyButton;
+    private TextView setupStatus,connectionHelp;
+    private final boolean[] profilePresent=new boolean[3];
+    private boolean profileInventoryReady;
+    private static final String HOME_RECONFIRM="homeNeedsConfirmation_v2";
     private final LinearLayout[] pages=new LinearLayout[5];
     private final Button[] tabs=new Button[5];
     private ScrollView scroll;
@@ -81,12 +85,12 @@ public final class NativeAppRoutingActivity extends Activity {
         underlayStatus=label(dashboard,"Physical connection · disconnected",14);
         speed=label(dashboard,"↓ 0 B/s   ↑ 0 B/s",20);speed.setPadding(dp(12),dp(12),dp(12),dp(8));
         blocked=label(dashboard,"Blocked DNS · 0",17);blocked.setPadding(dp(12),dp(8),dp(12),dp(12));blocked.setBackground(round(PINK,14));
-        startButton=button(dashboard,"Connect",()->{
-            try{makeIntent();confirmHomeSelection();save();Intent consent=VpnService.prepare(this);if(consent!=null)startActivityForResult(consent,VPN);else launch();}
-            catch(Exception e){notice.setText("Start refused: "+preflightReason(e));}
-        });styleButton(startButton,ACCENT,0xffffffff);
+        setupStatus=label(dashboard,"Checking setup…",15);
+        setupButton=button(dashboard,"Set up connection",this::guidedConnection);
+        startButton=button(dashboard,"Connect",this::connectFromDashboard);styleButton(startButton,ACCENT,0xffffffff);
         stopButton=button(dashboard,"Disconnect",()->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP)));
         notice=label(root,"",14);
+        connectionHelp=label(root,"",15);connectionHelp.setBackground(round(PINK,14));connectionHelp.setPadding(dp(12),dp(8),dp(12),dp(8));connectionHelp.setVisibility(View.GONE);
         guidedStatusHome=label(root,"Persistent protection · setup",14);
         homeHealth=label(root,"Connection health · awaiting evidence",14);
         homeHealth.setPadding(dp(12),dp(10),dp(12),dp(10));homeHealth.setBackground(round(SURFACE,14));
@@ -109,8 +113,10 @@ public final class NativeAppRoutingActivity extends Activity {
         button(homeTools,"Enable traffic notification",()->{if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},8330);else notice.setText("Notification permission already available.");});
         root=pages[1];
         label(root,"Tunnels",23);
-        label(root,"Your encrypted WireGuard profiles",16);
-        label(root,"Start with Exit A alone in Standard, or enable two exits and optional Home for authorized private destinations. Enhanced requires two exits in this preview.",14);
+        label(root,"1 · Choose your connection",18);
+        topologyButton=button(root,"Choose connection type",this::chooseTopology);
+        label(root,"2 · Import your encrypted WireGuard profiles",18);
+        label(root,"Importing a profile saves it. Only the connection type you choose determines which tunnels are enabled. You can keep unused profiles for later.",14);
         profiles=label(root,"",14);
         for(int i=0;i<3;i++){
             final int slot=i;
@@ -120,9 +126,11 @@ public final class NativeAppRoutingActivity extends Activity {
             button(tunnelCard,"Import or replace profile",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot));
             EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;LinearLayout endpointOptions=fold(tunnelCard,"Advanced endpoint override");endpointOptions.addView(ip);
         }
-        singleExit=new CheckBox(this);singleExit.setText("Single tunnel · Exit A (Standard)");singleExit.setChecked(draft.getBoolean("singleExit",!draft.contains("home")));root.addView(singleExit);
-        label(root,"Exit B and Home remain saved but inactive in single mode. Rules assigned to inactive exits are blocked, never silently reassigned. Select Exit A for default Internet and DNS, turn off Home, and choose Standard protection.",13);
-        home=new CheckBox(this);home.setText("Include Home private route");home.setChecked(draft.getBoolean("home",false));root.addView(home);
+        // Keep legacy preference/intent representation, but do not expose
+        // conflicting independent checkboxes to customers.
+        singleExit=new CheckBox(this);singleExit.setChecked(draft.getBoolean("singleExit",!draft.contains("home")));singleExit.setVisibility(View.GONE);root.addView(singleExit);
+        home=new CheckBox(this);home.setChecked(draft.getBoolean("home",false));home.setVisibility(View.GONE);root.addView(home);
+        label(root,"3 · Home networks (only needed for A + B + Home)",18);
         homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setSaveEnabled(false);homeCidr.setHint("Home networks, e.g. 192.168.1.0/24");homeCidr.setText(restoreHomeSelection());root.addView(homeCidr);
         button(root,"Configure your home network",this::pickHomeRoute);
         label(root,"Effective Home networks only · separate multiple ranges with commas. The imported profile is unchanged. IPv6 remains blocked in this preview.",13);
@@ -467,6 +475,14 @@ public final class NativeAppRoutingActivity extends Activity {
         if(functionalTestButton!=null)functionalTestButton.setEnabled(busy&&active);
         if(functionalStatus!=null)functionalStatus.setText("Functional DNS test · "+(active?prefs.getString("dnsFunctional","Not tested"):"Not active"));
         int selected=0;for(AppRow r:apps)if(r.selected.isChecked())selected++;
+        if(setupStatus!=null)setupStatus.setText(topologyName()+"\n"+(setupProblem().isEmpty()?"Profiles and topology ready · Connect runs final checks.":preflightReason(new NativePeerProfiles.Rejected(setupProblem()))));
+        if(topologyButton!=null){topologyButton.setText("Connection type · "+topologyName());topologyButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);}
+        if(setupButton!=null)setupButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);
+        if(connectionHelp!=null){
+            boolean failed=state.equals("FAILED")||state.equals("BLOCKED")||state.equals("CAPTURE_LOST");
+            connectionHelp.setVisibility(failed?View.VISIBLE:View.GONE);
+            if(failed)connectionHelp.setText(failureGuidance(report)+"\n\nDetails: "+report+"\nOpen Activity for the complete local report.");
+        }
         if(summary!=null)summary.setText("Next connection · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(singleExit.isChecked()?"1 exit · Exit A":home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
         if(validationStatus!=null)validationStatus.setText("Validation bridge · "+(busy?prefs.getString("validationStatus","Pending"):"Off"));
         if(rootGuardStatus!=null)rootGuardStatus.setText("Root guard · "+(state.equals("STALE")?"Service heartbeat stale · protection unconfirmed":busy?prefs.getString("egressGuardStatus","Waiting for VPN") : NativeEgressGuard.staleStatus(this)));
@@ -506,6 +522,7 @@ public final class NativeAppRoutingActivity extends Activity {
         try{
             SecureTunnelProfileStore.Profile profile=NativePeerProfiles.load(this)[2];
             if(profile==null)return current;
+            if(draft.getBoolean(HOME_RECONFIRM,false))return current;
             String selected=NativeHomeRoutes.restoreSelection(profile.configuration,draft.getString(CONFIRMED_HOME,""),current);
             android.content.SharedPreferences.Editor e=draft.edit().putString("homeCidr",selected);
             if(!selected.isEmpty())e.putString(CONFIRMED_HOME,selected);
@@ -516,6 +533,7 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     private void confirmHomeSelection()throws Exception{
         if(!home.isChecked())return;
+        if(draft.getBoolean(HOME_RECONFIRM,false))throw new NativePeerProfiles.Rejected("HOME_CONFIRMATION_REQUIRED");
         String selected=NativeHomeRoutes.normalize(homeCidr.getText().toString().trim());
         NativePeerProfiles.requireSavedHomeRoute(this,selected);
         if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).commit())
@@ -537,15 +555,15 @@ public final class NativeAppRoutingActivity extends Activity {
                 String current=input.getText().toString().trim();input.setText(current.isEmpty()?route:current+","+route);
             });
             if(!dnsHosts.isEmpty())label(form,"Imported private DNS host(s): "+String.join(", ",dnsHosts)+". These are exact host addresses, not LAN suggestions. Home DNS forwarding is not available yet; managed encrypted DNS stays active.",13);
-            label(form,"Confirming Home enables the two Internet exits + Home configuration. Both Internet profiles must be configured. IPv6 forwarding is not supported in this preview.",13);
+            label(form,"Confirming networks does not enable Home. Choose A + B + Home as your connection type when ready. IPv6 forwarding is not supported in this preview.",13);
             android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Configure your home network").setView(form)
                 .setPositiveButton("Confirm networks",null).setNegativeButton("Cancel",null).create();
             dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 try{
                     String selected=NativeHomeRoutes.normalize(input.getText().toString().trim());
                     NativePeerProfiles.requireSavedHomeRoute(this,selected);
-                    if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).commit())throw new java.io.IOException();
-                    homeCidr.setText(selected);singleExit.setChecked(false);home.setChecked(true);save();dialog.dismiss();
+                    if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).putBoolean(HOME_RECONFIRM,false).commit())throw new java.io.IOException();
+                    homeCidr.setText(selected);save();dialog.dismiss();updateLive();
                 }catch(Exception e){input.setError("Enter distinct private IPv4 network ranges covered by this profile. Check your router LAN settings; Internet defaults and IPv6 are not accepted yet.");}
             }));
             dialog.show();
@@ -730,7 +748,9 @@ public final class NativeAppRoutingActivity extends Activity {
             }catch(Exception ignored){/* Never expose archive contents, passphrases or parser details. */}
             finally{Arrays.fill(pass,'\0');if(clear!=null)Arrays.fill(clear,(byte)0);if(packet!=null)Arrays.fill(packet,(byte)0);}
             final boolean ok=success;runOnUiThread(()->{
-                archiveBusy=false;if(isDestroyed()||isFinishing())return;progress.dismiss();refresh();
+                archiveBusy=false;if(isDestroyed()||isFinishing())return;progress.dismiss();
+                if(ok&&!exporting)draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).commit();
+                refresh();
                 new android.app.AlertDialog.Builder(this).setTitle(ok?"Complete":"Archive operation refused").setMessage(ok?(exporting?"Encrypted profile archive saved. Keep its passphrase safe.":"Profiles restored. Review enabled tunnels, default exit, DNS, Home route and resave persistent startup before enabling lockdown."):"Check passphrase, archive integrity, profile compatibility and stopped VPN state. No plaintext backup is produced.").setPositiveButton("OK",null).show();
             });
         },"WonheeProfileArchive").start();
@@ -975,7 +995,84 @@ public final class NativeAppRoutingActivity extends Activity {
         try{startForegroundService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.MANUAL_LOCKDOWN_RETRY));showPage(0);}
         catch(RuntimeException e){new android.app.AlertDialog.Builder(this).setMessage("Android refused recovery start: "+e.getClass().getSimpleName()).setPositiveButton("OK",null).show();}
     }
+    private String topologyName(){
+        if(singleExit.isChecked()&&home.isChecked())return "Choose a valid connection type";
+        return singleExit.isChecked()?"Exit A only":home.isChecked()?"Exit A + B + Home":"Exit A + B";
+    }
+    private String setupProblem(){
+        if(!profileInventoryReady)return "ENCRYPTED_STORE_UNAVAILABLE";
+        return NativeRoutingSafety.setupProblem(singleExit.isChecked(),home.isChecked(),rootGuardSelected(),
+            profilePresent[0],profilePresent[1],profilePresent[2],
+            !draft.getBoolean(HOME_RECONFIRM,false)&&!homeCidr.getText().toString().trim().isEmpty(),
+            fallback.getSelectedItemPosition(),dnsRole.getSelectedItemPosition());
+    }
+    private void chooseTopology(){
+        if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy)return;
+        new android.app.AlertDialog.Builder(this).setTitle("Choose your connection")
+            .setItems(new String[]{"Exit A only · Standard, one profile","Exit A + B · two Internet profiles","Exit A + B + Home · three profiles and confirmed Home networks"},(d,i)->{
+                if(i==0&&rootGuardSelected()){
+                    new android.app.AlertDialog.Builder(this).setTitle("Single tunnel needs Standard")
+                        .setMessage("This preview requires two Internet exits for Enhanced protection. Choose Standard explicitly in Protection, or choose two exits. Existing root protection is not changed automatically.")
+                        .setPositiveButton("Protection",(x,y)->showPage(3)).setNegativeButton("Cancel",null).show();return;
+                }
+                String description=i==0?"Only Exit A is enabled. Default Internet and managed DNS will use Exit A. Explicit Exit B rules remain blocked, not reassigned.":i==1?"Enable both Internet exits. Home stays saved but inactive. Existing routing and DNS choices remain.":"Enable both Internet exits and Home. Confirm private Home networks before connecting. No Internet traffic uses Home.";
+                new android.app.AlertDialog.Builder(this).setTitle("Confirm connection type").setMessage(description).setPositiveButton("Use this connection",(x,y)->{
+                    boolean old=draftReady;draftReady=false;
+                    try{singleExit.setChecked(i==0);home.setChecked(i==2);if(i==0){fallback.setSelection(0);dnsRole.setSelection(0);}save();}
+                    finally{draftReady=old;}
+                    showPage(1);updateLive();
+                }).setNegativeButton("Cancel",null).show();
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private void guidedConnection(){
+        if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy)return;
+        String problem=setupProblem();
+        if(problem.equals("CHOOSE_ONE_TOPOLOGY")){chooseTopology();return;}
+        if(problem.equals("SINGLE_REQUIRES_STANDARD")){showPage(3);showSetupFailure(new NativePeerProfiles.Rejected(problem));return;}
+        if(problem.endsWith("/PROFILE_MISSING")){
+            int slot=problem.startsWith("exit-a/")?0:problem.startsWith("exit-b/")?1:2;
+            showPage(1);new android.app.AlertDialog.Builder(this).setTitle("Import "+NativePeerProfiles.SLOTS[slot])
+                .setMessage("Your chosen connection requires this WireGuard profile. Import its configuration file, or explicitly choose a different connection type.")
+                .setPositiveButton("Import",(d,b)->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot))
+                .setNeutralButton("Connection type",(d,b)->chooseTopology()).setNegativeButton("Cancel",null).show();return;
+        }
+        if(problem.equals("HOME_CONFIRMATION_REQUIRED")){showPage(1);pickHomeRoute();return;}
+        if(!problem.isEmpty()){showSetupFailure(new NativePeerProfiles.Rejected(problem));return;}
+        showPage(1);new android.app.AlertDialog.Builder(this).setTitle("Connection setup")
+            .setMessage(topologyName()+" is configured. Review your connection type, or return Home and Connect. Android Private DNS must be Off for this preview. Persistent Android lockdown is set up separately after the first connection test.")
+            .setPositiveButton("Connect",(d,b)->{showPage(0);connectFromDashboard();}).setNeutralButton("Connection type",(d,b)->chooseTopology()).setNegativeButton("Review",null).show();
+    }
+    private void connectFromDashboard(){
+        try{
+            makeIntent();confirmHomeSelection();save();
+            if(!"off".equals(android.provider.Settings.Global.getString(getContentResolver(),"private_dns_mode")))
+                throw new NativePeerProfiles.Rejected("PRIVATE_DNS_NOT_OFF");
+            Intent consent=VpnService.prepare(this);if(consent!=null)startActivityForResult(consent,VPN);else launch();
+        }catch(Exception e){showSetupFailure(e);}
+    }
+    private void showSetupFailure(Exception e){
+        String reason=preflightReason(e);
+        notice.setText("Connection refused · "+reason);
+        android.app.AlertDialog.Builder dialog=new android.app.AlertDialog.Builder(this).setTitle("Connection needs attention").setMessage(reason);
+        if(e instanceof NativePeerProfiles.Rejected&&((NativePeerProfiles.Rejected)e).code.equals("PRIVATE_DNS_NOT_OFF"))
+            dialog.setPositiveButton("Network settings",(d,b)->startActivity(new Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)));
+        else dialog.setPositiveButton("Review setup",(d,b)->showPage(1));
+        dialog.setNeutralButton("Protection",(d,b)->showPage(3)).setNegativeButton("Close",null).show();
+    }
+    private static String failureGuidance(String report){
+        if(report.contains("PRIVATE_DNS_NOT_OFF")||report.contains("PRIVATE_DNS_CHANGED")||report.contains("private-dns-changed"))return "Android Private DNS must be Off for this preview. Open Android network settings, then retry.";
+        if(report.contains("EXISTING_VPN_ACTIVE"))return "Another VPN is active. Stop it before connecting Wonhee; check Android VPN settings.";
+        if(report.contains("PEER_HANDSHAKE_TIMEOUT"))return "One or more required Internet tunnels did not authenticate. Check the peer status, endpoint, connection and router/server configuration. Home alone may be unavailable without blocking the Internet exits.";
+        if(report.contains("SECURE_BOOTSTRAP_FAILED"))return "Secure endpoint lookup failed. Check the network and the configured endpoint; no insecure lookup or fallback was used.";
+        if(report.contains("NO_ELIGIBLE_PHYSICAL_NETWORK"))return "No eligible Wi-Fi or cellular network was found. Check connectivity and firewall permissions.";
+        if(report.contains("saved lockdown configuration")||report.contains("LOCKDOWN"))return "Check the saved configuration and Android Always-on VPN / Block connections without VPN settings. Do not disable protection to bypass a failure.";
+        if(report.contains("EGRESS")||report.contains("root-egress"))return "Root firewall protection could not be verified. Inspect the owned guard under Protection; do not clear app data or bypass the guard.";
+        if(report.contains("HOME_CIDR")||report.contains("home-route"))return "Check the confirmed Home networks and imported Home profile under Tunnels.";
+        if(report.contains("VPN_PERMISSION_REQUIRED"))return "Android VPN permission is required. Return to Home and Connect.";
+        return "Wonhee could not verify this connection. Review the exact reason below before retrying. No automatic change to your configuration was made.";
+    }
     private Intent makeIntent()throws Exception{
+        String setup=setupProblem();if(!setup.isEmpty())throw new NativePeerProfiles.Rejected(setup);
         if(protection()<PROTECT_OFF||protection()>PROTECT_STRICT)throw new NativePeerProfiles.Rejected("INVALID_PROTECTION_MODE");
         if(bridgeSelected()&&(!rootGuardSelected()||dnsStrategy.getSelectedItemPosition()!=NativeAppRoutingPolicy.DNS_STRICT))throw new NativePeerProfiles.Rejected("VALIDATION_REQUIRES_ROOT_GUARD_AND_STRICT_DNS");
         if(NativeEgressGuard.pending(this)&&!NativeAppRoutingService.running())throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
@@ -1023,19 +1120,31 @@ public final class NativeAppRoutingActivity extends Activity {
                 case "STRICT_IP_REQUIRES_GUARD_NO_BRIDGE_NO_DISCOVERY":return "Strict IP cannot be combined with Wi-Fi recovery or local discovery.";
                 case "SINGLE_REQUIRES_STANDARD_EXIT_A":return "Single tunnel requires Standard protection, Home off, and Exit A for default Internet and DNS. Saved Exit B rules remain blocked until enabled again.";
                 case "INVALID_PROTECTION_MODE":return "Choose a protection mode.";
+                case "CHOOSE_ONE_TOPOLOGY":return "Choose one connection type under Tunnels. Single Exit A cannot include Home in this preview.";
+                case "SINGLE_REQUIRES_STANDARD":return "Exit A only requires Standard Mode in this preview. Choose Standard or enable both Internet exits.";
+                case "exit-a/PROFILE_MISSING":return "Import an Exit A WireGuard profile in Tunnels.";
+                case "exit-b/PROFILE_MISSING":return "This connection requires Exit B. Import its profile or explicitly choose Exit A only.";
+                case "home/PROFILE_MISSING":return "This connection includes Home. Import a Home profile or choose a connection type without Home.";
+                case "HOME_CONFIRMATION_REQUIRED":return "Open Tunnels → Configure your home network and confirm the private network ranges. Importing a profile alone does not configure Home.";
+                case "ENCRYPTED_STORE_UNAVAILABLE":return "The encrypted profile store could not be read. Do not clear app data; review local diagnostics.";
+                case "PRIVATE_DNS_NOT_OFF":return "Turn off Android Private DNS in system network settings for this preview. Wonhee provides its own encrypted DNS.";
+                case "SELECT_APPS_OR_ENABLE_ALL_APP_CAPTURE":return "Choose all-app capture or select apps in Routing.";
+                case "SHARED_UID_REQUIRES_ALL_MEMBERS_SAME_RULE_OR_ALL_APP_MODE":return "Apps sharing an Android UID need matching rules. Review Routing or choose all-app capture.";
                 case "home/HOME_CIDR_NOT_COVERED":return "Home networks missing or not covered by the imported profile. Open Tunnels → Configure your home network, confirm the private ranges, then Save & return home. The imported profile is unchanged.";
                 default:return code;
             }
         }
         return e instanceof IllegalArgumentException?"Check Home CIDR, routing and DNS selections.":e.getClass().getSimpleName();
     }
-    private void launch(){try{startForegroundService(makeIntent());notice.setText("Starting…");}catch(Exception e){notice.setText("Start refused: "+preflightReason(e));}}
+    private void launch(){try{startForegroundService(makeIntent());notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
     private void refresh(){
         try{
             SecureTunnelProfileStore.Profile[] p=NativePeerProfiles.load(this);StringBuilder s=new StringBuilder();
+            for(int i=0;i<3;i++)profilePresent[i]=p[i]!=null;
+            profileInventoryReady=true;
             for(int i=0;i<3;i++){String receipt=p[i]==null?"Not configured":"Encrypted profile saved";s.append(NativePeerProfiles.SLOTS[i]).append(": ").append(receipt).append('\n');profileReceipts[i].setText(receipt);}
             profiles.setText(s.toString());
-        }catch(Exception e){profiles.setText("Encrypted profile store unavailable");for(TextView receipt:profileReceipts)receipt.setText("Profile status unavailable");}
+        }catch(Exception e){profileInventoryReady=false;Arrays.fill(profilePresent,false);profiles.setText("Encrypted profile store unavailable");for(TextView receipt:profileReceipts)receipt.setText("Profile status unavailable");}
         final long generation=++hostsGeneration;
         new Thread(()->{
             String result;try{RootBlocklistStore.Snapshot snapshot=RootBlocklistStore.current(getFilesDir());result=snapshot==null?"No imported hosts list":snapshot.summary();}
@@ -1045,7 +1154,7 @@ public final class NativeAppRoutingActivity extends Activity {
         updateLive();
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(result!=RESULT_OK)return;
+        super.onActivityResult(request,result,data);if(result!=RESULT_OK){if(request==VPN)notice.setText("VPN permission was not granted. Connect again to review the Android permission prompt.");return;}
         if(request==VPN){launch();return;}
         if(request==EXPORT_DIAGNOSTICS&&data!=null&&data.getData()!=null){
             try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
@@ -1075,10 +1184,10 @@ public final class NativeAppRoutingActivity extends Activity {
             try(InputStream in=getContentResolver().openInputStream(data.getData())){
                 NativePeerProfiles.save(this,request-IMPORT,in);refresh();
                 if(request==IMPORT+2){
-                    String restored=restoreHomeSelection();homeCidr.setText(restored);
-                    // Replacing a profile requires explicit reconfirmation. The
-                    // active session remains untouched; saved lockdown fingerprints invalidate on profile changes.
-                    home.setChecked(false);save();pickHomeRoute();
+                    // Imported credentials are saved, not activated; leave
+                    // chosen topology intact and require Home confirmation.
+                    draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).commit();
+                    pickHomeRoute();
                 }
             }catch(NativePeerProfiles.Rejected e){notice.setText("Import refused: "+e.code);showPage(0);}
             catch(Exception|LinkageError e){notice.setText("Import refused");showPage(0);}
