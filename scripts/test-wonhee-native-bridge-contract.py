@@ -293,8 +293,10 @@ assert app_routing.index('if(!captured){tun=establishCapture(') < app_routing.in
 assert 'egressGuard.failed()' in app_routing and 'egressGuard.retain()' in app_routing and 'egressGuard.remove()' in app_routing
 assert 'EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE' in app_routing
 assert 'rootEgressGuard' in ui_activity and 'Recover owned root guard (offline)' in ui_activity
-assert 'putString(KEY,plan.encode()).putInt(BOOT,bootCount(context)).commit()' in egress and 'runtime.remove(plan)' in egress
-assert egress.index('putString(KEY,plan.encode()).putInt(BOOT,bootCount(context)).commit()') < egress.index('runtime.installStrict(plan)')
+assert 'putString(KEY,encoded).putInt(BOOT,boot).commit()' in egress and 'runtime.remove(plan)' in egress
+assert egress.index('putString(KEY,encoded).putInt(BOOT,boot).commit()') < egress.index('EGRESS_JOURNAL_READBACK_FAILED') < egress.index('runtime.installStrict(plan)')
+assert 'if(!prefs(context).edit().putString(KEY,encoded).putInt(BOOT,boot).commit())throw new IllegalStateException("EGRESS_JOURNAL_WRITE_FAILED")' in egress
+assert 'if(!encoded.equals(prefs(context).getString(KEY,null))||prefs(context).getInt(BOOT,-1)!=boot)' in egress
 assert 'scheduleWithFixedDelay(this::audit,5,5,TimeUnit.SECONDS)' in egress
 assert 'EGRESS_STRICT_IPV4_NOT_ENABLED' in egress_runtime
 assert ' -F ' not in egress_runtime and ' -P ' not in egress_runtime and '-j ACCEPT' not in egress_plan
@@ -399,7 +401,7 @@ assert 'if(!discoveryAllowed())rootLocalDiscovery.setChecked(false)' in ui_activ
 assert 'draft.getBoolean("validationCompat",false)?PROTECT_WIFI' in ui_activity
 assert 'Wi-Fi recovery mode requires Strict DNS under Protection.' in ui_activity
 assert 'Guard recovery required · protection unconfirmed' in ui_activity
-assert 'Settings.Global.BOOT_COUNT' in egress and '.putInt(BOOT,bootCount(context)).commit()' in egress
+assert 'Settings.Global.BOOT_COUNT' in egress and 'String encoded=plan.encode();int boot=bootCount(context);' in egress and '.putInt(BOOT,boot).commit()' in egress
 assert '.remove(KEY).remove(BOOT).putString(RECEIPT,receipt)' in egress
 assert 'Explicit offline recovery: prior filter ' in egress and 'Explicit Stop: owned rules absent after cleanup' in egress
 assert 'terminal DROP packets=' in egress_runtime and 'p.mode==NativeEgressGuardPlan.STRICT_IP' in egress_runtime
