@@ -155,3 +155,19 @@ First publication requires a manual on-device install test and certificate verif
 A PKCS#12 keystore is sensitive. Do not store it in the GitHub repository, under Android /sdcard, in an unencrypted cloud folder or in logs. Repository Actions secrets permit the guarded main workflow to use the key for signing but cannot protect against every compromise of repository administrator privileges; restrict who can modify main and workflow files.
 
 The signing setup does NOT auto-publish a new release; the maintainer must generate the key, configure secrets and manually dispatch signed-release after the feature changes reach main.
+
+
+## G1.1 — Permanent local development signing (0.30.1+)
+
+Current lab application ID: `com.yooshastan.wonheeproxy.rootlab01562triple1native160`. CI candidates continue to have disposable debug signatures; **never install them directly**. The new local script uses a separate key under `~/.local/share/yooshastan/wonhee-dev-signing/`. It does not access or upload production keys or GitHub secrets. Back up the key, pin file and password securely. Commands on Fedora from a trusted checkout:
+
+```bash
+bash scripts/wonhee-dev-update.sh init
+bash scripts/wonhee-dev-update.sh sign /path/to/app-debug.apk /path/to/wonhee-dev-signed.apk
+bash scripts/wonhee-dev-update.sh check /path/to/wonhee-dev-signed.apk
+bash scripts/wonhee-dev-update.sh install /path/to/wonhee-dev-signed.apk
+```
+
+`init` is explicit and refuses partial/missing key-pin pairs. `sign` verifies the candidate package and pinned output certificate. `check` compares installed signer and increasing versionCode, verifies disabled Android lockdown, stopped lab services, readable root firewall snapshots with no Wonhee tags, and prints UID. `install` repeats preflight immediately before an interactive `adb install -r`, then verifies preserved UID, new version, and signer. Never uninstalls, clears data, changes firewall or Android settings. A first install after an independently authorized migration is explicit `install-new` and refuses if the lab package exists. No signature bypass.
+
+If the installed signer differs, STOP: a new local key cannot upgrade the earlier ephemeral CI-signed installation. Recover its original key if available; otherwise a one-time migration requires securely retaining original WireGuard profiles and routing/settings, disabling the monitor and both lockdown options, stopping VPN, verifying all Wonhee firewall objects and journals are clean, and explicit user authorization before removing the old lab package. Do not remove the official package. Keep networking offline while migrating. Reboot if orphaned kernel rules persist; verify clean before proceeding. Only after the migration can the UID remain stable across subsequent builds. No device migration or key generation is done by CI. Signing continuity is not proof of process-crash recovery.

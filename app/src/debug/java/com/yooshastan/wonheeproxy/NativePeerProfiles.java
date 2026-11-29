@@ -100,6 +100,15 @@ final class NativePeerProfiles {
             throw reject(slot,"NUMERIC_OVERRIDE_REJECTED");
         return result;
     }
+    static void requireHomeRoute(String config,String cidr){
+        if(!NativeHomeRoutes.covers(config,cidr))throw reject(2,"HOME_CIDR_NOT_COVERED");
+    }
+    static void requireSavedHomeRoute(Context context,String cidr)throws Exception{
+        SecureTunnelProfileStore.Profile profile;
+        try{profile=load(context)[2];}catch(Exception e){throw new Rejected("ENCRYPTED_STORE_UNAVAILABLE");}
+        if(profile==null)throw reject(2,"PROFILE_MISSING");
+        requireHomeRoute(profile.configuration,cidr);
+    }
     static String[] prepare(Context context,boolean home,String[] overrides) throws Exception {
         return prepare(context,home,overrides,null);
     }

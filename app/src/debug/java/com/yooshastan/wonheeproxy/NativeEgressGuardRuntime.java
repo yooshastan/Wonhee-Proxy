@@ -24,6 +24,7 @@ final class NativeEgressGuardRuntime {
     }
     private static final class Snapshot {
         boolean chain,anchor,first;
+        final List<String> preceding=new ArrayList<>();
         final List<String> rules=new ArrayList<>();
     }
     private Snapshot inspect(OwnedPlan p,int f,boolean full)throws Exception{
@@ -36,6 +37,7 @@ final class NativeEgressGuardRuntime {
                     if(state.anchor)throw new IllegalStateException("EGRESS_DUPLICATE_ANCHOR");
                     state.anchor=true;state.first=!sawOutput;
                 }else if(line.contains(chain)||line.contains(tag))throw new IllegalStateException("EGRESS_FOREIGN_REFERENCE");
+                if(!state.anchor)state.preceding.add(line);
                 sawOutput=true;continue;
             }
             if(line.equals("-N "+chain)){if(state.chain)throw new IllegalStateException("EGRESS_DUPLICATE_CHAIN");state.chain=true;continue;}
@@ -57,7 +59,45 @@ final class NativeEgressGuardRuntime {
         if(state.anchor)checks.add(p.prefix(f)+" -C OUTPUT "+p.anchor(f));
         for(String rule:state.rules)checks.add(p.prefix(f)+" -C "+chain+" "+rule);
         if(!checks.isEmpty())checked(String.join(" && ",checks));
+        // -C proves individual rules, not order or anchor position. Detect a
+        // concurrent AFWall reapply between the listing and membership checks.
+        // Compare the owned objects and first OUTPUT rule, ignoring unrelated
+        // changes behind our anchor. This is bounded observation, not atomic.
+        if(full&&!ownedView(lines,chain,tag).equals(ownedView(listing(p,f),chain,tag)))
+            throw new IllegalStateException("EGRESS_CHANGED_DURING_AUDIT");
         return state;
+    }
+    private static List<String> ownedView(List<String> lines,String chain,String tag){
+        List<String> result=new ArrayList<>();boolean first=true;
+        for(String line:lines){
+            if(line.startsWith("-A OUTPUT ")&&first){result.add(line);first=false;}
+            if(line.contains(chain)||line.contains(tag))result.add(line);
+        }
+        return result;
+    }
+    // A random new journal token does not prove that earlier Wonhee filter
+    // chains are absent. Inspect both families before bootstrap or install.
+    // Names are diagnostic only, never authority to delete unknown rules.
+    List<String> retainedFilterObjects()throws Exception{
+        Set<String> found=new TreeSet<>();
+        java.util.regex.Pattern names=java.util.regex.Pattern.compile("(?<![A-Za-z0-9_])WNE[46]_[0-9a-f]{12}(?![A-Za-z0-9_])");
+        java.util.regex.Pattern tags=java.util.regex.Pattern.compile("(?<![A-Za-z0-9_])WNE_([0-9a-f]{12})_([46])_(?:anchor|[0-9]+)(?![A-Za-z0-9_])");
+        for(int f:new int[]{4,6}){
+            List<String> out=new ArrayList<>();
+            String cmd=(f==4?"iptables":"ip6tables")+" -w 3 -t filter -S";
+            if(runner.run(out,cmd)!=0||out.stream().noneMatch(x->x.startsWith("-P OUTPUT ")))
+                throw new IllegalStateException("EGRESS_LIST_UNAVAILABLE");
+            for(String line:out){
+                java.util.regex.Matcher m=names.matcher(line);
+                while(m.find())found.add(m.group());
+                m=tags.matcher(line);
+                while(m.find())found.add("WNE"+m.group(2)+"_"+m.group(1));
+            }
+        }
+        return new ArrayList<>(found);
+    }
+    void requireNoRetainedFilterObjects()throws Exception{
+        if(!retainedFilterObjects().isEmpty())throw new IllegalStateException("EGRESS_RETAINED_FILTER_OBJECTS");
     }
     void preflight(OwnedPlan p)throws Exception{
         for(int f:p.families()){
@@ -105,6 +145,47 @@ final class NativeEgressGuardRuntime {
     }
     void verify(OwnedPlan p)throws Exception{
         for(int f:p.families())inspect(p,f,true);
+    }
+    // Only the observed AFWall displacement is repairable. No missing,
+    // altered, duplicate or foreign rule/anchor may be reconstructed here.
+    private List<Integer> displacedByAfwall(NativeEgressGuardPlan p)throws Exception{
+        List<Integer> moved=new ArrayList<>();
+        for(int f:p.families()){
+            Snapshot s=inspect(p,f,false);
+            if(!s.chain||!s.anchor||!s.rules.equals(p.rules(f)))
+                throw new IllegalStateException("EGRESS_REPAIR_INCOMPLETE");
+            if(!s.first){
+                if(!s.preceding.equals(Collections.singletonList("-A OUTPUT -j afwall")))
+                    throw new IllegalStateException("EGRESS_REPAIR_FOREIGN_PREDECESSOR");
+                moved.add(f);
+            }
+        }
+        if(p.validationPlan()!=null)verify(p.validationPlan());
+        return moved;
+    }
+    boolean repairAfwallDisplacement(NativeEgressGuardPlan p)throws Exception{
+        List<Integer> moved=displacedByAfwall(p);
+        if(moved.isEmpty())return false;
+        // Recheck all families before any mutation. Restore uses a single
+        // no-flush commit per family, with exact deletion and insertion of
+        // only our own anchor. Never fall back to sequential delete/insert.
+        if(!moved.equals(displacedByAfwall(p)))throw new IllegalStateException("EGRESS_REPAIR_RACE");
+        for(int f:moved){
+            String anchor=p.anchor(f);
+            String command="printf '%s\\n' '*filter' '-D OUTPUT "+anchor+"' '-I OUTPUT 1 "+anchor+"' 'COMMIT' | "
+                +(f==4?"iptables-restore":"ip6tables-restore")+" -w 3 --noflush";
+            checked(command);
+        }
+        verify(p);
+        if(p.validationPlan()!=null)verify(p.validationPlan());
+        return true;
+    }
+    // Read-only: unavailable table listings are not evidence of absence.
+    void requireRebootAbsence(NativeEgressGuardPlan p)throws Exception{
+        for(int pass=0;pass<2;pass++){
+            preflight(p);
+            if(p.validationPlan()!=null)preflight(p.validationPlan());
+        }
     }
     void remove(OwnedPlan p)throws Exception{
         // Refuse foreign or duplicate objects in all owned families before mutation.

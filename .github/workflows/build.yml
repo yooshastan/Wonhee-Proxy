@@ -34,7 +34,7 @@ jobs:
         run: python3 scripts/test-wonhee-home-entrypoints.py
       - name: Verify App Routing draft privacy and safety contract
         run: python3 scripts/test-wonhee-app-routing.py
-      - name: Verify debug-only 0.27.1 RootLab APK and read-only readiness screen
+      - name: Verify debug-only 0.31.0 RootLab APK and read-only readiness screen
         run: python3 scripts/test-wonhee-rootlab-preview.py
       - name: Verify secure endpoint DNS wire codec
         run: |
@@ -96,6 +96,10 @@ jobs:
           javac -d /tmp/wonhee-egress app/src/main/java/com/yooshastan/wonheeproxy/RootTcpProbeTarget.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardPlan.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardRuntime.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeValidationDnsPlan.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeValidationDnsPolicy.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeProtectedDnsMessage.java core-tests/NativeValidationDnsPolicyTest.java core-tests/NativeEgressGuardPlanTest.java core-tests/NativeEgressGuardRuntimeTest.java
           java -cp /tmp/wonhee-egress com.yooshastan.wonheeproxy.NativeEgressGuardPlanTest
           java -cp /tmp/wonhee-egress com.yooshastan.wonheeproxy.NativeEgressGuardRuntimeTest
+          javac -d /tmp/wonhee-guard-proof app/src/debug/java/com/yooshastan/wonheeproxy/NativeGuardProof.java core-tests/NativeGuardProofTest.java
+          java -cp /tmp/wonhee-guard-proof com.yooshastan.wonheeproxy.NativeGuardProofTest
+          javac -d /tmp/wonhee-lifecycle app/src/debug/java/com/yooshastan/wonheeproxy/NativeGuardLifecycle.java core-tests/NativeGuardLifecycleTest.java
+          java -cp /tmp/wonhee-lifecycle com.yooshastan.wonheeproxy.NativeGuardLifecycleTest
           java -cp /tmp/wonhee-egress com.yooshastan.wonheeproxy.NativeValidationDnsPolicyTest
       - name: Verify native Android JNI and scoped TUN ingress contract
         run: python3 scripts/test-wonhee-native-bridge-contract.py
@@ -442,7 +446,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android 16 SDK
         run: sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
-      - name: Build installable debug APK
+      - name: Verify local persistent development signing and update helper
+        run: bash -n scripts/wonhee-dev-update.sh
+      - name: Build disposable-signature debug candidate (locally re-sign before device install)
         run: |
           ./gradlew :app:assembleDebug --no-daemon --console=plain
           unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q 'lib/arm64-v8a/libwonhee_native.so'
@@ -452,13 +458,16 @@ jobs:
           apk="app/build/outputs/apk/debug/app-debug.apk"
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
           badging="$("$aapt" dump badging "$apk")"
-          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy.rootlab01562triple1native160' versionCode='173' versionName='0.27.1-protection-modes'"
+          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy.rootlab01562triple1native160' versionCode='194' versionName='0.31.0-maintenance'"
           launchers="$(printf '%s\n' "$badging" | grep '^launchable-activity:')"
           test "$(printf '%s\n' "$launchers" | wc -l)" -eq 1
           printf '%s\n' "$launchers" | grep -F "name='com.yooshastan.wonheeproxy.NativeAppRoutingActivity'"
+      - name: Mark debug candidate as requiring local signing
+        run: |
+          echo "Debug candidate has a disposable CI certificate. Locally re-sign with scripts/wonhee-dev-update.sh before installing." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: wonhee-0.27.1-protection-modes-apk
+          name: wonhee-0.31.0-maintenance-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

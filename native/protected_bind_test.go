@@ -52,13 +52,14 @@ func TestProtectedBindProtectsBeforeSendAndReopen(t *testing.T){
 }
 
 func TestProtectedBindRejectsIncompleteProtection(t *testing.T){
-	for _,c:=range []struct{single,badFD bool; reject int}{
-		{true,false,0},{false,true,0},{false,false,10},{false,false,11},
+	for _,c:=range []struct{single,badFD bool; reject,code int}{
+		{true,false,0,4},{false,true,0,5},{false,false,10,6},{false,false,11,7},
 	}{
 		f:=&fakeProtectedBind{single:c.single,badFD:c.badFD}
 		b:=newProtectedBind(f,&fakeProtector{reject:c.reject})
 		fns,port,err:=b.Open(0)
 		if !errors.Is(err,errProtection)||len(fns)!=0||port!=0||f.opened||f.closes!=1 {t.Fatalf("unsafe open: %+v",c)}
+		if b.failureCode()!=c.code {t.Fatalf("wrong bind stage: got %d want %d",b.failureCode(),c.code)}
 		if err=b.Send(nil,nil);!errors.Is(err,net.ErrClosed)||f.sends!=0 {t.Fatal("unprotected send")}
 	}
 	f:=&fakeProtectedBind{}

@@ -5,8 +5,20 @@ public final class NativeEgressGuardRuntimeTest {
  static final class Fake implements NativeEgressGuardRuntime.Runner {
   final Map<Integer,Map<String,List<String>>> tables=new HashMap<>();
   final List<String> mutations=new ArrayList<>();
+  Runnable afterMembershipCheck;
   Fake(){for(int f:new int[]{4,6,14,16}){Map<String,List<String>> m=new LinkedHashMap<>();m.put("OUTPUT",new ArrayList<>(Arrays.asList("-j AFWALL")));m.put("AFWALL",new ArrayList<>(Arrays.asList("-j RETURN")));tables.put(f,m);}}
   public int run(List<String> out,String command){
+   if(command.startsWith("printf ")){
+    int f=command.endsWith("| iptables-restore -w 3 --noflush")?4:command.endsWith("| ip6tables-restore -w 3 --noflush")?6:0;
+    if(f==0)return 1;
+    String[] parts=command.split("'");
+    if(parts.length!=11||!parts[3].equals("*filter")||!parts[5].startsWith("-D OUTPUT ")||!parts[7].startsWith("-I OUTPUT 1 ")||!parts[9].equals("COMMIT"))return 1;
+    String anchor=parts[5].substring(10);
+    if(!parts[7].substring(12).equals(anchor))return 1;
+    List<String> output=tables.get(f).get("OUTPUT");
+    if(!output.contains(anchor))return 1;
+    mutations.add(command);output.remove(anchor);output.add(0,anchor);return 0;
+   }
    for(String cmd:command.split(" && ")){
     String[] a=cmd.split(" ",8);int f=(a[0].equals("iptables")?4:6)+(a[4].equals("nat")?10:0);Map<String,List<String>> m=tables.get(f);String op=a[5];String chain=a.length>6?a[6]:"";String rule=a.length>7?a[7]:"";
     if(op.equals("-S")){
@@ -18,7 +30,7 @@ public final class NativeEgressGuardRuntimeTest {
         String target=r.substring(r.lastIndexOf("-j ")+3).split(" ")[0];
         out.add((++idx)+" 100 "+target+" all -- * * 0.0.0.0/0 0.0.0.0/0 /* "+tag+" */");
       }
-    }else if(op.equals("-C")){if(!m.containsKey(chain)||!m.get(chain).contains(rule))return 1;}
+    }else if(op.equals("-C")){if(!m.containsKey(chain)||!m.get(chain).contains(rule))return 1;if(afterMembershipCheck!=null){Runnable hook=afterMembershipCheck;afterMembershipCheck=null;hook.run();}}
     else{
      mutations.add(cmd);
      if(op.equals("-N")){if(m.containsKey(chain))return 1;m.put(chain,new ArrayList<>());}
@@ -37,13 +49,49 @@ public final class NativeEgressGuardRuntimeTest {
   List<String> endpoints=Arrays.asList("192.0.2.1:51820","198.51.100.1:443");
   NativeEgressGuardPlan p=new NativeEgressGuardPlan("123456abcdef","tun0",10123,1,false,endpoints);
   Fake fake=new Fake();NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(fake);
+  check(runtime.retainedFilterObjects().isEmpty());
+  int cleanBefore=fake.mutations.size();
+  String orphan="WNE6_deadbeef1234";
+  fake.tables.get(6).put(orphan,new ArrayList<>());
+  check(runtime.retainedFilterObjects().equals(Collections.singletonList(orphan)));
+  reject(()->runtime.requireNoRetainedFilterObjects());
+  check(fake.mutations.size()==cleanBefore);
+  fake.tables.get(6).remove(orphan);
+  fake.tables.get(4).get("OUTPUT").add("-m comment --comment WNE_deadbeef1234_4_anchor -j WNE4_deadbeef1234");
+  reject(()->runtime.requireNoRetainedFilterObjects());check(fake.mutations.size()==cleanBefore);
+  fake.tables.get(4).get("OUTPUT").remove(1);
+  runtime.requireNoRetainedFilterObjects();
   runtime.install(p);runtime.verify(p);
+  // AFWall can insert an earlier OUTPUT rule between listing and -C.
+  int mutationCount=fake.mutations.size();
+  fake.afterMembershipCheck=()->fake.tables.get(4).get("OUTPUT").add(0,"-j RETURN");
+  reject(()->runtime.verify(p));check(fake.mutations.size()==mutationCount);
+  fake.tables.get(4).get("OUTPUT").remove(0);runtime.verify(p);
+  // A change behind the guard does not invalidate its own first anchor.
+  fake.afterMembershipCheck=()->fake.tables.get(4).get("OUTPUT").add("-j RETURN");
+  runtime.verify(p);fake.tables.get(4).get("OUTPUT").remove(2);
   String counters=runtime.counters(p);check(counters.contains("DNS53=")&&counters.contains("DNS853=")&&counters.contains("mDNS=")&&counters.contains("SSDP=")&&counters.contains("other="));
   check(fake.tables.get(4).get("OUTPUT").get(1).equals("-j AFWALL"));
   List<String> rules=fake.tables.get(6).get(p.chain(6));
   Collections.swap(rules,0,1);reject(()->runtime.verify(p));Collections.swap(rules,0,1);
   fake.tables.get(4).get("OUTPUT").add(0,"-j RETURN");reject(()->runtime.verify(p));fake.tables.get(4).get("OUTPUT").remove(0);
   rules.add("-j ACCEPT");int before=fake.mutations.size();reject(()->runtime.remove(p));check(fake.mutations.size()==before);rules.remove(rules.size()-1);
+  // AFWall reapply moves only our existing exact anchor to second.
+  for(int f:new int[]{4,6}){
+   List<String> output=fake.tables.get(f).get("OUTPUT");output.set(1,"-j afwall");Collections.swap(output,0,1);
+  }
+  check(runtime.repairAfwallDisplacement(p));runtime.verify(p);
+  for(int f:new int[]{4,6})check(fake.tables.get(f).get("OUTPUT").equals(Arrays.asList(p.anchor(f),"-j afwall")));
+  check(!runtime.repairAfwallDisplacement(p));
+  // Foreign predecessor or missing rule in either family: no mutation.
+  Collections.swap(fake.tables.get(4).get("OUTPUT"),0,1);
+  fake.tables.get(6).get("OUTPUT").add(0,"-j RETURN");
+  int repairBefore=fake.mutations.size();reject(()->runtime.repairAfwallDisplacement(p));check(fake.mutations.size()==repairBefore);
+  fake.tables.get(6).get("OUTPUT").remove(0);
+  List<String> sixRules=fake.tables.get(6).get(p.chain(6));String missing=sixRules.remove(sixRules.size()-1);
+  reject(()->runtime.repairAfwallDisplacement(p));check(fake.mutations.size()==repairBefore);sixRules.add(missing);
+  check(runtime.repairAfwallDisplacement(p));
+  for(int f:new int[]{4,6})fake.tables.get(f).get("OUTPUT").set(1,"-j AFWALL");
   runtime.remove(p);
   for(int f:new int[]{4,6}){check(fake.tables.get(f).get("OUTPUT").equals(Arrays.asList("-j AFWALL")));check(!fake.tables.get(f).containsKey(p.chain(f)));check(fake.tables.get(f).get("AFWALL").equals(Arrays.asList("-j RETURN")));}
   // Simulated crash during installation, before anchors.
@@ -82,6 +130,10 @@ public final class NativeEgressGuardRuntimeTest {
   restarted.remove(restored);check(restarted.offlineState(restored).equals("Absent"));
   for(int f:new int[]{4,6})check(fake.tables.get(f).size()==2&&fake.tables.get(f).get("OUTPUT").equals(Arrays.asList("-j AFWALL")));
   // Journal persisted but kernel state absent (e.g. reboot): never report protected.
+  before=fake.mutations.size();restarted.requireRebootAbsence(restored);check(fake.mutations.size()==before);
+  fake.tables.get(4).put(restored.chain(4),new ArrayList<>());
+  reject(()->restarted.requireRebootAbsence(restored));check(fake.mutations.size()==before);
+  fake.tables.get(4).remove(restored.chain(4));
   check(restarted.offlineState(restored).equals("Absent"));
   check(fake.mutations.stream().noneMatch(x->x.contains(" -F ")||x.contains(" -P ")||x.contains(" -D OUTPUT -j AFWALL")));
   NativeEgressGuardPlan bridge=new NativeEgressGuardPlan("123456abcdef","tun0",10123,1,false,endpoints,34567);
@@ -138,7 +190,12 @@ public final class NativeEgressGuardRuntimeTest {
   fake.tables.remove(16);
   runtime.install(v4root);runtime.installValidation(v4nat);runtime.verify(v4root);runtime.verify(v4nat);
   check(runtime.validationCounters(v4nat).equals("NAT IPv4 redirect UDP=1 TCP=2 · IPv6 redirect not installed"));
+  reject(()->runtime.requireRebootAbsence(v4root));
   runtime.remove(v4nat);runtime.remove(v4root);
+  before=fake.mutations.size();runtime.requireRebootAbsence(v4root);check(fake.mutations.size()==before);
+  fake.tables.get(14).put(v4nat.chain(4),new ArrayList<>());
+  reject(()->runtime.requireRebootAbsence(v4root));check(fake.mutations.size()==before);
+  fake.tables.get(14).remove(v4nat.chain(4));
   for(int f:new int[]{4,6,14})check(fake.tables.get(f).size()==2&&fake.tables.get(f).get("OUTPUT").equals(Arrays.asList("-j AFWALL")));
   System.out.println("Native egress guard, dual-stack and IPv4-only validation NAT rollback PASS");
  }

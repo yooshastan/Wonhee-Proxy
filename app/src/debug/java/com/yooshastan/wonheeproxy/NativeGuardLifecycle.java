@@ -1,0 +1,21 @@
+package com.yooshastan.wonheeproxy;
+final class NativeGuardLifecycle {
+    static boolean laterBoot(int installed,int current){return installed>=0&&current>installed;}
+    static boolean keepSticky(boolean started,boolean persistent,boolean stopping,boolean explicitStop,boolean revoked){
+        return started&&persistent&&!stopping&&!explicitStop&&!revoked;
+    }
+    static boolean monitorMayRequest(boolean optedIn,boolean armed,boolean sameBoot,boolean saved,boolean lockdownHint,boolean serviceRunning,int attempts){
+        return optedIn&&armed&&sameBoot&&saved&&lockdownHint&&!serviceRunning&&attempts>=0&&attempts<3;
+    }
+    static boolean transientBlockedStage(String stage,String why){
+        // Never recycle on guard/ownership/configuration/consent failures,
+        // capture loss, or a deliberate diagnostic test.
+        return ("handshakes".equals(stage)&&"PEER_HANDSHAKE_TIMEOUT".equals(why))
+            ||(("physical-underlay-lost".equals(stage)||"peer-health".equals(stage)||"preferred-network-migration".equals(stage))&&"IllegalStateException".equals(why));
+    }
+    static boolean blockedRestartAllowed(boolean persistent,boolean recovery,boolean capture,boolean lockdown,boolean freshGuard,boolean journal,boolean cleanPeers,boolean stopping,long heldMs,String stage,String why){
+        return persistent&&recovery&&capture&&lockdown&&freshGuard&&journal&&cleanPeers&&!stopping
+            &&heldMs>=60000&&transientBlockedStage(stage,why);
+    }
+    static boolean liveState(String state){return "ACTIVE".equals(state)||"BLOCKED".equals(state)||"RECOVERING".equals(state)||"CAPTURE_LOST".equals(state)||"STARTING".equals(state);}
+}

@@ -6,8 +6,8 @@
     <application
         android:name=".RootlabApplication"
         tools:replace="android:name">
-        <!-- This separate debug package cannot auto-register a normal VPN,
-             schedule root recovery jobs, or reconfigure networking at boot. -->
+        <!-- No legacy normal VPN or root recovery jobs. Android Always-on may
+             start only the native app routing service with an opted-in snapshot. -->
         <service android:name="com.wireguard.android.backend.GoBackend$VpnService"
             tools:node="remove" />
         <service android:name=".VpnTrafficNotificationService"
@@ -52,21 +52,26 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated debug test: own-package IPv4 host routes, bounded credential-free HTTP and fixed UDP DNS probes, no default route" />
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
+            <!-- Explicit diagnostic starts only; not an Always-on candidate. -->
         </service>
         <activity android:name=".NativeAppRoutingActivity"
-            android:exported="true" android:label="Wonhee Proxy">
+            android:exported="true" android:label="Wonhee VPN Preview">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Only credential-unlocked boot. No direct-boot profile access. -->
+        <receiver android:name=".NativeLockdownBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".NativeRecoveryMonitor" android:exported="false" />
         <service android:name=".NativeAppRoutingService"
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:exported="false" android:foregroundServiceType="specialUse">
-            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false" />
+            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true" />
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated debug VPN for selected or all apps in current Android user, two independent encrypted exits and optional private Home route" />
             <intent-filter>

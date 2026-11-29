@@ -33,11 +33,11 @@ assert 'PROPERTY_SPECIAL_USE_FGS_SUBTYPE' in manifest
 assert '.addRoute(' not in service
 assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
-assert manifest.count('<action android:name="android.net.VpnService" />') == 2
+assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(173)' in gradle
+assert 'versionCode.set(194)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.27.1-protection-modes')" in gradle
+assert "versionName.set('0.31.0-maintenance')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -184,7 +184,7 @@ assert 'retireDns();if(!closePeers())cleanupFailed=true;ledger.entries.clear()' 
 assert 'if(!recover())throw new IllegalStateException' in app_routing
 assert 'CAPTURE LOST' in app_routing and 'controlled-recovery-test' in app_routing
 assert app_routing.count('builder.establish()')==1
-assert 'SUPPORTS_ALWAYS_ON" android:value="false"' in manifest
+assert 'SUPPORTS_ALWAYS_ON" android:value="true"' in manifest
 
 assert 'registerNetworkCallback(request,physicalCallback)' in app_routing
 assert 'registerBestMatchingNetworkCallback' in app_routing and 'unregisterNetworkCallback' in app_routing
@@ -289,12 +289,14 @@ egress = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuar
 egress_plan = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardPlan.java").read_text()
 egress_runtime = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardRuntime.java").read_text()
 assert 'getBooleanExtra("rootEgressGuard",false)' in app_routing
-assert app_routing.index('tun=builder.establish()') < app_routing.index('egressGuard.install(') < app_routing.index('stage="dns-relay";')
+assert app_routing.index('if(!captured){tun=establishCapture(') < app_routing.index('egressGuard.install(') < app_routing.index('stage="dns-relay";')
 assert 'egressGuard.failed()' in app_routing and 'egressGuard.retain()' in app_routing and 'egressGuard.remove()' in app_routing
 assert 'EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE' in app_routing
 assert 'rootEgressGuard' in ui_activity and 'Recover owned root guard (offline)' in ui_activity
-assert 'putString(KEY,plan.encode()).putInt(BOOT,bootCount(context)).commit()' in egress and 'runtime.remove(plan)' in egress
-assert egress.index('putString(KEY,plan.encode()).putInt(BOOT,bootCount(context)).commit()') < egress.index('runtime.installStrict(plan)')
+assert 'putString(KEY,encoded).putInt(BOOT,boot).commit()' in egress and 'runtime.remove(plan)' in egress
+assert egress.index('putString(KEY,encoded).putInt(BOOT,boot).commit()') < egress.index('EGRESS_JOURNAL_READBACK_FAILED') < egress.index('runtime.installStrict(plan)')
+assert 'if(!prefs(context).edit().putString(KEY,encoded).putInt(BOOT,boot).commit())throw new IllegalStateException("EGRESS_JOURNAL_WRITE_FAILED")' in egress
+assert 'if(!encoded.equals(prefs(context).getString(KEY,null))||prefs(context).getInt(BOOT,-1)!=boot)' in egress
 assert 'scheduleWithFixedDelay(this::audit,5,5,TimeUnit.SECONDS)' in egress
 assert 'EGRESS_STRICT_IPV4_NOT_ENABLED' in egress_runtime
 assert ' -F ' not in egress_runtime and ' -P ' not in egress_runtime and '-j ACCEPT' not in egress_plan
@@ -306,7 +308,7 @@ assert 'private Network preferredNetwork(){return pickNetwork(false,false);}' in
 assert 'NativeUnderlayPolicy.sessionCandidate(eligibleLink(n),usable(n),guardedSession())' in app_routing
 assert 'NET_CAPABILITY_CAPTIVE_PORTAL' in app_routing
 assert 'if(!sessionUsable(underlay))reason="physical-underlay-lost"' in app_routing
-assert 'else if(!peerReady)reason="peer-health"' in app_routing
+assert 'else if(!socketProof||(!internetReady()&&(!autoRecovery||!peerReady)))reason="peer-health"' in app_routing
 assert 'NativeUnderlayPolicy.retainUnvalidated' in app_routing and 'Network next=recoveryCandidate(attempt)' in app_routing
 assert 'FAILED_TRIAL_COOLDOWN_MS' in app_routing and 'UNDERLAY TRIAL — ' in app_routing
 assert 'if(!captureIntact()||!dnsOff()||!sessionUsable(next)||!protectedSockets()' in app_routing
@@ -367,13 +369,13 @@ assert 'udpWorker6,tcpWorker6' in validation_bridge
 assert 'validationRoot=1' in egress_plan and 'rootOnly||dual' in egress_plan
 assert 'static boolean validationDualAvailable' in egress and 'VALIDATION_IPV4_NAT_UNAVAILABLE' in egress
 assert 'validationDual=NativeEgressGuard.validationDualAvailable(this)' in app_routing
-assert app_routing.index('validationBridge=new NativeValidationDnsBridge(validationDual)') < app_routing.index('tun=builder.establish()')
+assert app_routing.index('validationBridge=new NativeValidationDnsBridge(validationDual)') < app_routing.index('if(!captured){tun=establishCapture(')
 assert 'report(stats(blockedReason))' in app_routing
 assert 'if(udp6!=null)udp6.close()' in validation_bridge
 
 # 0.26.7: no resolver dependency on current physical network type.
 assert 'validationWifi' not in app_routing
-assert 'validationRelayAllowed(guardedSession(),stopping,NativeRoutingSafety.held(0,isolationRole,now,isolationUntil),dnsRelays[0]!=null)' in app_routing
+assert 'validationRelayAllowed(guardedSession(),stopping,NativeRoutingSafety.held(0,isolationRole,now,isolationUntil),dnsRelays[0]!=null&&roleReady(0))' in app_routing
 assert 'validationBridge.setRelay(validationRelayReady(now)?dnsRelays[0]:null)' in app_routing
 assert 'dnsGeneration++;startupProbePending=true;\n        refreshValidationRelay(SystemClock.elapsedRealtime());' in app_routing
 assert 'migrationSettle(validationRelayReady(now),androidValidated,targetWifi,usable(candidate))' in app_routing
@@ -399,8 +401,160 @@ assert 'if(!discoveryAllowed())rootLocalDiscovery.setChecked(false)' in ui_activ
 assert 'draft.getBoolean("validationCompat",false)?PROTECT_WIFI' in ui_activity
 assert 'Wi-Fi recovery mode requires Strict DNS under Protection.' in ui_activity
 assert 'Guard recovery required · protection unconfirmed' in ui_activity
-assert 'Settings.Global.BOOT_COUNT' in egress and '.putInt(BOOT,bootCount(context)).commit()' in egress
+assert 'Settings.Global.BOOT_COUNT' in egress and 'String encoded=plan.encode();int boot=bootCount(context);' in egress and '.putInt(BOOT,boot).commit()' in egress
 assert '.remove(KEY).remove(BOOT).putString(RECEIPT,receipt)' in egress
 assert 'Explicit offline recovery: prior filter ' in egress and 'Explicit Stop: owned rules absent after cleanup' in egress
 assert 'terminal DROP packets=' in egress_runtime and 'p.mode==NativeEgressGuardPlan.STRICT_IP' in egress_runtime
 assert 'counters=runtime.counters(p);runtime.verify(p)' in egress
+
+# 0.27.2: report every peer at initial timeout; preserve peer evidence.
+assert 'evidence.append(NativePeerProfiles.SLOTS[i])' in app_routing
+assert 'evidence.append("unverified")' in app_routing
+assert 'evidence.append("verified (")' in app_routing
+assert 'peerEvidence=evidence.toString()' in app_routing
+assert '"PEER_HANDSHAKE_TIMEOUT".equals(why)?"; peers: "+peerEvidence' in app_routing
+assert app_routing.index('if(ready())break;', app_routing.index('stage="handshakes";')) < app_routing.index('if(!captured){tun=establishCapture(')
+assert 'return missing==null;' in app_routing
+assert 'Overrides apply only to hostname profiles' in ui_activity
+assert 'state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")' in ui_activity
+
+# 0.27.3: require both Internet peers and deny unverified Home traffic.
+assert 'if(internetReady())break; // Home stays captured' in app_routing
+assert 'boolean peerReady=socketProof&&NativeRoutingSafety.anyInternetReady(count,peerAge)' in app_routing
+assert app_routing.index('roleReady(role)') < app_routing.index('RootlessNativeBridge.injectPacket(handles[role],translated)')
+assert app_routing.index('roleReady(i)') < app_routing.index('ledger.reply(key,i,now)')
+assert 'if(homeUnavailable())ledger.entries.entrySet().removeIf' in app_routing
+assert 'Partially connected · Home blocked' in ui_activity
+assert 'ACTIVE — PARTIAL; Home traffic blocked' in app_routing
+
+# 0.27.4 diagnostics must preserve packet and protection gates.
+assert 'nativeReplyDrop[i]++' in app_routing and 'javaReplyDrop[i]++' in app_routing and 'rewriteReplyDrop[i]++' in app_routing
+assert 'System.arraycopy(outgoing,0,generationOut,0,3)' in app_routing
+assert 'SocketFailureCode()' in dns_jni and 'dnsSocketErrorCode' in advanced
+assert 'last classified socket failure=' in app_routing
+
+# 0.27.4.1: preserve redacted native refusal codes rather than swallowing them.
+assert "nativeStartupReason(h)" in app_routing and "IPV4_SOCKET_PROTECT_REFUSED" in app_routing and "IPV6_SOCKET_PROTECT_REFUSED" in app_routing
+assert "StartupFailureCode()" in go and "return C.int64_t(-20-code)" in go
+
+# 0.27.5: validate selected route before sockets, repeat on immutable snapshot.
+assert "NativePeerProfiles.requireSavedHomeRoute(this,cidr)" in ui_activity
+assert "NativePeerProfiles.requireSavedHomeRoute(this,homeCidr)" in app_routing
+assert app_routing.index("NativePeerProfiles.requireHomeRoute(configs[2],homeCidr)") < app_routing.index("sessionConfigs=configs.clone()")
+assert "r.retryUnhealthyProbe(now)" in app_routing and "freshBackoff.waiting(now)" in protected_dns
+
+# Scoped restart preserves other native handles, DNS relays and ledgers.
+assert "ROLE_RECOVERY_TEST" in app_routing and "ROLE_RECOVERY_TEST" in ui_activity
+assert "expectedProtected+=2" in app_routing and "p[0]==expectedProtected&&p[1]==0" in app_routing
+assert "ledger.entries.entrySet().removeIf(e->e.getValue().role==role)" in app_routing
+assert "dnsLedger.entries.entrySet().removeIf(e->e.getValue().role==role)" in app_routing
+assert "NativeRoutingSafety.anyInternetReady(count,peerAge)" in app_routing
+
+# Optional Home cannot consume the full physical migration trial; both public exits still gate initial/full recovery.
+assert "if(ready()||internetReady())break;" in app_routing
+assert "homeGraceUntil=homeUnavailable()?SystemClock.elapsedRealtime()+60000L:0" in app_routing
+assert "internetReady()&&!roleRetry[0].pending&&!roleRetry[1].pending" in app_routing
+assert "NativeUnderlayPolicy.healthLabel" in app_routing
+
+# 0.29 Batch F: current kernel proof, read-only order recheck and bounded forwarding hold.
+assert "proof.publish(began)" in egress and "proof.fresh(android.os.SystemClock.elapsedRealtime())" in egress
+assert "EGRESS_CHANGED_DURING_AUDIT" in egress_runtime and "ownedView(listing(p,f),chain,tag)" in egress_runtime
+assert "NativeGuardProof.waitExpired(guardWaitStarted,awake)" in app_routing
+assert "if(egressGuard!=null&&!egressGuard.proofFresh())return;" in app_routing
+assert "root-egress-proof-timeout" in app_routing
+
+assert "repairAfwallDisplacement(plan)" in egress and "MAX_ANCHOR_REPAIRS=2" in egress
+assert "Collections.singletonList(\"-A OUTPUT -j afwall\")" in egress_runtime
+assert " -w 3 --noflush" in egress_runtime and "EGRESS_REPAIR_FOREIGN_PREDECESSOR" in egress_runtime
+
+assert "runtime.requireRebootAbsence(p)" in egress and "NativeGuardLifecycle.laterBoot(" in egress
+assert "Check previous guard after reboot" in ui_activity and "NativeEgressGuard.acknowledgeReboot(this)" in ui_activity
+assert "revoked=true;requestStop()" in app_routing and "CAPTURE LOST — Android revoked VPN" in app_routing
+
+assert "confirmedHomeCidr_v1" in ui_activity and "homeCidr.setSaveEnabled(false)" in ui_activity
+assert "NativeHomeRoutes.restoreSelection(" in ui_activity and "confirmHomeSelection()" in ui_activity
+assert "NativePeerProfiles.requireSavedHomeRoute(this,selected)" in ui_activity
+
+# F4/F5: only Android lockdown may restore a validated strict snapshot.
+lockdown = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLockdownSnapshot.java").read_text()
+assert "isAlwaysOn()&&isLockdownEnabled()" in app_routing
+assert "NativeLockdownSnapshot.restore(this)" in app_routing
+assert "NativeGuardLifecycle.keepSticky(started.get(),persistentSession,stopping,explicitStop,revoked)?START_STICKY:START_NOT_STICKY" in app_routing
+assert "NativeEgressGuard.reconcileUnderLockdown(this)" in app_routing
+assert "if(persistentSession&&!lockdownActive())return;" in app_routing
+assert "NativeLockdownSnapshot.save(this,config)" in ui_activity
+assert "profileFingerprint" in lockdown and "MessageDigest.isEqual" in lockdown
+assert "strict(intent)" in lockdown and "getSharedPreferences" in lockdown
+assert "p.mode!=NativeEgressGuardPlan.STRICT_IP" in egress and "runtime.remove(p)" in egress
+
+# F5 fallback: boot request is not permission to connect. Actual lockdown
+# flags and the saved strict snapshot are still checked in the VPN service.
+boot = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLockdownBootReceiver.java").read_text()
+assert 'android:name=".NativeLockdownBootReceiver" android:exported="false"' in manifest
+assert 'Intent.ACTION_BOOT_COMPLETED.equals' in boot and 'isUserUnlocked()' in boot
+assert 'NativeLockdownSnapshot.present(context)' in boot and 'NativeAppRoutingService.BOOT_RECOVERY' in boot
+assert 'BOOT_RECOVERY.equals(action)' in app_routing and 'LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE' in app_routing
+assert 'NativeBootAudit.record(this,manualRetry?"manualOutcome":"outcome"' in app_routing and 'NativeBootAudit.summary(this)' in ui_activity
+
+# Android 16's VPN owner query requires a running interface. Persistent startup
+# holds full capture first, then validates both flags before bootstrap or cleanup.
+assert 'persistentSession=systemStart||userRetry||lockdownActive()' in app_routing
+assert app_routing.index('stage="lockdown-held-capture"') < app_routing.index('if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE")') < app_routing.index('NativeEgressGuard.reconcileUnderLockdown(this)') < app_routing.index('stage="bootstrap";')
+assert 'return persistentSession?captureIntact()&&lockdownActive():noVpn();' in app_routing
+assert 'if(captured)discardCaptured();' in app_routing
+assert 'persistentSession&&!startupCaptureIntact()' in app_routing
+assert 'Retry saved lockdown connection' in ui_activity
+
+# F4: non-terminal diagnostic actions retain the existing service policy;
+# manual retry is not automatic boot evidence.
+for action in ("DNS_FUNCTIONAL_TEST","DNS_TEST","ROLE_RECOVERY_TEST","RECOVERY_TEST","ISOLATION_TEST","GUARD_TEST"):
+    line=next(x for x in app_routing.splitlines() if ("if("+action+".equals(action))") in x)
+    assert "return restartPolicy();" in line and "START_NOT_STICKY" not in line
+assert "explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;" in app_routing
+assert "MANUAL_LOCKDOWN_RETRY" in app_routing and "setAction(NativeAppRoutingService.MANUAL_LOCKDOWN_RETRY)" in ui_activity
+audit=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeBootAudit.java").read_text()
+assert 'if(key.equals("manual"))edit.remove("manualOutcome")' in audit
+assert 'if(key.equals("automatic"))edit.remove("outcome")' in audit
+
+# Unjournaled filter remnants must not be hidden by a fresh random token.
+assert app_routing.index('NativeEgressGuard.reconcileUnderLockdown(this)') < app_routing.index('NativeEgressGuard.requireCleanFilterBeforeBootstrap(this)') < app_routing.index('stage="bootstrap";')
+assert 'runtime.requireNoRetainedFilterObjects();' in egress
+assert 'rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy)' in ui_activity
+
+# G1 recovery alarm: no exact alarm, root command, settings mutation or new
+# forwarding authority. Only verified persistent sessions arm the monitor.
+monitor=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeRecoveryMonitor.java").read_text()
+assert 'android:name=".NativeRecoveryMonitor" android:exported="false"' in manifest
+assert 'setAndAllowWhileIdle' in monitor and 'setExact' not in monitor
+assert 'NativeGuardLifecycle.monitorMayRequest(' in monitor
+assert 'NativeRecoveryMonitor.verifiedActive(this)' in app_routing
+assert 'MONITOR_RECOVERY.equals(action)' in app_routing
+assert 'NativeRecoveryMonitor.disarm(this,"Android revoked VPN")' in app_routing
+assert 'NativeRecoveryMonitor.disable(this);NativeLockdownSnapshot.forget(this)' in ui_activity
+assert 'attempts+1' in monitor and 'VpnService.prepare(context)' in monitor
+
+# Guided persistent protection reuses the validated strict snapshot and read-only preflight.
+assert 'this::guidePersistentProtection' in ui_activity and 'this::retryPersistentConnection' in ui_activity
+assert 'NativeEgressGuard.requireCleanFilterBeforeBootstrap(this)' in ui_activity
+assert 'guidedSelection=true' in ui_activity and 'if(guidedSelection)return' in ui_activity
+assert 'allApps.setChecked(true)' in ui_activity and 'protectionMode.setSelection(PROTECT_STRICT)' in ui_activity
+assert 'NativeLockdownSnapshot.save(this,config)' in ui_activity and 'NativeRecoveryMonitor.enable(this)' in ui_activity
+assert 'EGRESS_JOURNAL_READBACK_FAILED' in egress and egress.index('EGRESS_JOURNAL_READBACK_FAILED') < egress.index('runtime.installStrict(plan)')
+
+# G3/G4: bounded restart only for verified guarded transient holds.
+assert 'always_on_vpn_app' in monitor and 'c.getPackageName().equals' in monitor
+assert 'lastTickElapsed' in monitor and 'lastServiceOutcome' in monitor and 'nextTickElapsed' in monitor
+assert 'reserveBlockedRestart' in monitor and 'n>=2' in monitor
+assert 'NativeGuardLifecycle.blockedRestartAllowed(persistentSession,autoRecovery,captureIntact(),lockdownActive(),guardedSession(),NativeEgressGuard.pending(this),!cleanupFailed,stopping' in app_routing
+assert 'NativeRecoveryMonitor.reserveBlockedRestart(this)&&captureIntact()&&lockdownActive()&&guardedSession()&&!stopping' in app_routing
+assert 'else{egressGuard.retain();ok=false;}' in app_routing
+
+# H1/H2: explicit maintenance and local health report. No network authority.
+assert 'android:label="Wonhee VPN Preview"' in manifest
+assert 'this::prepareForUpdate' in ui_activity and 'NativeRecoveryMonitor.disable(this)' in ui_activity
+assert 'if(NativeAppRoutingService.running()||!updateSwitchesOff())throw' in ui_activity
+assert 'NativeEgressGuard.recover(this);\n                NativeEgressGuard.verifyUpdateFirewallClean(this);' in ui_activity
+assert 'static void verifyUpdateFirewallClean' in egress and 'new String[]{"iptables-save","ip6tables-save"}' in egress
+assert 'EXPORT_DIAGNOSTICS' in ui_activity and 'out.write(healthReport().getBytes' in ui_activity
+assert 'No tunnel keys, endpoints, raw packet data, app inventory or raw status included.' in ui_activity
+assert 'this::chooseEverydayVpn' in ui_activity and 'protectionMode.setSelection(PROTECT_OFF)' in ui_activity

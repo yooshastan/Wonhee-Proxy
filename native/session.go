@@ -22,6 +22,7 @@ type Session struct {
 	configured bool
 	started bool
 	configurationFailed bool
+	bind *protectedBind
 }
 
 // Configure loads one wireguard-go userspace-format profile into its own
@@ -70,8 +71,9 @@ func NewProtectedSession(name string, mtu, queueDepth int, protector SocketProte
 	memoryTun, err := NewPacketTun(name, mtu, queueDepth)
 	if err != nil { return nil, err }
 	logger := device.NewLogger(device.LogLevelSilent, "WonheeNative")
-	cryptoDevice := device.NewDevice(memoryTun, newProtectedBind(conn.NewDefaultBind(),protector),logger)
-	return &Session{Tun:memoryTun,device:cryptoDevice,protected:true},nil
+	bind := newProtectedBind(conn.NewDefaultBind(),protector)
+	cryptoDevice := device.NewDevice(memoryTun,bind,logger)
+	return &Session{Tun:memoryTun,device:cryptoDevice,protected:true,bind:bind},nil
 }
 
 // Start can only activate a successfully configured protected session.
@@ -90,6 +92,12 @@ func (s *Session) Start() error {
 	}
 	s.started = true
 	return nil
+}
+
+// StartupFailureCode reports only a fixed bind-stage code; no endpoint or key.
+func (s *Session) StartupFailureCode() int {
+	if s == nil || s.bind == nil { return 0 }
+	return s.bind.failureCode()
 }
 
 // Close is idempotent and releases all crypto workers and queued packet I/O.

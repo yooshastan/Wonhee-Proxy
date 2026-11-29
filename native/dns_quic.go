@@ -12,6 +12,7 @@ import (
  "net/http"
  "strings"
  "sync"
+ "syscall"
  "time"
 
  quic "github.com/quic-go/quic-go"
@@ -63,17 +64,34 @@ type dnsObservedConn struct {
  net.PacketConn
  mu sync.Mutex
  stats [8]int64 // tx count, rx count, tx min/max, rx min/max, write/read errors
+ writeFailure, readFailure int // fixed redacted categories; no raw error strings
 }
 func(p *dnsObservedConn) record(n int, err error, tx bool) {
  p.mu.Lock();defer p.mu.Unlock()
  i,lo,hi,e:=1,4,5,7
  if tx{i,lo,hi,e=0,2,3,6}
- if err!=nil{p.stats[e]++}
+ if err!=nil{
+  p.stats[e]++
+  if code:=dnsSocketErrorCode(err);code!=0{if tx{p.writeFailure=code}else{p.readFailure=code}}
+ }
  if n>0{v:=int64(n);p.stats[i]++;if p.stats[lo]==0||v<p.stats[lo]{p.stats[lo]=v};if v>p.stats[hi]{p.stats[hi]=v}}
 }
 func(p *dnsObservedConn) ReadFrom(b []byte)(int,net.Addr,error){n,a,e:=p.PacketConn.ReadFrom(b);p.record(n,e,false);return n,a,e}
 func(p *dnsObservedConn) WriteTo(b []byte,a net.Addr)(int,error){n,e:=p.PacketConn.WriteTo(b,a);p.record(n,e,true);return n,e}
 func(p *dnsObservedConn) snapshot()[8]int64{p.mu.Lock();defer p.mu.Unlock();return p.stats}
+ // Only classify known errno values, preserving the existing fail-closed behavior.
+ func dnsSocketErrorCode(err error)int{
+  switch{
+  case errors.Is(err,syscall.EACCES)||errors.Is(err,syscall.EPERM):return -12
+  case errors.Is(err,syscall.ENETUNREACH)||errors.Is(err,syscall.EHOSTUNREACH)||errors.Is(err,syscall.ENETDOWN):return -13
+  case errors.Is(err,syscall.ECONNREFUSED):return -14
+  case errors.Is(err,syscall.EMSGSIZE):return -15
+  case errors.Is(err,syscall.EADDRNOTAVAIL)||errors.Is(err,syscall.EADDRINUSE):return -16
+  default:return 0
+  }
+ }
+ func(p *dnsObservedConn) clearFailures(){p.mu.Lock();defer p.mu.Unlock();p.writeFailure=0;p.readFailure=0}
+ func(p *dnsObservedConn) failureCode()int{p.mu.Lock();defer p.mu.Unlock();if p.writeFailure!=0{return p.writeFailure};return p.readFailure}
 
 // QuicDNSClient owns exactly one caller-supplied socket. Exchanges are serialized
 // per client; the relay can run four clients concurrently. Never redial a failed
@@ -117,6 +135,7 @@ func NewQuicDNSClient(parent context.Context,pc net.PacketConn,ep DnsEndpoint,ro
  return c,nil
 }
 func(c *QuicDNSClient) SocketStats()[8]int64{return c.observed.snapshot()}
+func(c *QuicDNSClient) SocketFailureCode()int{return c.observed.failureCode()}
 // Close is called after the owning exchange returns. Parent cancellation wakes IO.
 func(c *QuicDNSClient) Close(){
  c.closeOnce.Do(func(){
@@ -128,6 +147,7 @@ func(c *QuicDNSClient) Close(){
 }
 func(c *QuicDNSClient) Exchange(query []byte)([]byte,error){
  if len(query)<17||len(query)>MaxDnsQuery{return nil,ErrBadArgument}
+ c.observed.clearFailures()
  ctx,cancel:=context.WithTimeout(c.parent,6*time.Second);defer cancel()
  q:=append([]byte(nil),query...)
  var response []byte

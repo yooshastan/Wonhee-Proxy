@@ -49,6 +49,10 @@ public final class NativeUnderlayPolicyTest {
    boolean guard=(mask&1)!=0,stop=(mask&2)!=0,hold=(mask&4)!=0,relay=(mask&8)!=0;
    yes(NativeUnderlayPolicy.validationRelayAllowed(guard,stop,hold,relay)==(mask==9));
   }
-  System.out.println("Underlay preference, validation grace, relay isolation and debounce PASS");
+  yes(NativeUnderlayPolicy.healthLabel(true,false,true,true).equals("Android unvalidated; authenticated exit available; root guard verified"));
+  yes(NativeUnderlayPolicy.healthLabel(true,true,false,true).equals("Android validated; tunnel proof missing"));
+  yes(NativeUnderlayPolicy.healthLabel(false,true,true,true).equals("physical link unavailable"));
+  yes(NativeUnderlayPolicy.healthLabel(true,false,true,false).endsWith("root guard not verified"));
+  System.out.println("Underlay preference, independent validation evidence, relay isolation and debounce PASS");
  }
 }

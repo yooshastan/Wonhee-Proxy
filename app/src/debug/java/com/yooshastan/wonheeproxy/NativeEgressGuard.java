@@ -18,6 +18,9 @@ final class NativeEgressGuard {
     private NativeEgressGuardPlan plan;
     private volatile String status="Not installed";
     private volatile boolean failed,closing;
+    private final NativeGuardProof proof=new NativeGuardProof();
+    private int anchorRepairs;
+    private static final int MAX_ANCHOR_REPAIRS=2;
     NativeEgressGuard(Context context){
         this.context=context.getApplicationContext();
         RootShell shell=new RootShell(this.context);
@@ -28,6 +31,9 @@ final class NativeEgressGuard {
     private static int bootCount(Context c){
         try{return android.provider.Settings.Global.getInt(c.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,-1);}
         catch(RuntimeException e){return -1;}
+    }
+    static boolean rebootCheckAvailable(Context c){
+        return pending(c)&&NativeGuardLifecycle.laterBoot(prefs(c).getInt(BOOT,-1),bootCount(c));
     }
     private static String bootEvidence(Context c){
         int old=prefs(c).getInt(BOOT,-1),now=bootCount(c);
@@ -43,8 +49,9 @@ final class NativeEgressGuard {
             .putLong(RECEIPT_AT,System.currentTimeMillis()).commit();
     }
     static String staleStatus(Context c){return pending(c)?"Owned guard journal present · protection unconfirmed · inspect or recover before Start · "+bootEvidence(c):"No owned guard journal · "+lastCleanup(c);}
-    String status(){return status;}
+    String status(){return !failed&&!closing&&proof.hasEvidence()&&!proofFresh()?"Verification stale · forwarding held pending fresh audit":status;}
     boolean failed(){return failed;}
+    boolean proofFresh(){return !failed&&!closing&&proof.fresh(android.os.SystemClock.elapsedRealtime());}
     // Read-only capability check before Android captures apps. A nonzero
     // IPv6 NAT listing means unavailable/unverified, not a filter exemption.
     static boolean validationDualAvailable(Context context)throws Exception{
@@ -55,6 +62,33 @@ final class NativeEgressGuard {
         out.clear();
         return shell.run(out,"ip6tables -w 3 -t nat -S")==0&&out.stream().anyMatch(x->x.startsWith("-P OUTPUT "));
     }
+    static void requireCleanFilterBeforeBootstrap(Context c)throws Exception{
+        synchronized(LOCK){
+            if(pending(c))throw new IllegalStateException("EGRESS_JOURNAL_PENDING");
+            NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(new RootShell(c.getApplicationContext())::run);
+            List<String> remaining=runtime.retainedFilterObjects();
+            if(!remaining.isEmpty()){
+                android.util.Log.w("WonheeAppRouting","GUARD AUDIT — retained filter objects without active journal: "+remaining);
+                throw new NativePeerProfiles.Rejected("EGRESS_RETAINED_FILTER_OBJECTS");
+            }
+            android.util.Log.i("WonheeAppRouting","GUARD AUDIT — no retained Wonhee filter objects before bootstrap");
+        }
+    }
+    // Read-only maintenance audit, broader than the bootstrap filter inventory.
+    // Refuse any Wonhee-labelled object, even one not in the current journal.
+    static void verifyUpdateFirewallClean(Context c)throws Exception{
+        synchronized(LOCK){
+            if(NativeAppRoutingService.running()||pending(c))throw new IllegalStateException("UPDATE_GUARD_PENDING");
+            RootShell shell=new RootShell(c.getApplicationContext());
+            for(String cmd:new String[]{"iptables-save","ip6tables-save"}){
+                List<String> out=new ArrayList<>();
+                if(shell.run(out,cmd)!=0||out.stream().noneMatch(x->x.equals("*filter"))||out.stream().noneMatch(x->x.equals("COMMIT")))
+                    throw new IllegalStateException("UPDATE_FIREWALL_AUDIT_UNAVAILABLE");
+                for(String line:out)if(line.matches(".*(WNE[46]_|WNE_|WNV[46]_|WNV_|WN_|WN-MULTI).*"))
+                    throw new IllegalStateException("UPDATE_RETAINED_FIREWALL_OBJECTS");
+            }
+        }
+    }
     void install(String tun,String[] configs,boolean discovery,int validationPort,boolean validationDual,boolean strictIp)throws Exception{
         synchronized(LOCK){
             if(pending(context))throw new IllegalStateException("EGRESS_JOURNAL_PENDING");
@@ -62,16 +96,24 @@ final class NativeEgressGuard {
             byte[] bytes=new byte[6];new SecureRandom().nextBytes(bytes);
             StringBuilder token=new StringBuilder();for(byte b:bytes)token.append(String.format(Locale.ROOT,"%02x",b&255));
             plan=new NativeEgressGuardPlan(token.toString(),tun,android.os.Process.myUid(),strictIp?NativeEgressGuardPlan.STRICT_IP:NativeEgressGuardPlan.DNS_IPV6,discovery,NativeEgressGuardPlan.endpoints(configs),validationPort,true,validationDual,validationPort!=0);
+            runtime.requireNoRetainedFilterObjects();
             runtime.preflight(plan);
             if(plan.validationPlan()!=null)runtime.preflight(plan.validationPlan());
-            if(!prefs(context).edit().putString(KEY,plan.encode()).putInt(BOOT,bootCount(context)).commit())throw new IllegalStateException("EGRESS_JOURNAL_WRITE_FAILED");
+            String encoded=plan.encode();int boot=bootCount(context);
+            if(!prefs(context).edit().putString(KEY,encoded).putInt(BOOT,boot).commit())throw new IllegalStateException("EGRESS_JOURNAL_WRITE_FAILED");
+            // Verify the committed record before the first kernel mutation.
+            if(!encoded.equals(prefs(context).getString(KEY,null))||prefs(context).getInt(BOOT,-1)!=boot)
+                throw new IllegalStateException("EGRESS_JOURNAL_READBACK_FAILED");
+            android.util.Log.i("WonheeAppRouting","GUARD AUDIT — ownership journal committed; UID="+android.os.Process.myUid()+" boot="+boot);
             try{
                 if(strictIp)runtime.installStrict(plan);else runtime.install(plan);
                 if(plan.validationPlan()!=null)runtime.installValidation(plan.validationPlan());
-                status=verifiedStatus();
+                // Recheck both families after all owned anchors are installed.
+                verifyAndPublish();
+                if(!proofFresh())throw new IllegalStateException("EGRESS_INITIAL_PROOF_STALE");
                 auditor.scheduleWithFixedDelay(this::audit,5,5,TimeUnit.SECONDS);
             }catch(Exception error){
-                failed=true;status="Install unconfirmed · Stop to remove exact owned rules";
+                failed=true;proof.clear();status="Install unconfirmed · Stop to remove exact owned rules";
                 throw error;
             }
         }
@@ -86,20 +128,49 @@ final class NativeEgressGuard {
             try{result+=" · "+runtime.validationCounters(plan.validationPlan());}
             catch(Exception e){result+=" · NAT counters unavailable";}
         }else result+=" · NAT redirect off";
-        return result;
+        return result+" · AFWall anchor repairs="+anchorRepairs;
+    }
+    private void verifyAndPublish()throws Exception{
+        // Age is measured from the beginning, not end, of the audit.
+        long began=android.os.SystemClock.elapsedRealtime();
+        runtime.verify(plan);if(plan.validationPlan()!=null)runtime.verify(plan.validationPlan());
+        proof.publish(began);
+        status=verifiedStatus();
     }
     private void audit(){
         synchronized(LOCK){
             if(closing||plan==null||failed)return;
             try{
-                runtime.verify(plan);if(plan.validationPlan()!=null)runtime.verify(plan.validationPlan());status=verifiedStatus();
+                verifyAndPublish();
             }catch(Exception error){
-                failed=true;status="Verification failed · captured traffic held; protection unconfirmed";
+                proof.clear();
+                status="Guard audit failed · holding forwarding while checking owned anchor";
+                android.util.Log.w("WonheeAppRouting","GUARD AUDIT — verification failed: "+auditReason(error));
+                // Restore only the exact observed displacement; never relax
+                // guard rules, move AFWall's rule itself or retry indefinitely.
+                if(!closing&&anchorRepairs<MAX_ANCHOR_REPAIRS){
+                    try{
+                        if(runtime.repairAfwallDisplacement(plan)){
+                            anchorRepairs++;
+                            if(closing)return;
+                            verifyAndPublish();
+                            android.util.Log.i("WonheeAppRouting","GUARD AUDIT — AFWall displacement repaired; count="+anchorRepairs);
+                            return;
+                        }
+                    }catch(Exception repairError){
+                        android.util.Log.w("WonheeAppRouting","GUARD AUDIT — repair refused/failed: "+auditReason(repairError));
+                    }
+                }
+                failed=true;proof.clear();status="Verification failed · captured traffic held; protection unconfirmed";
             }
         }
     }
+    private static String auditReason(Exception e){
+        String message=e.getMessage();
+        return message!=null&&message.matches("EGRESS_[A-Z_]+")?message:e.getClass().getSimpleName();
+    }
     void retain(){
-        closing=true;auditor.shutdown();
+        closing=true;proof.clear();auditor.shutdown();
         synchronized(LOCK){
             // Unexpected orderly teardown: try removing the NAT redirect before
             // closing the listener. Keep the original journal for offline cleanup.
@@ -109,7 +180,7 @@ final class NativeEgressGuard {
         }
     }
     boolean remove(){
-        closing=true;auditor.shutdown();
+        closing=true;proof.clear();auditor.shutdown();
         synchronized(LOCK){
             try{
                 // Never clear a mismatching or unreadable persistent record.
@@ -127,7 +198,12 @@ final class NativeEgressGuard {
         synchronized(LOCK){
             if(NativeAppRoutingService.running())throw new IllegalStateException("STOP_VPN_FIRST");
             String data=prefs(c).getString(KEY,null);
-            if(data==null)return "No owned guard journal; protection unconfirmed · "+lastCleanup(c);
+            if(data==null){
+                NativeEgressGuardRuntime scan=new NativeEgressGuardRuntime(new RootShell(c.getApplicationContext())::run);
+                List<String> retained=scan.retainedFilterObjects();
+                return retained.isEmpty()?"No owned guard journal; no Wonhee filter objects observed; protection unconfirmed · "+lastCleanup(c):
+                    "Unjournaled Wonhee filter objects: "+retained+"\nNo ownership proof; nothing removed. Reboot with Android lockdown retained if possible; inspect again before connecting.";
+            }
             NativeEgressGuardPlan p=NativeEgressGuardPlan.decode(data);
             RootShell shell=new RootShell(c.getApplicationContext());
             NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(shell::run);
@@ -142,6 +218,46 @@ final class NativeEgressGuard {
                 +" · filter: "+filter+" · NAT: "+nat+"\n"+bootEvidence(c)+"\n"+counters
                 +"\nJournal retained; counters are cumulative, packet protection not proven";
 
+        }
+    }
+    // Explicit user action only; no kernel mutation or automatic VPN start.
+    static String acknowledgeReboot(Context c)throws Exception{
+        synchronized(LOCK){
+            if(NativeAppRoutingService.running())throw new IllegalStateException("STOP_VPN_FIRST");
+            String data=prefs(c).getString(KEY,null);
+            if(data==null||!rebootCheckAvailable(c))throw new IllegalStateException("EGRESS_REBOOT_UNCONFIRMED");
+            NativeEgressGuardPlan p=NativeEgressGuardPlan.decode(data);
+            RootShell shell=new RootShell(c.getApplicationContext());
+            NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(shell::run);
+            runtime.requireRebootAbsence(p);
+            if(!data.equals(prefs(c).getString(KEY,null))||!rebootCheckAvailable(c)||NativeAppRoutingService.running())
+                throw new IllegalStateException("EGRESS_JOURNAL_MISMATCH");
+            if(!clearJournal(c,"Later boot: owned rules absent; no reboot protection established"))
+                throw new IllegalStateException("EGRESS_JOURNAL_CLEAR_FAILED");
+            return "Previous rules absent · VPN not active; start manually to establish new protection";
+        }
+    }
+    // System lockdown is the independent protection layer during restart.
+    // Reconcile only a retained strict plan belonging to this exact app UID.
+    // No automatic cleanup under normal/manual VPN operation.
+    static void reconcileUnderLockdown(NativeAppRoutingService service)throws Exception{
+        synchronized(LOCK){
+            if(!service.lockdownActive())throw new IllegalStateException("EGRESS_LOCKDOWN_REQUIRED");
+            String data=prefs(service).getString(KEY,null);
+            if(data==null)return;
+            NativeEgressGuardPlan p=NativeEgressGuardPlan.decode(data);
+            if(p.mode!=NativeEgressGuardPlan.STRICT_IP||p.validationPort!=0||p.localDiscovery||p.uid!=android.os.Process.myUid())
+                throw new IllegalStateException("EGRESS_LOCKDOWN_JOURNAL_REFUSED");
+            NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(new RootShell(service.getApplicationContext())::run);
+            // Exact-owned removal refuses duplicates, foreign references and
+            // altered rules before mutation. Do not flush or alter AFWall.
+            if(!service.lockdownActive())throw new IllegalStateException("EGRESS_LOCKDOWN_REQUIRED");
+            runtime.remove(p);
+            if(!service.lockdownActive()||!data.equals(prefs(service).getString(KEY,null)))
+                throw new IllegalStateException("EGRESS_LOCKDOWN_JOURNAL_UNCONFIRMED");
+            if(!clearJournal(service,"Android lockdown restart: previous exact owned strict rules absent"))
+                throw new IllegalStateException("EGRESS_JOURNAL_CLEAR_FAILED");
+            android.util.Log.i("WonheeAppRouting","LOCKDOWN — previous strict guard reconciled under Android lockdown");
         }
     }
     static String recover(Context c)throws Exception{

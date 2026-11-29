@@ -4,6 +4,19 @@ public class NativeRoutingUiModelsTest {
  public static void main(String[] args){
   List<String> r=NativeHomeRoutes.fromConfig("[Interface]\nAddress = 10.0.0.1/24\n[Peer]\nAllowedIPs = 0.0.0.0/0, 10.0.0.169/32, 192.168.1.0/24, ::/0, 10.0.0.169/32, 10.0.0.1/24\n");
   if(!r.equals(Arrays.asList("10.0.0.169/32","192.168.1.0/24")))throw new AssertionError(r);
+  String home="[Interface]\nAddress = 10.77.0.4/32\n[Peer]\nAllowedIPs = 10.77.0.1/32\n";
+  if(!NativeHomeRoutes.covers(home,"10.77.0.1/32")||NativeHomeRoutes.covers(home,"10.0.0.169/32")||NativeHomeRoutes.covers(home,"10.77.0.0/24")||NativeHomeRoutes.covers(home,"")||NativeHomeRoutes.covers(home,"10.77.0.4/32"))throw new AssertionError("Home CIDR mismatch not refused");
+  String wider="[Peer]\nAllowedIPs = 10.77.0.0/24, ::/0\n";
+  if(!NativeHomeRoutes.covers(wider,"10.77.0.1/32")||NativeHomeRoutes.covers(wider,"10.77.0.0/16")||NativeHomeRoutes.covers(wider,"10.77.0.1/24"))throw new AssertionError("Home coverage broadened");
+  if(!NativeHomeRoutes.covers("[Peer]\nAllowedIPs = 0.0.0.0/0\n","10.77.0.1/32")||NativeHomeRoutes.covers("[Interface]\nAllowedIPs = 10.77.0.1/32\n","10.77.0.1/32"))throw new AssertionError("Home peer coverage");
+  String both="[Peer]\nAllowedIPs = 10.0.0.169/32, 10.77.0.1/32\n";
+  if(!NativeHomeRoutes.restoreSelection(both,"10.77.0.1/32","10.0.0.169/32").equals("10.77.0.1/32"))throw new AssertionError("Confirmed route lost");
+  if(!NativeHomeRoutes.restoreSelection(home,"","10.0.0.169/32").equals("10.77.0.1/32"))throw new AssertionError("Stale legacy route not recovered");
+  if(!NativeHomeRoutes.restoreSelection(home,"","10.77.0.1/32").equals("10.77.0.1/32"))throw new AssertionError("Legacy valid selection lost");
+  if(!NativeHomeRoutes.restoreSelection(wider,"10.77.0.1/32","10.77.0.0/24").equals("10.77.0.1/32"))throw new AssertionError("Narrow route broadened");
+  if(!NativeHomeRoutes.restoreSelection(wider,"","10.0.0.169/32").isEmpty())throw new AssertionError("Subnet auto-selected");
+  if(!NativeHomeRoutes.restoreSelection(both,"","").isEmpty())throw new AssertionError("Ambiguous route auto-selected");
+  if(!NativeHomeRoutes.restoreSelection("[Peer]\nAllowedIPs = 0.0.0.0/0\n","","").isEmpty())throw new AssertionError("Default route auto-selected");
   if(NativeRoutingMetrics.perSecond(1000,3048,2000)!=1024||NativeRoutingMetrics.perSecond(200,100,1000)!=0||NativeRoutingMetrics.perSecond(0,1,0)!=0)throw new AssertionError();
   if(!NativeRoutingMetrics.rate(1024).equals("1.0 KiB/s"))throw new AssertionError();
   System.out.println("Home route suggestions and live rate metrics PASS");

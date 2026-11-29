@@ -215,7 +215,7 @@ func WNCreateRouteSession(name,config,local,home *C.char) C.int64_t {
  scope,ipc,e:=dualwg.NewRouteScope(n,C.GoString(config),C.GoString(local),C.GoString(home));if e!=nil{return -7}
  session,e:=dualwg.NewProtectedSession(n,1280,512,androidProtector{});if e!=nil{return -2}
  if e=session.Configure(ipc);e!=nil{session.Close();return -4}
- if e=session.Start();e!=nil{session.Close();return -5}
+ if e=session.Start();e!=nil{code:=session.StartupFailureCode();session.Close();if code>=1&&code<=7{return C.int64_t(-20-code)};return -5}
  handle:=nextHandle.Add(1);if handle==0||handle>(1<<63)-1{session.Close();return -6}
  sessionsMu.Lock();sessions[handle]=&sessionEntry{session:session,routing:scope};sessionsMu.Unlock()
  return C.int64_t(handle)

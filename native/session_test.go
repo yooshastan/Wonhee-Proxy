@@ -8,6 +8,12 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"encoding/base64"
+	"encoding/binary"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
 )
 
 func TestTwoIndependentCryptoDevices(t *testing.T) {
@@ -110,4 +116,100 @@ func TestInactiveSessionCannotBeActivated(t *testing.T) {
 	if p,err:=NewProtectedSession("protected",1280,2,nil);p!=nil||!errors.Is(err,errProtection) {
 		t.Fatal("accepted missing socket protection callback")
 	}
+}
+
+
+// Exercise three independent live WireGuard devices and their scoped reply
+// ledgers, not merely handshake counters. All sockets and ephemeral keys are
+// test-only; the production parser still rejects loopback endpoints.
+func TestThreeScopedLivePeerRoundTrips(t *testing.T) {
+ type pair struct {
+  client, server *Session
+  scope *RouteScope
+  local, remote [4]byte
+  port uint16
+  request, reply []byte
+ }
+ roles := []string{"exit-a","exit-b","home"}
+ pairs := make([]pair,3)
+ curve := ecdh.X25519()
+ enc := base64.StdEncoding.EncodeToString
+ for i,role := range roles {
+  p := &pairs[i]
+  p.local = [4]byte{10,1,2,3} // both Internet providers may assign the same address
+  p.remote = [4]byte{1,1,1,1}
+  p.port = uint16(40000+i)
+  home, allowed := "", "0.0.0.0/0"
+  if role=="home" {
+   p.local=[4]byte{10,77,0,4};p.remote=[4]byte{10,77,0,1}
+   home="10.77.0.1/32";allowed=home
+  }
+  own,err:=curve.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
+  remote,err:=curve.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
+  p.server,err=NewInactiveSession("srv-"+role,1280,16)
+  if err!=nil{t.Fatal(err)}
+  defer p.server.Close()
+  serverIPC:=fmt.Sprintf("private_key=%x\nlisten_port=0\nreplace_peers=true\npublic_key=%x\nallowed_ip=%s/32\n",
+   remote.Bytes(),own.PublicKey().Bytes(),netip.AddrFrom4(p.local))
+  if err=p.server.Configure(serverIPC);err!=nil{t.Fatalf("%s server configure: %v",role,err)}
+  // Linux CI has no Android VpnService. Activate only this ephemeral test device.
+  if err=p.server.device.Up();err!=nil{t.Fatalf("%s server start: %v",role,err)}
+  p.server.started=true
+  raw,err:=p.server.device.IpcGet();if err!=nil{t.Fatal("server IPC unavailable")}
+  listen:=0
+  for _,line:=range strings.Split(raw,"\n"){
+   if strings.HasPrefix(line,"listen_port="){listen,err=strconv.Atoi(strings.TrimPrefix(line,"listen_port="));if err!=nil{t.Fatal("server port invalid")}}
+  }
+  if listen<=0||listen>65535{t.Fatal("server ephemeral port missing")}
+  cfg:=fmt.Sprintf("[Interface]\nPrivateKey = %s\n[Peer]\nPublicKey = %s\nAllowedIPs = %s\nEndpoint = 192.0.2.1:%d\n",
+   enc(own.Bytes()),enc(remote.PublicKey().Bytes()),allowed,listen)
+  var ipc string
+  p.scope,ipc,err=NewRouteScope(role,cfg,netip.AddrFrom4(p.local).String(),home)
+  if err!=nil{t.Fatalf("%s scope creation: %v",role,err)}
+  // Replace only the test transport endpoint after production validation.
+  ipc=strings.Replace(ipc,"endpoint=192.0.2.1:","endpoint=127.0.0.1:",1)
+  p.client,err=NewInactiveSession(role,1280,16)
+  if err!=nil{t.Fatal(err)}
+  defer p.client.Close()
+  if err=p.client.Configure(ipc);err!=nil{t.Fatalf("%s client configure: %v",role,err)}
+  if err=p.client.device.Up();err!=nil{t.Fatalf("%s client start: %v",role,err)}
+  p.client.started=true
+ }
+ packet:=func(p *pair,proto byte,reply bool)[]byte{
+  b:=routePacket(p.remote,proto,reply,!reply)
+  if reply {
+   copy(b[16:20],p.local[:]);binary.BigEndian.PutUint16(b[22:24],p.port)
+  } else {
+   copy(b[12:16],p.local[:]);binary.BigEndian.PutUint16(b[20:22],p.port)
+  }
+  return b
+ }
+ waitPacket:=func(s *Session,role string)[]byte{
+  deadline:=time.Now().Add(15*time.Second)
+  for time.Now().Before(deadline){
+   if b,ok:=s.Tun.Poll();ok{return b}
+   time.Sleep(10*time.Millisecond)
+  }
+  t.Fatalf("%s timed out waiting for decrypted packet",role);return nil
+ }
+ for _,proto:=range []byte{6,17}{
+  // All three requests are in flight before any response is injected.
+  for i:=range pairs{
+   p:=&pairs[i];p.request=packet(p,proto,false);p.reply=packet(p,proto,true)
+   if !p.scope.Outgoing(p.request){t.Fatalf("%s egress rejected",roles[i])}
+   if err:=p.client.Tun.Inject(p.request);err!=nil{t.Fatal(err)}
+  }
+  for i:=range pairs{
+   p:=&pairs[i]
+   if got:=waitPacket(p.server,roles[i]);!bytes.Equal(got,p.request){t.Fatalf("%s server received wrong packet",roles[i])}
+   if err:=p.server.Tun.Inject(p.reply);err!=nil{t.Fatal(err)}
+  }
+  for i:=range pairs{
+   p:=&pairs[i];got:=waitPacket(p.client,roles[i])
+   if !bytes.Equal(got,p.reply)||!p.scope.Incoming(got){t.Fatalf("%s legitimate reply rejected",roles[i])}
+   for j:=range pairs{if i!=j&&pairs[j].scope.Incoming(got){t.Fatalf("%s reply accepted by %s",roles[i],roles[j])}}
+   hs,rx,tx,err:=p.client.PeerSnapshot()
+   if err!=nil||hs<=0||rx<=0||tx<=0{t.Fatalf("%s missing peer evidence",roles[i])}
+  }
+ }
 }

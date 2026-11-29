@@ -11,7 +11,7 @@ import java.io.InputStream;
 import java.util.*;
 
 public final class NativeAppRoutingActivity extends Activity {
-    private static final int VPN=8300,IMPORT=8310,HOSTS=8320,EXPORT_RULES=8340,IMPORT_RULES=8341;
+    private static final int VPN=8300,IMPORT=8310,HOSTS=8320,EXPORT_RULES=8340,IMPORT_RULES=8341,EXPORT_DIAGNOSTICS=8342;
     private static final String[] CHOICES={"Inherit","Exit A","Exit B","Block"};
     private static final int[] VALUES={NativeAppRoutingPolicy.INHERIT,0,1,-1};
     private final List<AppRow> apps=new ArrayList<>();
@@ -37,13 +37,18 @@ public final class NativeAppRoutingActivity extends Activity {
     private Spinner protectionMode;
     private static final int PROTECT_OFF=0,PROTECT_DNS=1,PROTECT_WIFI=2,PROTECT_STRICT=3;
     private static final String[] PROTECTION_MODES={"VPN only · no root guard","DNS / IPv6 guard","DNS / IPv6 + Wi-Fi recovery","Strict IP · crash-survival test"};
-    private TextView rootGuardStatus,peerDetailsStatus,validationStatus;
-    private Button rootRecoverButton,rootInspectButton;
-    private boolean rootRecoveryBusy;
+    private TextView rootGuardStatus,peerDetailsStatus,validationStatus,lockdownStatus,bootAuditStatus,recoveryMonitorStatus;
+    private Button rootRecoverButton,rootInspectButton,rootRebootButton,lockdownSave,lockdownForget;
+    private boolean rootRecoveryBusy,guidedSelection;
+    private Button guidedProtectionHome,guidedProtectionButton,homeRetry,prepareUpdateHome,prepareUpdateProtection,everydayButton;
+    private TextView homeHealth,maintenanceStatus;
+    private String maintenanceReceipt="No update preparation performed";
+    private TextView guidedStatusHome,guidedStatus;
     private TextView hostsStatus,dnsHealth,dnsPending;
     private Button dnsTestButton,functionalTestButton;
     private TextView functionalStatus;
     private android.content.SharedPreferences draft;
+    private static final String CONFIRMED_HOME="confirmedHomeCidr_v1";
     private static final class AppRow {
         final String pkg;final CheckBox selected;final Spinner category,role;final int suggested;
         AppRow(String p,CheckBox s,Spinner c,Spinner r,int suggestion){pkg=p;selected=s;category=c;role=r;suggested=suggestion;}
@@ -55,7 +60,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.27.1 PREVIEW",12);
+        label(header,"MULTI-TUNNEL VPN  /  0.31.0 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -72,11 +77,19 @@ public final class NativeAppRoutingActivity extends Activity {
         speed=label(root,"↓ 0 B/s   ↑ 0 B/s",20);speed.setPadding(dp(12),dp(12),dp(12),dp(8));
         blocked=label(root,"Blocked DNS · 0",17);blocked.setPadding(dp(12),dp(8),dp(12),dp(12));blocked.setBackground(round(PINK,14));
         startButton=button(root,"Start connection",()->{
-            try{makeIntent();save();Intent consent=VpnService.prepare(this);if(consent!=null)startActivityForResult(consent,VPN);else launch();}
+            try{makeIntent();confirmHomeSelection();save();Intent consent=VpnService.prepare(this);if(consent!=null)startActivityForResult(consent,VPN);else launch();}
             catch(Exception e){notice.setText("Start refused: "+preflightReason(e));}
         });startButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));startButton.setTextColor(0xffffffff);
         stopButton=button(root,"Stop connection",()->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP)));
         notice=label(root,"",14);
+        guidedStatusHome=label(root,"Persistent protection · setup",14);
+        homeHealth=label(root,"Connection health · awaiting evidence",14);
+        homeHealth.setPadding(dp(12),dp(10),dp(12),dp(10));homeHealth.setBackground(round(SURFACE,14));
+        homeRetry=button(root,"Retry saved persistent connection",this::retryPersistentConnection);
+        guidedProtectionHome=button(root,"Set up persistent protection",this::guidePersistentProtection);
+        prepareUpdateHome=button(root,"Prepare for update",this::prepareForUpdate);
+        maintenanceStatus=label(root,maintenanceReceipt,13);
+        button(root,"Persistent protection controls",()->showPage(3));
         summary=label(root,"",15);
         button(root,"Tunnels · import or change",()->showPage(1));
         button(root,"Routing · choose apps and exits",()->showPage(2));
@@ -88,26 +101,34 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"Tunnels",23);
         label(root,"Secure endpoint bootstrap (before VPN)",15);
         bootstrapOption=spinner(root,NativeEndpointBootstrap.OPTIONS,draft.getInt("bootstrapOption",0));
-        label(root,"Default Cloudflare DoH is the tested control. Alternatives are explicit, no fallback. Numeric overrides skip endpoint DNS.",13);
+        label(root,"Default Cloudflare DoH is the tested control. Alternatives are explicit, no fallback. Overrides apply only to hostname profiles. For a saved numeric endpoint, re-import the profile with the corrected endpoint.",13);
         label(root,"Physical connection preference",15);
         networkPreference=spinner(root,NativeUnderlayPolicy.LABELS,draft.getInt("networkPreference",NativeUnderlayPolicy.WIFI_FIRST));
         label(root,"Wi-Fi or cellular preferences use the other eligible network if needed. With the root guard active, a candidate can be tried even without Android validation, but fresh authenticated peer handshakes are required. Prefer Wi-Fi returns to eligible Wi-Fi after a stable selection and cooldown. Alternate trials have a 15-second handshake budget; failures prefer the prior eligible link. Android best available does not guarantee return to Wi-Fi. Migration requires automatic recovery. Changes apply on next Start.",13);
         label(root,"Live peer evidence",18);
         peerDetailsStatus=label(root,"Not active",14);
-        label(root,"Peer handshake age and encrypted byte counters are transport evidence, not proof that every app can reach its destination. Use Prefer Wi-Fi for automatic Wi-Fi return. Controlled recovery tries the current eligible network first.",13);
+        label(root,"Both Internet exits must authenticate. If Home alone is unavailable after the handshake budget, its traffic stays blocked; the existing Home peer remains open for authentication. Peer handshake age and encrypted byte counters are transport evidence, not proof that every app can reach its destination. Use Prefer Wi-Fi for automatic Wi-Fi return. Controlled recovery tries the current eligible network first.",13);
         profiles=label(root,"",14);
         for(int i=0;i<3;i++){
             final int slot=i;
             button(root,"Import "+NativePeerProfiles.SLOTS[i],()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot));
-            EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Optional numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;root.addView(ip);
+            EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;root.addView(ip);
         }
         home=new CheckBox(this);home.setText("Include Home private route");home.setChecked(draft.getBoolean("home",true));root.addView(home);
-        homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setHint("Private Home IPv4 CIDR");homeCidr.setText(draft.getString("homeCidr","10.0.0.169/32"));root.addView(homeCidr);
+        homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setSaveEnabled(false);homeCidr.setHint("Private Home IPv4 CIDR");homeCidr.setText(restoreHomeSelection());root.addView(homeCidr);
         button(root,"Choose authorized Home route",this::pickHomeRoute);
         label(root,"Default Internet exit",15);fallback=spinner(root,new String[]{"Exit A","Exit B"},draft.getInt("default",0));
-        button(root,"Save & return home",()->{save();showPage(0);});
+        button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[3];
         label(root,"Protection",23);
+        label(root,"Persistent protection",18);
+        guidedStatus=label(root,"Set up strict startup and recovery in one step.",14);
+        guidedProtectionButton=button(root,"Set up persistent protection",this::guidePersistentProtection);
+        everydayButton=button(root,"Use Everyday VPN (no root guard)",this::chooseEverydayVpn);
+        prepareUpdateProtection=button(root,"Prepare for update",this::prepareForUpdate);
+        button(root,"Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
+        button(root,"Retry persistent connection",this::retryPersistentConnection);
+        label(root,"Advanced protection and diagnostics",18);
         label(root,"Local UDP and TCP DNS use the selected authenticated encrypted transport and DNS routing strategy. DoT and QUIC reuse authenticated connections. No transport fallback. Application-owned DoH is not intercepted. Captured IPv6 is blocked. The default guard is in-process only; the optional root trial below covers additional physical egress.",14);
         autoRecovery=new CheckBox(this);autoRecovery.setText("Recover tunnels automatically while VPN remains established");autoRecovery.setChecked(draft.getBoolean("autoRecovery",true));root.addView(autoRecovery);
         label(root,"Recovery keeps selected apps inside the existing TUN. It uses the current session's endpoints and stops after five attempts. No protection guarantee if Android revokes or kills VPN.",13);
@@ -120,8 +141,8 @@ public final class NativeAppRoutingActivity extends Activity {
         protectionMode=spinner(root,PROTECTION_MODES,previousMode);
         label(root,"VPN only: no root firewall. DNS / IPv6: block direct DNS and IPv6; other direct IPv4 is unchanged. Wi-Fi recovery: same guard plus the narrow encrypted validation bridge (requires Strict DNS). Strict IP: also deny other direct IPv4; intended for cellular crash-survival tests, not Wi-Fi compatibility. All root modes require all-app capture. Changes apply on next Start.",13);
         rootLocalDiscovery=new CheckBox(this);rootLocalDiscovery.setText("Allow direct mDNS and SSDP discovery");rootLocalDiscovery.setChecked(discoveryAllowed()&&draft.getBoolean("rootLocalDiscovery",false));rootLocalDiscovery.setEnabled(discoveryAllowed());root.addView(rootLocalDiscovery);
-        label(root,"Strict mode excludes discovery and the validation bridge. Wi-Fi validation, LAN access and carrier calling may fail. Root rules install after VPN establishment; a crash, reboot or firewall reload may leave protection missing or incomplete. No boot-persistent kill switch. Stop or use exact-owned offline recovery to restore networking. AFWall+ rules are not modified.",13);
-        label(root,"Wi-Fi recovery uses the three known validation names through verified encrypted Exit A, including while on cellular. Android still performs genuine connectivity checks. No direct DNS fallback.",13);
+        label(root,"Strict mode excludes discovery and the validation bridge. Wi-Fi validation, LAN access and carrier calling may fail. Root rules install after VPN establishment; a crash, reboot or firewall reload may leave protection missing or incomplete. For persistent app blocking, separately opt into Android lockdown below. Stale firewall proof pauses forwarding until a fresh audit; an audit failure or timeout holds captured apps until Stop. Stop or use exact-owned offline recovery to restore networking. AFWall+ rules are not modified.",13);
+        label(root,"Wi-Fi recovery uses the three known validation names through verified encrypted Exit A, including while on cellular. Android still performs genuine connectivity checks. No direct DNS fallback. IPv6 NAT is not available on every kernel; the bridge then handles IPv4 only and Wi-Fi validation may still fail. Android validation and authenticated tunnel health are separate; a warning does not prove that VPN traffic stopped.",13);
         label(root,"DNS ownership audit: root guard counts blocked port 53 packets by IPv4/IPv6 and Wi-Fi socket UID (1051 DNS resolver, 1073 NetworkStack, root, system, other/unmatched); non-Wi-Fi drops are separate. NAT counters describe matching new connections, not DNS query counts. No new DNS exceptions. IPv4 NAT is required; IPv6 NAT is capability-checked before capture. Missing IPv6 NAT retains IPv6 DNS blocking. The bridge can use verified Exit A on cellular while Wi-Fi reconnects; it pauses during peer recovery or an Exit A hold.",13);
         validationStatus=label(root,"Validation bridge · off",14);
         rootGuardStatus=label(root,"Root guard · not active",14);
@@ -151,6 +172,54 @@ public final class NativeAppRoutingActivity extends Activity {
                     }).start();
                 }).setNegativeButton("Cancel",null).show();
         });
+        rootRebootButton=button(root,"Check previous guard after reboot",()->{
+            if(rootRecoveryBusy||NativeAppRoutingService.running()||!NativeEgressGuard.rebootCheckAvailable(this))return;
+            new android.app.AlertDialog.Builder(this).setTitle("Check old guard without changing firewall?")
+                .setMessage("Only if a later boot is confirmed and every owned rule is absent will the old journal be acknowledged. This does not enable protection or start VPN.")
+                .setPositiveButton("Check",(d,b)->{
+                    rootRecoveryBusy=true;updateLive();
+                    new Thread(()->{
+                        String msg;
+                        try{msg=NativeEgressGuard.acknowledgeReboot(this);}
+                        catch(Exception e){msg="Reboot check refused or unconfirmed; journal retained. Inspect before explicit recovery.";}
+                        final String result=msg;
+                        runOnUiThread(()->{rootRecoveryBusy=false;notice.setText(result);updateLive();});
+                    }).start();
+                }).setNegativeButton("Cancel",null).show();
+        });
+        label(root,"Persistent protection · Android Always-on",18);
+        label(root,"Optional strict all-app configuration. Stop the connection, select Strict IP and enable automatic recovery, save below, then open Android VPN settings and enable both Always-on VPN and Block connections without VPN. Android may block all app networking until the phone is unlocked and the saved tunnels authenticate. The VPN provider, system exemptions and rooted traffic are outside a universal lockdown guarantee. To release networking, disable both Android settings, then Stop or recover retained rules. No root boot script is installed.",13);
+        lockdownStatus=label(root,"Saved startup configuration · none",14);
+        bootAuditStatus=label(root,"Automatic startup receipt · none",13);
+        lockdownSave=button(root,"Save strict configuration for Android lockdown",()->{
+            if(NativeAppRoutingService.running())return;
+            try{
+                Intent config=makeIntent();
+                if(!NativeLockdownSnapshot.strict(config))throw new IllegalArgumentException();
+                confirmHomeSelection();save();
+                NativeLockdownSnapshot.save(this,config);
+                new android.app.AlertDialog.Builder(this).setTitle("Strict startup configuration saved")
+                    .setMessage("Open Android VPN settings and enable Always-on VPN plus Block connections without VPN for Wonhee. This app will not enable either automatically. Keep a way to reach Settings offline.")
+                    .setPositiveButton("VPN settings",(d,b)->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS))).setNegativeButton("Later",null).show();
+                updateLive();
+            }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Save refused. Stop VPN, resolve any retained guard, select Strict IP, all apps and automatic recovery, and check all profiles.").setPositiveButton("OK",null).show();}
+        });
+        lockdownForget=button(root,"Forget saved lockdown configuration",()->{
+            if(NativeAppRoutingService.running())return;
+            new android.app.AlertDialog.Builder(this).setTitle("Forget startup configuration?").setMessage("Disable Android Always-on and Block connections without VPN first. Forgetting a configuration does not change Android settings; networking can remain blocked.")
+                .setPositiveButton("Forget",(d,b)->{NativeRecoveryMonitor.disable(this);NativeLockdownSnapshot.forget(this);updateLive();}).setNegativeButton("Cancel",null).show();
+        });
+        button(root,"Retry saved lockdown connection",this::retryPersistentConnection);
+        button(root,"Open Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
+        label(root,"Background recovery monitor · experimental",18);
+        label(root,"Optional: an inexact Android alarm checks for a missing VPN service after a verified strict lockdown session. Up to three unattended requests and two guarded transient-hold restarts per boot or explicit re-enable. Only a verified, journaled guard and actual Android lockdown allow a transient-hold restart. Other failures remain held for inspection. Android may delay or deny background starts. No recovery without a saved strict configuration and fresh lockdown verification; no force-stop bypass.",13);
+        recoveryMonitorStatus=label(root,NativeRecoveryMonitor.summary(this),13);
+        button(root,"Enable / reset recovery monitor",()->{
+            if(!NativeLockdownSnapshot.present(this)){new android.app.AlertDialog.Builder(this).setMessage("Save a strict lockdown configuration first.").setPositiveButton("OK",null).show();return;}
+            NativeRecoveryMonitor.enable(this);updateLive();
+        });
+        button(root,"Disable recovery monitor",()->{NativeRecoveryMonitor.disable(this);updateLive();});
+        button(root,"Open battery optimization settings",()->startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
         label(root,"Encrypted DNS protocol",14);
         dnsMode=spinner(root,NativeDnsTransportPolicy.LABELS,draft.getInt("dnsMode",0));
         label(root,"DoT: all four providers. DoQ: Quad9 or AdGuard. DoH3: Cloudflare, Quad9 or AdGuard (experimental). Unsupported combinations are refused; select a supported provider before Start. Endpoint bootstrap is configured separately in Tunnels. No plaintext fallback.",13);
@@ -179,11 +248,11 @@ public final class NativeAppRoutingActivity extends Activity {
             try{RootBlocklistStore.restorePrevious(getFilesDir());runOnUiThread(this::refresh);}
             catch(Exception e){runOnUiThread(()->hostsStatus.setText("Restore refused: no valid previous list"));}
         },"WonheeHostsRestore").start());
-        button(root,"Save & return home",()->{save();showPage(0);});
+        button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[2];
         label(root,"Routing",23);
         allApps=new CheckBox(this);allApps.setText("Capture all apps in this Android user (preview)");allApps.setChecked(draft.getBoolean("allApps",false));root.addView(allApps);
-        allApps.setOnCheckedChangeListener((v,on)->{if(on)new android.app.AlertDialog.Builder(this).setTitle("All-app preview").setMessage("All app traffic in this Android user is captured after VPN startup. Unknown owners, conflicting shared UIDs, unsupported protocols and IPv6 are blocked. Some system or LAN services may stop working. Stop restores normal networking. Not an always-on kill switch.").setPositiveButton("Use all-app preview",(d,b)->autoSave()).setNegativeButton("Keep selected apps",(d,b)->allApps.setChecked(false)).setOnCancelListener(d->allApps.setChecked(false)).show();else autoSave();});
+        allApps.setOnCheckedChangeListener((v,on)->{if(guidedSelection)return;if(on)new android.app.AlertDialog.Builder(this).setTitle("All-app preview").setMessage("All app traffic in this Android user is captured after VPN startup. Unknown owners, conflicting shared UIDs, unsupported protocols and IPv6 are blocked. Some system or LAN services may stop working. Stop restores normal networking. Not an always-on kill switch.").setPositiveButton("Use all-app preview",(d,b)->autoSave()).setNegativeButton("Keep selected apps",(d,b)->allApps.setChecked(false)).setOnCancelListener(d->allApps.setChecked(false)).show();else autoSave();});
         label(root,"Default Internet exit · change in Tunnels",14);
         button(root,"Export routing rules (JSON)",()->{save();startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-routing-v1.json"),EXPORT_RULES);});
         button(root,"Import routing rules (JSON)",()->new android.app.AlertDialog.Builder(this).setTitle("Restore routing rules?").setMessage("Replaces saved routing choices. Tunnel credentials and DNS settings are not included. Active VPN rules stay unchanged until the next Start.").setPositiveButton("Choose file",(d,b)->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT_RULES)).setNegativeButton("Cancel",null).show());
@@ -238,17 +307,19 @@ public final class NativeAppRoutingActivity extends Activity {
             public void afterTextChanged(android.text.Editable x){}
         });
         button(root,"Check configuration (offline)",()->{try{makeIntent();notice.setText("Offline configuration passed. Network/TLS/peer tests run at Start.");}catch(Exception e){notice.setText("Configuration refused: "+preflightReason(e));}showPage(0);});
-        button(root,"Save & return home",()->{save();notice.setText("Saved. Stop and Start to apply changes.");showPage(0);});
+        button(root,"Save & return home",()->{try{confirmHomeSelection();save();notice.setText("Saved. Stop and Start to apply changes.");showPage(0);}catch(Exception e){notice.setText("Home route not saved: "+preflightReason(e));showPage(0);}});
         root=pages[4];
         label(root,"Activity",23);
         label(root,"Routing evidence · open two browsers assigned to different exits, test their public IPs, and stream Moka. Per-port flow counts below show admitted connections, not verified remote identities.",13);
         status=label(root,"",14);
+        button(root,"Export health report (redacted)",()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-health.txt"),EXPORT_DIAGNOSTICS));
         button(root,"Copy redacted diagnostics",()->{
             android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
             if(clipboard!=null)clipboard.setPrimaryClip(ClipData.newPlainText("Wonhee diagnostics",getSharedPreferences(NativeAppRoutingService.PREFS,MODE_PRIVATE).getString("status","Not started")));
         });
         button(root,"Test one route held (90 seconds)",()->new android.app.AlertDialog.Builder(this).setTitle("Route isolation simulation").setItems(new String[]{"Exit A","Exit B","Home"},(d,role)->new android.app.AlertDialog.Builder(this).setMessage("Temporarily drop traffic assigned to this route without changing its peer or rerouting packets. In Global DNS mode the configured DNS exit cannot be held. In split modes DNS traffic assigned to the held exit is blocked too. Other routes should continue. The timer is 90 seconds, including recovery time; a recovery does not cancel the hold.").setPositiveButton("Test",(x,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.ISOLATION_TEST).putExtra("role",role))).setNegativeButton("Cancel",null).show()).setNegativeButton("Cancel",null).show());
         button(root,"End route isolation test",()->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.ISOLATION_TEST).putExtra("role",-1)));
+        button(root,"Test independent peer restart",()->new android.app.AlertDialog.Builder(this).setTitle("Restart one peer").setItems(new String[]{"Exit A","Exit B","Home"},(d,role)->new android.app.AlertDialog.Builder(this).setMessage("Restart only the selected native peer. Its traffic is held until a fresh handshake. Enable automatic recovery first. Global DNS may be unavailable if its assigned exit is restarted.").setPositiveButton("Test",(x,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.ROLE_RECOVERY_TEST).putExtra("role",role))).setNegativeButton("Cancel",null).show()).setNegativeButton("Cancel",null).show());
         button(root,"Test automatic recovery",()->new android.app.AlertDialog.Builder(this).setTitle("Test tunnel recovery?").setMessage("Restarts peer sessions while keeping the existing VPN. Selected apps may temporarily lose connectivity. Enable automatic recovery and restart first.").setPositiveButton("Test",(d,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.RECOVERY_TEST))).setNegativeButton("Cancel",null).show());
         button(root,"Simulate tunnel failure (test guard)",()->new android.app.AlertDialog.Builder(this).setTitle("Test failure guard?").setMessage("This deliberately interrupts captured traffic until you press Stop.").setPositiveButton("Test",(d,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.GUARD_TEST))).setNegativeButton("Cancel",null).show());
         button(root,"Return home",()->showPage(0));
@@ -275,17 +346,29 @@ public final class NativeAppRoutingActivity extends Activity {
         String state=prefs.getString("state","IDLE"),report=prefs.getString("status","Not started");
         long age=android.os.SystemClock.elapsedRealtime()-prefs.getLong("heartbeat",0);
         if(!NativeAppRoutingService.running()&&(state.equals("ACTIVE")||state.equals("BLOCKED")||state.equals("RECOVERING")||state.equals("CAPTURE_LOST")||state.equals("STARTING")))state="INACTIVE";
-        if(state.equals("ACTIVE")&&(age<0||age>8000))state="STALE";
+        if(NativeGuardLifecycle.liveState(state)&&(age<0||age>8000)&&NativeAppRoutingService.running())state="STALE";
+        if(state.equals("INACTIVE")||state.equals("STALE"))report="Last recorded diagnostics — NOT current protection evidence\n"+report;
         boolean busy=NativeAppRoutingService.running();
         int heldRole=prefs.getInt("isolationRole",-1);
         long holdSeconds=Math.max(0,(prefs.getLong("isolationUntil",0)-android.os.SystemClock.elapsedRealtime()+999)/1000);
-        headline.setText(state.equals("ACTIVE")?(heldRole>=0&&heldRole<3&&holdSeconds>0?"Connected · "+NativePeerProfiles.SLOTS[heldRole]+" held · "+holdSeconds+" s":"Connected"):state.equals("BLOCKED")?"Traffic blocked":state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"Capture lost · protection unconfirmed":state.equals("STARTING")?"Connecting…":state.equals("STALE")?"Status stale":state.equals("FAILED")?"Connection refused":state.equals("INACTIVE")?"Service ended · protection unconfirmed":"Disconnected");
-        if(!busy&&NativeEgressGuard.pending(this))headline.setText("Guard recovery required · protection unconfirmed");
-        if(peerDetailsStatus!=null)peerDetailsStatus.setText(state.equals("ACTIVE")?prefs.getString("peerDetails","Awaiting peer evidence")+"\n"+prefs.getString("trialStatus","No recovery trial"):"Not active");
+        headline.setText(state.equals("ACTIVE")?(prefs.getBoolean("homeUnavailable",false)?"Partially connected · Home blocked":heldRole>=0&&heldRole<3&&holdSeconds>0?"Connected · "+NativePeerProfiles.SLOTS[heldRole]+" held · "+holdSeconds+" s":"Connected"):state.equals("BLOCKED")?"Traffic blocked":state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"Capture lost · protection unconfirmed":state.equals("STARTING")?"Connecting…":state.equals("STALE")?"Status stale":state.equals("FAILED")?"Connection refused":state.equals("INACTIVE")?"Service ended · protection unconfirmed":"Disconnected");
+        if(!busy&&NativeEgressGuard.pending(this))headline.setText(NativeEgressGuard.rebootCheckAvailable(this)?"Reboot detected · protection unconfirmed":"Guard recovery required · protection unconfirmed");
+        if(peerDetailsStatus!=null)peerDetailsStatus.setText(state.equals("ACTIVE")?prefs.getString("peerDetails","Awaiting peer evidence")+"\n"+prefs.getString("trialStatus","No recovery trial"):state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")?report:"Not active");
         if(underlayStatus!=null)underlayStatus.setText(busy?"Physical connection · "+prefs.getString("underlay","pending")+"\n"+prefs.getString("networkPreference","")+" · migrations "+prefs.getLong("networkMigrations",0)+"\nPeer evidence: "+prefs.getString("peerEvidence","Not verified")+" · validation losses "+prefs.getLong("validationLosses",0)+"\nLast recovery: "+prefs.getString("lastRecoveryReason","none")+" · "+prefs.getLong("lastRecoveryMs",0)+" ms":"Physical connection · disconnected");
         speed.setText("↓ "+NativeRoutingMetrics.rate(state.equals("ACTIVE")?prefs.getLong("downRate",0):0)+"    ↑ "+NativeRoutingMetrics.rate(state.equals("ACTIVE")?prefs.getLong("upRate",0):0));
         blocked.setText("Blocked DNS · "+prefs.getLong("blocked",0));
         boolean active=state.equals("ACTIVE");
+        boolean freshGuard=active&&prefs.getString("egressGuardStatus","").startsWith("Verified");
+        if(homeHealth!=null)homeHealth.setText("Session · "+(active?(prefs.getBoolean("androidLockdown",false)&&freshGuard?"Persistent protection reported active":freshGuard?"Connected · root guard verified":"Connected · see Protection for guard status"):"No fresh active connection")
+            +"\nEncrypted DNS · "+(active?prefs.getString("dnsActiveConfig","Not reported"):"Not active")
+            +"\nRoot firewall · "+(freshGuard?"Verified in latest service report":active?"Not verified":"No current proof")
+            +"\nPeer evidence · "+(active?prefs.getString("peerEvidence","Not reported"):"Not active")
+            +"\nSaved startup · "+(NativeLockdownSnapshot.present(this)?"Present":"None"));
+        if(homeRetry!=null){homeRetry.setVisibility(!busy&&NativeLockdownSnapshot.present(this)?View.VISIBLE:View.GONE);homeRetry.setEnabled(!rootRecoveryBusy);}
+        if(prepareUpdateHome!=null)prepareUpdateHome.setEnabled(!rootRecoveryBusy);
+        if(prepareUpdateProtection!=null)prepareUpdateProtection.setEnabled(!rootRecoveryBusy);
+        if(everydayButton!=null)everydayButton.setEnabled(!busy&&!rootRecoveryBusy);
+        if(maintenanceStatus!=null)maintenanceStatus.setText(busy?"Connection running · not ready for update":maintenanceReceipt);
         if(dnsPending!=null){
             int provider=dnsProvider.getSelectedItemPosition(),mode=dnsMode.getSelectedItemPosition(),role=dnsRole.getSelectedItemPosition(),alternate=dnsAlternate.getSelectedItemPosition();
             if(NativeDnsTransportPolicy.supports(provider,mode)&&role>=0&&role<2&&alternate>=0&&alternate<2){
@@ -304,10 +387,24 @@ public final class NativeAppRoutingActivity extends Activity {
         int selected=0;for(AppRow r:apps)if(r.selected.isChecked())selected++;
         if(summary!=null)summary.setText("Configuration · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
         if(validationStatus!=null)validationStatus.setText("Validation bridge · "+(busy?prefs.getString("validationStatus","Pending"):"Off"));
-        if(rootGuardStatus!=null)rootGuardStatus.setText("Root guard · "+(busy?prefs.getString("egressGuardStatus","Waiting for VPN") : NativeEgressGuard.staleStatus(this)));
-        if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
+        if(rootGuardStatus!=null)rootGuardStatus.setText("Root guard · "+(state.equals("STALE")?"Service heartbeat stale · protection unconfirmed":busy?prefs.getString("egressGuardStatus","Waiting for VPN") : NativeEgressGuard.staleStatus(this)));
+        if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy);
         if(rootRecoverButton!=null)rootRecoverButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
-        startButton.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));stopButton.setEnabled(busy);status.setText(formatActivity(report));
+        if(rootRebootButton!=null)rootRebootButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.rebootCheckAvailable(this));
+        String guidedMessage=busy?(state.equals("ACTIVE")&&prefs.getBoolean("androidLockdown",false)?"Persistent protection active · "+(prefs.getBoolean("persistentSession",false)?"saved startup session":"normal session; restart using saved configuration"):state.equals("BLOCKED")?(report.contains("EGRESS_RETAINED_FILTER_OBJECTS")?"Blocked · unjournaled firewall rules. Disable lockdown, Stop, inspect offline. Do not reset app data.":"Blocked · see Activity for exact reason"):"Connection "+state+" · stop before changing setup"):
+            NativeEgressGuard.pending(this)?"Guard journal pending · inspect/recover offline":
+            NativeLockdownSnapshot.present(this)?"Saved configuration ready · enable Android Always-on and Block connections without VPN, then Retry if needed":"Not configured · use Set up persistent protection";
+        if(guidedStatus!=null)guidedStatus.setText(guidedMessage);
+        if(guidedStatusHome!=null)guidedStatusHome.setText(guidedMessage);
+        if(guidedProtectionHome!=null)guidedProtectionHome.setEnabled(!busy&&!rootRecoveryBusy);
+        if(guidedProtectionButton!=null)guidedProtectionButton.setEnabled(!busy&&!rootRecoveryBusy);
+        if(lockdownStatus!=null)lockdownStatus.setText("Saved startup configuration · "+(NativeLockdownSnapshot.present(this)?"present (revalidated on start)":"none")+(busy&&prefs.getBoolean("androidLockdown",false)?" · Android lockdown configured":" · check Android VPN settings"));
+        if(bootAuditStatus!=null)bootAuditStatus.setText(NativeBootAudit.summary(this));
+        if(recoveryMonitorStatus!=null)recoveryMonitorStatus.setText(NativeRecoveryMonitor.summary(this));
+        if(lockdownSave!=null)lockdownSave.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
+        if(lockdownForget!=null)lockdownForget.setEnabled(!busy&&!rootRecoveryBusy&&NativeLockdownSnapshot.present(this));
+        startButton.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
+        stopButton.setEnabled(busy&&!prefs.getBoolean("androidLockdown",false));status.setText(formatActivity(report));
     }
     private static String formatActivity(String report){
         return report.replace("\nDNS provider=","\n\nDNS relay\nDNS provider=")
@@ -321,13 +418,33 @@ public final class NativeAppRoutingActivity extends Activity {
             .replace("\nDNS firewall drops=","\n\nProtection counters\nDNS firewall drops=")
             .replace("\nactive tuples=","\n\nFlow accounting\nactive tuples=");
     }
+    private String restoreHomeSelection(){
+        String current=draft.getString("homeCidr","");
+        try{
+            SecureTunnelProfileStore.Profile profile=NativePeerProfiles.load(this)[2];
+            if(profile==null)return current;
+            String selected=NativeHomeRoutes.restoreSelection(profile.configuration,draft.getString(CONFIRMED_HOME,""),current);
+            android.content.SharedPreferences.Editor e=draft.edit().putString("homeCidr",selected);
+            if(!selected.isEmpty())e.putString(CONFIRMED_HOME,selected);
+            else e.remove(CONFIRMED_HOME);
+            if(!e.commit())throw new java.io.IOException("Home route save failed");
+            return selected;
+        }catch(Exception e){return current;}
+    }
+    private void confirmHomeSelection()throws Exception{
+        if(!home.isChecked())return;
+        String selected=homeCidr.getText().toString().trim();
+        NativePeerProfiles.requireSavedHomeRoute(this,selected);
+        if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).commit())
+            throw new java.io.IOException("Home route save failed");
+    }
     private void pickHomeRoute(){
         try{
             SecureTunnelProfileStore.Profile profile=NativePeerProfiles.load(this)[2];
             if(profile==null){notice.setText("Import Home first.");showPage(0);return;}
             List<String> routes=NativeHomeRoutes.fromConfig(profile.configuration);
             if(routes.isEmpty()){new android.app.AlertDialog.Builder(this).setTitle("No private IPv4 route detected").setMessage("Enter a specific private CIDR covered by AllowedIPs. Broad Internet defaults are not suggested.").setPositiveButton("OK",null).show();return;}
-            new android.app.AlertDialog.Builder(this).setTitle("Authorized Home routes").setItems(routes.toArray(new String[0]),(d,i)->{homeCidr.setText(routes.get(i));home.setChecked(true);}).setNegativeButton("Cancel",null).show();
+            new android.app.AlertDialog.Builder(this).setTitle("Authorized Home routes").setItems(routes.toArray(new String[0]),(d,i)->{homeCidr.setText(routes.get(i));home.setChecked(true);try{confirmHomeSelection();}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Home route could not be saved. Try again.").setPositiveButton("OK",null).show();}}).setNegativeButton("Cancel",null).show();
         }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Home profile could not be read.").setPositiveButton("OK",null).show();}
     }
     private Spinner spinner(LinearLayout root,String[] options,int index){
@@ -428,8 +545,161 @@ public final class NativeAppRoutingActivity extends Activity {
         android.content.SharedPreferences.Editor e=draft.edit();
         for(String key:draft.getAll().keySet())if(routingKey(key))e.remove(key);
         for(Iterator<String> it=values.keys();it.hasNext();){String k=it.next();putRoutingValue(e,k,values.get(k));}
+        // A covered explicit backup selection is legitimate. An invalid
+        // legacy draft must not overwrite the confirmed route.
+        try{
+            SecureTunnelProfileStore.Profile profile=NativePeerProfiles.load(this)[2];
+            String imported=values.getString("homeCidr");
+            if(profile!=null&&NativeHomeRoutes.covers(profile.configuration,imported))e.putString(CONFIRMED_HOME,imported);
+        }catch(Exception ignored){}
         if(!e.commit())throw new java.io.IOException("Could not save routing backup");
         draftReady=false;recreate();
+    }
+    // Guided setup is explicit; it never changes Android secure settings,
+    // starts a VPN automatically, removes firewall rules or edits tunnel profiles.
+    private boolean updateSwitchesOff(){
+        try{
+            String owner=android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_app");
+            String lock=android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_lockdown");
+            return owner==null&&"0".equals(lock);
+        }catch(RuntimeException e){return false;}
+    }
+    private void chooseEverydayVpn(){
+        if(NativeAppRoutingService.running()||rootRecoveryBusy||!updateSwitchesOff()||NativeEgressGuard.pending(this)){
+            new android.app.AlertDialog.Builder(this).setMessage("Disable both Android VPN switches and stop/recover any existing guard first.").setPositiveButton("OK",null).show();return;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Use Everyday VPN?")
+            .setMessage("This selects VPN-only mode and disables the recovery monitor. Unlike persistent protection, there is no root firewall or Android lockdown; traffic may use ordinary networking if VPN stops. Tunnel profiles, routing, DNS and the saved strict startup configuration are kept.")
+            .setPositiveButton("Select VPN only",(d,b)->{NativeRecoveryMonitor.disable(this);protectionMode.setSelection(PROTECT_OFF);save();updateLive();showPage(0);})
+            .setNegativeButton("Cancel",null).show();
+    }
+    private void prepareForUpdate(){
+        if(rootRecoveryBusy)return;
+        new android.app.AlertDialog.Builder(this).setTitle("Prepare for update")
+            .setMessage("VPN protection will be interrupted. This suspends the recovery monitor but retains the saved startup configuration, profiles, routing, DNS and hosts. Disable both Android VPN switches in Settings, then return here and press Prepare for update again. When both switches are off, Wonhee stops, recovers only exact journaled rules if needed, and checks both firewall families. Keep a trusted network or stay offline during maintenance.")
+            .setPositiveButton(updateSwitchesOff()?"Stop and verify":"Suspend and open Settings",(d,b)->{
+                NativeRecoveryMonitor.disable(this);
+                maintenanceReceipt="Update preparation incomplete · disable Android VPN switches and verify cleanup";
+                updateLive();
+                if(!updateSwitchesOff()){
+                    startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS));return;
+                }
+                finishUpdatePreparation();
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private void finishUpdatePreparation(){
+        if(rootRecoveryBusy||!updateSwitchesOff())return;
+        rootRecoveryBusy=true;maintenanceReceipt="Checking stopped service and firewall…";updateLive();
+        try{
+            if(NativeAppRoutingService.running())startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP));
+        }catch(RuntimeException e){rootRecoveryBusy=false;maintenanceReceipt="Stop request refused; no update readiness";updateLive();return;}
+        new Thread(()->{
+            String result;
+            try{
+                long until=android.os.SystemClock.elapsedRealtime()+30000;
+                while(NativeAppRoutingService.running()&&android.os.SystemClock.elapsedRealtime()<until)Thread.sleep(250);
+                if(NativeAppRoutingService.running()||!updateSwitchesOff())throw new IllegalStateException("VPN not stopped or Android switches not confirmed off");
+                if(NativeEgressGuard.pending(this))NativeEgressGuard.recover(this);
+                NativeEgressGuard.verifyUpdateFirewallClean(this);
+                if(NativeAppRoutingService.running()||!updateSwitchesOff()||NativeEgressGuard.pending(this))throw new IllegalStateException("State changed during check");
+                result="Ready for update at "+new java.util.Date()+" · stopped, both firewall families checked. Installer must recheck before installation. Protection is off.";
+            }catch(Exception e){result="Not ready for update · cleanup or inspection unconfirmed. Open Protection → Inspect owned guard (offline). Do not uninstall or flush firewall.";}
+            final String message=result;
+            runOnUiThread(()->{
+                rootRecoveryBusy=false;if(isDestroyed()||isFinishing())return;
+                maintenanceReceipt=message;updateLive();
+                new android.app.AlertDialog.Builder(this).setTitle("Update preparation result").setMessage(message).setPositiveButton("OK",null).show();
+            });
+        },"WonheeUpdatePreparation").start();
+    }
+    private String healthReport(){
+        android.content.SharedPreferences p=getSharedPreferences(NativeAppRoutingService.PREFS,MODE_PRIVATE);
+        long age=android.os.SystemClock.elapsedRealtime()-p.getLong("heartbeat",0);
+        boolean live=NativeAppRoutingService.running()&&age>=0&&age<=8000;
+        String state=p.getString("state","IDLE");
+        if(!NativeGuardLifecycle.liveState(state)&&!"STOPPED".equals(state)&&!"FAILED".equals(state)&&!"IDLE".equals(state))state="UNKNOWN";
+        StringBuilder out=new StringBuilder("Wonhee VPN 0.31.0 · local health report\n").append(new java.util.Date())
+            .append("\nAndroid SDK: ").append(android.os.Build.VERSION.SDK_INT)
+            .append("\nUID: ").append(android.os.Process.myUid())
+            .append("\nService running: ").append(NativeAppRoutingService.running())
+            .append("\nFresh heartbeat: ").append(live)
+            .append("\nRecorded state: ").append(state)
+            .append("\nLockdown reported (fresh only): ").append(live&&p.getBoolean("androidLockdown",false))
+            .append("\nSaved startup: ").append(NativeLockdownSnapshot.present(this))
+            .append("\nGuard journal present: ").append(NativeEgressGuard.pending(this))
+            .append("\nGuard verified (fresh only): ").append(live&&"ACTIVE".equals(state)&&p.getString("egressGuardStatus","").startsWith("Verified"))
+            .append("\nDNS provider index: ").append(p.getInt("dnsActiveProvider",-1))
+            .append("\nDNS transport index: ").append(p.getInt("dnsActiveMode",-1))
+            .append("\nDNS strategy index: ").append(p.getInt("dnsActiveStrategy",-1))
+            .append("\nBlocked DNS (last recorded): ").append(p.getLong("blocked",0))
+            .append("\nNetwork migrations: ").append(p.getLong("networkMigrations",0))
+            .append("\nLast recovery duration ms: ").append(p.getLong("lastRecoveryMs",0))
+            .append("\n\n").append(NativeBootAudit.summary(this)).append("\n\n").append(NativeRecoveryMonitor.summary(this))
+            .append("\n\nNo tunnel keys, endpoints, raw packet data, app inventory or raw status included. Historical receipts are not current protection proof.\n");
+        return out.toString();
+    }
+    private void guidePersistentProtection(){
+        if(NativeAppRoutingService.running()||rootRecoveryBusy)return;
+        new android.app.AlertDialog.Builder(this).setTitle("Set up persistent protection")
+            .setMessage("First turn off both Android VPN switches and stop Wonhee. This setup will check the firewall, select all-app capture, strict IP protection and automatic recovery, disable local discovery and the Wi-Fi validation bridge, and save your current tunnels and routing for Android lockdown. All apps may be blocked while connecting; some system and LAN services may stop working. After saving, enable Always-on VPN and Block connections without VPN in Android Settings. No VPN starts here.")
+            .setPositiveButton("Prepare",(d,b)->preparePersistentProtection())
+            .setNegativeButton("Cancel",null).show();
+    }
+    private void preparePersistentProtection(){
+        if(NativeAppRoutingService.running()||rootRecoveryBusy)return;
+        rootRecoveryBusy=true;updateLive();
+        new Thread(()->{
+            String failure=null;
+            try{NativeEgressGuard.requireCleanFilterBeforeBootstrap(this);}
+            catch(Exception e){failure=e instanceof NativePeerProfiles.Rejected?((NativePeerProfiles.Rejected)e).code:"Guard journal or root firewall inspection unavailable";}
+            final String result=failure;
+            runOnUiThread(()->{
+                rootRecoveryBusy=false;
+                if(isDestroyed()||isFinishing())return;
+                updateLive();
+                if(result!=null){
+                    new android.app.AlertDialog.Builder(this).setTitle("Firewall not ready").setMessage(result+"\nNo rules were changed. Inspect owned guard offline. If the journal is absent, reboot offline and recheck; do not uninstall or clear data.").setPositiveButton("Protection",(d,b)->showPage(3)).setNegativeButton("Close",null).show();
+                    return;
+                }
+                if(NativeAppRoutingService.running()||NativeEgressGuard.pending(this))return;
+                saveGuidedPersistentProtection();
+            });
+        },"WonheeGuidedPreflight").start();
+    }
+    private void saveGuidedPersistentProtection(){
+        boolean oldReady=draftReady,oldAll=allApps.isChecked(),oldAuto=autoRecovery.isChecked(),oldDiscovery=rootLocalDiscovery.isChecked();
+        int oldMode=protection();
+        draftReady=false;guidedSelection=true;
+        try{
+            allApps.setChecked(true);
+            autoRecovery.setChecked(true);
+            protectionMode.setSelection(PROTECT_STRICT);
+            rootLocalDiscovery.setChecked(false);rootLocalDiscovery.setEnabled(false);
+            Intent config=makeIntent();
+            if(!NativeLockdownSnapshot.strict(config))throw new IllegalArgumentException();
+            confirmHomeSelection();
+            NativeLockdownSnapshot.save(this,config);
+            save();
+        }catch(Exception e){
+            protectionMode.setSelection(oldMode);allApps.setChecked(oldAll);autoRecovery.setChecked(oldAuto);
+            rootLocalDiscovery.setChecked(oldDiscovery);rootLocalDiscovery.setEnabled(discoveryAllowed());
+            new android.app.AlertDialog.Builder(this).setTitle("Setup refused").setMessage(preflightReason(e)).setPositiveButton("OK",null).show();
+            return;
+        }finally{guidedSelection=false;draftReady=oldReady;updateLive();}
+        NativeRecoveryMonitor.enable(this);updateLive();showPage(3);
+        new android.app.AlertDialog.Builder(this).setTitle("Persistent protection ready")
+            .setMessage("1. In Android VPN settings choose this Wonhee installation.\n2. Enable Always-on VPN and Block connections without VPN.\n3. Return to Wonhee; if it does not connect, use Retry persistent connection.\n\nThe recovery monitor arms after verified ACTIVE lockdown. Exempt Wonhee from battery optimization if Android delays background recovery.")
+            .setPositiveButton("VPN settings",(d,b)->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS))).setNegativeButton("Later",null).show();
+    }
+    private void retryPersistentConnection(){
+        if(rootRecoveryBusy)return;
+        if(NativeAppRoutingService.running()){showPage(4);return;}
+        if(!NativeLockdownSnapshot.present(this)){guidePersistentProtection();return;}
+        if(VpnService.prepare(this)!=null){
+            new android.app.AlertDialog.Builder(this).setMessage("Enable Always-on VPN and Block connections without VPN for Wonhee first.").setPositiveButton("VPN settings",(d,b)->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS))).setNegativeButton("Cancel",null).show();return;
+        }
+        try{startForegroundService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.MANUAL_LOCKDOWN_RETRY));showPage(0);}
+        catch(RuntimeException e){new android.app.AlertDialog.Builder(this).setMessage("Android refused recovery start: "+e.getClass().getSimpleName()).setPositiveButton("OK",null).show();}
     }
     private Intent makeIntent()throws Exception{
         if(protection()<PROTECT_OFF||protection()>PROTECT_STRICT)throw new NativePeerProfiles.Rejected("INVALID_PROTECTION_MODE");
@@ -443,6 +713,7 @@ public final class NativeAppRoutingActivity extends Activity {
         for(int i=0;i<proto.length;i++)proto[i]=value(protocols[i]);
         for(int i=0;i<3;i++)ips[i]=overrides[i].getText().toString().trim();
         int def=fallback.getSelectedItemPosition();
+        if(useHome)NativePeerProfiles.requireSavedHomeRoute(this,cidr);
         new NativeAppRoutingPolicy(useHome?new NativeAppRoutingPolicy.Prefix(cidr):null,def,cat,proto);
         List<AppRow> selected=new ArrayList<>();for(AppRow r:apps)if(allApps.isChecked()?(r.category.getSelectedItemPosition()!=r.suggested||value(r.role)!=NativeAppRoutingPolicy.INHERIT):r.selected.isChecked())selected.add(r);
         if(!allApps.isChecked()&&selected.isEmpty())throw new NativePeerProfiles.Rejected("SELECT_APPS_OR_ENABLE_ALL_APP_CAPTURE");
@@ -458,7 +729,8 @@ public final class NativeAppRoutingActivity extends Activity {
                 for(String member:shared){int j=Arrays.asList(names).indexOf(member);if(!included.contains(member)||j<0||appCat[j]!=appCat[i]||appRole[j]!=appRole[i])throw new NativePeerProfiles.Rejected("SHARED_UID_REQUIRES_ALL_MEMBERS_SAME_RULE_OR_ALL_APP_MODE");}
             }
         }
-        String[] checked=NativePeerProfiles.prepare(this,useHome,ips,new String[3]);Arrays.fill(checked,null);
+        String[] checked=NativePeerProfiles.prepare(this,useHome,ips,new String[3]);
+        try{if(useHome)NativePeerProfiles.requireHomeRoute(checked[2],cidr);}finally{Arrays.fill(checked,null);}
         return new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.START)
             .putExtra("home",useHome).putExtra("homeCidr",cidr).putExtra("default",def).putExtra("categories",cat).putExtra("protocols",proto)
             .putExtra("autoRecovery",autoRecovery.isChecked()).putExtra("networkPreference",networkPreference.getSelectedItemPosition()).putExtra("rootEgressGuard",rootGuardSelected()).putExtra("rootLocalDiscovery",discoverySelected()).putExtra("validationCompat",bridgeSelected()).putExtra("strictIpGuard",strictSelected()).putExtra("dnsStrategy",dnsStrategy.getSelectedItemPosition()).putExtra("dnsMode",dnsMode.getSelectedItemPosition()).putExtra("dnsProvider",dnsProvider.getSelectedItemPosition()).putExtra("dnsRole",dnsRole.getSelectedItemPosition()).putExtra("dnsAlternate",dnsAlternate.getSelectedItemPosition()).putExtra("hostsEnabled",hostsEnabled.isChecked()).putExtra("blockExternal853",blockExternal853.isChecked())
@@ -473,6 +745,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 case "EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE":return "Inspect or recover the retained guard under Protection before starting.";
                 case "STRICT_IP_REQUIRES_GUARD_NO_BRIDGE_NO_DISCOVERY":return "Strict IP cannot be combined with Wi-Fi recovery or local discovery.";
                 case "INVALID_PROTECTION_MODE":return "Choose a protection mode.";
+                case "home/HOME_CIDR_NOT_COVERED":return "Home route missing or not covered by the imported profile. Open Tunnels → Choose authorized Home route, then Save & return home. No profile or route was changed.";
                 default:return code;
             }
         }
@@ -496,6 +769,13 @@ public final class NativeAppRoutingActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);if(result!=RESULT_OK)return;
         if(request==VPN){launch();return;}
+        if(request==EXPORT_DIAGNOSTICS&&data!=null&&data.getData()!=null){
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
+                if(out==null)throw new java.io.IOException("No output");
+                out.write(healthReport().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                notice.setText("Health report exported. Review before sharing.");showPage(0);
+            }catch(Exception e){notice.setText("Health report export refused.");showPage(0);}return;
+        }
         if((request==EXPORT_RULES||request==IMPORT_RULES)&&data!=null&&data.getData()!=null){
             try{if(request==EXPORT_RULES){exportRouting(data.getData());notice.setText("Routing backup exported (no tunnel keys or DNS settings).");showPage(0);}else importRouting(data.getData());}
             catch(Exception e){notice.setText("Routing backup operation refused.");showPage(0);}return;
@@ -509,7 +789,11 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         if(request>=IMPORT&&request<IMPORT+3&&data!=null&&data.getData()!=null){
             try(InputStream in=getContentResolver().openInputStream(data.getData())){
-                NativePeerProfiles.save(this,request-IMPORT,in);refresh();if(request==IMPORT+2){try{List<String> routes=NativeHomeRoutes.fromConfig(NativePeerProfiles.load(this)[2].configuration);if(routes.size()==1)homeCidr.setText(routes.get(0));else if(!routes.isEmpty())pickHomeRoute();}catch(Exception ignored){}}
+                NativePeerProfiles.save(this,request-IMPORT,in);refresh();
+                if(request==IMPORT+2){
+                    String restored=restoreHomeSelection();homeCidr.setText(restored);
+                    if(restored.isEmpty())pickHomeRoute();
+                }
             }catch(NativePeerProfiles.Rejected e){notice.setText("Import refused: "+e.code);showPage(0);}
             catch(Exception|LinkageError e){notice.setText("Import refused");showPage(0);}
         }

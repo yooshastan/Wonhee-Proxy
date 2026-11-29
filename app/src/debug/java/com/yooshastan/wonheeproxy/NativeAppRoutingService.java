@@ -17,10 +17,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class NativeAppRoutingService extends VpnService {
     static final String START="com.yooshastan.wonheeproxy.APP_ROUTE_START",STOP="com.yooshastan.wonheeproxy.APP_ROUTE_STOP";
     static final String PREFS="native_app_route_status",TAG="WonheeAppRouting";
+    static final String MONITOR_RECOVERY="com.yooshastan.wonheeproxy.APP_ROUTE_MONITOR_RECOVERY";
+    static final String BOOT_RECOVERY="com.yooshastan.wonheeproxy.APP_ROUTE_BOOT_RECOVERY";
+    static final String MANUAL_LOCKDOWN_RETRY="com.yooshastan.wonheeproxy.APP_ROUTE_LOCKDOWN_RETRY";
+    private boolean automaticStart,manualRetry,automaticOutcomeRecorded;
     static final int UNKNOWN_DNS=-2, RELAY_UID=-3;
     static final String GUARD_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_GUARD_TEST";
     static final String RECOVERY_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_RECOVERY_TEST";
     private volatile boolean guardTest,recoveryTest;
+    static final String ROLE_RECOVERY_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_ROLE_RECOVERY_TEST";
+    private final java.util.concurrent.atomic.AtomicInteger roleRecoveryRequest=new java.util.concurrent.atomic.AtomicInteger(-1);
+    private final NativeRecoveryPlan.RoleRetry[] roleRetry={new NativeRecoveryPlan.RoleRetry(),new NativeRecoveryPlan.RoleRetry(),new NativeRecoveryPlan.RoleRetry()};
+    private final long[] roleRestarts=new long[3],roleRecovered=new long[3];
+    private long expectedProtected,homeGraceUntil;
+    private boolean roleReady(int role){
+        return NativeRoutingSafety.verifiedRole(role,count,peerAge)&&handles[role]>0&&!roleRetry[role].pending;
+    }
     static final String ISOLATION_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_ISOLATION_TEST";
     private final java.util.concurrent.atomic.AtomicInteger isolationRequest=new java.util.concurrent.atomic.AtomicInteger(-2);
     private int isolationRole=-1;
@@ -43,6 +55,9 @@ public final class NativeAppRoutingService extends VpnService {
     private String trialStatus="No recovery trial";
     private final long[] peerAge={-1,-1,-1},peerRx=new long[3],peerTx=new long[3];
     private boolean startupProbePending;
+    private long unavailableOut,unavailableIn;
+    private boolean internetReady(){return NativeRoutingSafety.internetReady(count,peerAge);}
+    private boolean homeUnavailable(){return NativeRoutingSafety.homeUnavailable(count,peerAge);}
     private String lastVerifiedUnderlay="none";
     private long recoveryAttempts,recoverySuccess,recoveryDiscard,priorBlocked;
     private int dnsGeneration;
@@ -112,7 +127,7 @@ public final class NativeAppRoutingService extends VpnService {
     }
     private String dnsRouteLabel(){return dnsStrategy==NativeAppRoutingPolicy.DNS_GLOBAL?"Global "+NativePeerProfiles.SLOTS[dnsRole]:dnsStrategy==NativeAppRoutingPolicy.DNS_STRICT?"Follow DNS route · unattributed blocked":"Follow DNS route · unattributed via "+NativePeerProfiles.SLOTS[dnsRole];}
     private void runDnsTests(boolean functional,long now){
-        for(NativeProtectedDnsRelay r:dnsRelays)if(r!=null&&!NativeRoutingSafety.held(r.role,isolationRole,now,isolationUntil)){
+        for(NativeProtectedDnsRelay r:dnsRelays)if(r!=null&&roleReady(r.role)&&!NativeRoutingSafety.held(r.role,isolationRole,now,isolationUntil)){
             if(functional)r.testFunctional();else r.testProvider();
         }
     }
@@ -123,11 +138,11 @@ public final class NativeAppRoutingService extends VpnService {
     private int dnsProvider,dnsRole,dnsMode,dnsAlternate;
     private Set<String> blocklist=Collections.emptySet();
     private final AtomicBoolean started=new AtomicBoolean();
-    private volatile boolean stopping,explicitStop;
+    private volatile boolean stopping,explicitStop,revoked,persistentSession;
     private NativeEgressGuard egressGuard;
     private NativeValidationDnsBridge validationBridge;
     private boolean validationRelayReady(long now){
-        return validationBridge!=null&&NativeUnderlayPolicy.validationRelayAllowed(guardedSession(),stopping,NativeRoutingSafety.held(0,isolationRole,now,isolationUntil),dnsRelays[0]!=null);
+        return validationBridge!=null&&NativeUnderlayPolicy.validationRelayAllowed(guardedSession(),stopping,NativeRoutingSafety.held(0,isolationRole,now,isolationUntil),dnsRelays[0]!=null&&roleReady(0));
     }
     private void refreshValidationRelay(long now){
         if(validationBridge!=null)validationBridge.setRelay(validationRelayReady(now)?dnsRelays[0]:null);
@@ -142,33 +157,65 @@ public final class NativeAppRoutingService extends VpnService {
     private final Map<Integer,NativeAppRoutingPolicy.App> owners=new HashMap<>();
     private final long[] outgoing=new long[3],incoming=new long[3],outBytes=new long[3],inBytes=new long[3],opened=new long[3];
     private long unknown,policyDrop,unsupported,foreignReply,queueDrop;
+    private final long[] nativeReplyDrop=new long[3],javaReplyDrop=new long[3],rewriteReplyDrop=new long[3],roleQueueDrop=new long[3],generationOut=new long[3],generationIn=new long[3];
     private boolean registered,cleanupFailed;
     private ParcelFileDescriptor tun;
     private volatile Network underlay;
     private NativeAppRoutingPolicy policy;
     private int count;
     private final byte[] buffer=new byte[1280];
+    // Android uses the most recent onStartCommand result. Diagnostic commands
+    // must not cancel restart eligibility of an existing persistent session.
+    private int restartPolicy(){
+        return NativeGuardLifecycle.keepSticky(started.get(),persistentSession,stopping,explicitStop,revoked)?START_STICKY:START_NOT_STICKY;
+    }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         String action=intent==null?null:intent.getAction();
-        if(DNS_FUNCTIONAL_TEST.equals(action)){if(started.get())functionalTest.set(true);else stopSelf();return START_NOT_STICKY;}
-        if(DNS_TEST.equals(action)){if(started.get())dnsTest.set(true);else stopSelf();return START_NOT_STICKY;}
-        if(RECOVERY_TEST.equals(action)){if(started.get()&&autoRecovery)recoveryTest=true;else if(!started.get())stopSelf();return START_NOT_STICKY;}
-        if(ISOLATION_TEST.equals(action)){if(started.get())isolationRequest.set(intent.getIntExtra("role",-1));else stopSelf();return START_NOT_STICKY;}
-        if(GUARD_TEST.equals(action)){if(started.get())guardTest=true;else stopSelf();return START_NOT_STICKY;}
-        if(STOP.equals(action)){explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;}
-        if(!START.equals(action)){if(!started.get())stopSelf();return START_NOT_STICKY;}
-        if(!started.compareAndSet(false,true))return START_NOT_STICKY;
+        if(DNS_FUNCTIONAL_TEST.equals(action)){if(started.get())functionalTest.set(true);else stopSelf();return restartPolicy();}
+        if(DNS_TEST.equals(action)){if(started.get())dnsTest.set(true);else stopSelf();return restartPolicy();}
+        if(ROLE_RECOVERY_TEST.equals(action)){if(started.get()&&autoRecovery)roleRecoveryRequest.set(intent.getIntExtra("role",-1));else if(!started.get())stopSelf();return restartPolicy();}
+        if(RECOVERY_TEST.equals(action)){if(started.get()&&autoRecovery)recoveryTest=true;else if(!started.get())stopSelf();return restartPolicy();}
+        if(ISOLATION_TEST.equals(action)){if(started.get())isolationRequest.set(intent.getIntExtra("role",-1));else stopSelf();return restartPolicy();}
+        if(GUARD_TEST.equals(action)){if(started.get())guardTest=true;else stopSelf();return restartPolicy();}
+        if(STOP.equals(action)){
+            if(lockdownActive()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return restartPolicy();}
+            NativeRecoveryMonitor.disarm(this,"Explicit Stop");
+            explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;
+        }
+        boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action)||BOOT_RECOVERY.equals(action)||MONITOR_RECOVERY.equals(action);
+        boolean userRetry=MANUAL_LOCKDOWN_RETRY.equals(action);
+        if(!START.equals(action)&&!systemStart&&!userRetry){if(!started.get())stopSelf();return restartPolicy();}
+        if(!started.compareAndSet(false,true))return restartPolicy();
+        persistentSession=systemStart||userRetry||lockdownActive();
+        automaticStart=systemStart;manualRetry=userRetry;
+        if(automaticStart||manualRetry){
+            String source=manualRetry?"Manual saved retry":MONITOR_RECOVERY.equals(action)?"Recovery monitor":BOOT_RECOVERY.equals(action)?"BOOT_COMPLETED":action==null?"sticky restart":"Android VPN start";
+            NativeBootAudit.record(this,manualRetry?"manual":"automatic",source+" · pid="+android.os.Process.myPid()+" · flags="+flags+" · startId="+id+" · lockdown at entry="+lockdownActive());
+            NativeRecoveryMonitor.serviceEvent(this,"lastServiceStart",source+" · pid="+android.os.Process.myPid());
+        }
         serviceRunning=true;
         Notification n=notification();
         if(Build.VERSION.SDK_INT>=34)startForeground(8402,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(8402,n);
-        report("STARTING — apps are not captured until VPN establishment");
-        worker=new Thread(()->run(intent),"WonheeAppRoutingWorker");worker.start();
-        return START_NOT_STICKY;
+        report((systemStart||userRetry)?"STARTING — restoring strict configuration for held VPN capture":persistentSession?"STARTING — Android lockdown requested; restoring saved strict configuration":"STARTING — apps are not captured until VPN establishment");
+        worker=new Thread(()->{
+            Intent chosen=intent;
+            if(persistentSession){
+                try{chosen=NativeLockdownSnapshot.restore(this);}
+                catch(Exception|LinkageError failure){
+                    report("NOT STARTED — saved lockdown configuration missing, changed or invalid; check Protection and Android VPN settings");
+                    serviceRunning=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
+                }
+            }
+            run(chosen);
+        },"WonheeAppRoutingWorker");worker.start();
+        return restartPolicy();
     }
     private void requestStop(){stopping=true;NativeEndpointBootstrap b=bootstrap;if(b!=null)b.close();if(worker!=null)worker.interrupt();}
-    @Override public void onRevoke(){requestStop();super.onRevoke();}
+    @Override public void onRevoke(){NativeRecoveryMonitor.disarm(this,"Android revoked VPN");revoked=true;requestStop();super.onRevoke();}
     @Override public void onDestroy(){requestStop();super.onDestroy();}
     private ConnectivityManager cm(){return (ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);}
+    boolean lockdownActive(){return Build.VERSION.SDK_INT>=29&&isAlwaysOn()&&isLockdownEnabled();}
+    private boolean startupLinkUsable(Network n){return usable(n)||(persistentSession&&lockdownActive()&&eligibleLink(n));}
     private boolean dnsOff(){return "off".equals(Settings.Global.getString(getContentResolver(),"private_dns_mode"));}
     private boolean physical(Network n){
         NetworkCapabilities c=n==null?null:cm().getNetworkCapabilities(n);
@@ -178,13 +225,18 @@ public final class NativeAppRoutingService extends VpnService {
         for(Network n:cm().getAllNetworks()){NetworkCapabilities c=cm().getNetworkCapabilities(n);if(c!=null&&c.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return false;}
         return true;
     }
-    private Network initialNetwork(){return noVpn()?preferredNetwork():null;}
+    private Network initialNetwork(){
+        if(!noVpn())return null;
+        Network normal=preferredNetwork();
+        if(normal!=null||!persistentSession)return normal;
+        return pickNetwork(true,false);
+    }
     private boolean ownNetwork(){return vpnNetwork()!=null;}
     // JNI invokes this virtual method before exposing either WireGuard socket.
     // Duplicate the descriptor; binding/closing the duplicate does not close the native socket.
     @Override public boolean protect(int fd){
         Network n=underlay;
-        if(stopping||!physical(n)||!super.protect(fd))return false;
+        if(stopping||(persistentSession&&!startupCaptureIntact())||!physical(n)||!super.protect(fd))return false;
         try(ParcelFileDescriptor copy=ParcelFileDescriptor.fromFd(fd)){
             n.bindSocket(copy.getFileDescriptor());
             return n.equals(underlay)&&physical(n)&&!stopping;
@@ -195,7 +247,7 @@ public final class NativeAppRoutingService extends VpnService {
     private long validationLosses,nextValidationProbe;
     private boolean validationProbePending;
     private boolean lastAndroidValidated=true;
-    private boolean guardedSession(){return egressGuard!=null&&!egressGuard.failed();}
+    private boolean guardedSession(){return egressGuard!=null&&!egressGuard.failed()&&egressGuard.proofFresh();}
     private boolean eligibleLink(Network n){
         NetworkCapabilities c=n==null?null:cm().getNetworkCapabilities(n);
         if(!physical(n)||c==null||!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -224,7 +276,7 @@ public final class NativeAppRoutingService extends VpnService {
         underlayCooldown.entrySet().removeIf(e->e.getValue()<=now);
         Map<Long,Integer> candidates=new HashMap<>();
         Map<Long,Network> networks=new HashMap<>();
-        for(Network n:cm().getAllNetworks())if(usable(n)||(allowUnvalidated&&sessionUsable(n))){
+        for(Network n:cm().getAllNetworks())if(usable(n)||(allowUnvalidated&&(sessionUsable(n)||(persistentSession&&eligibleLink(n))))){
             NetworkCapabilities c=cm().getNetworkCapabilities(n);if(c==null)continue;
             long key=id(n);
             if(honorCooldown&&!NativeUnderlayPolicy.trialAllowed(now,underlayCooldown.getOrDefault(key,0L)))continue;
@@ -235,11 +287,11 @@ public final class NativeAppRoutingService extends VpnService {
         if(best==null){Network active=cm().getActiveNetwork();if(usable(active))best=active;}
         return networks.get(NativeUnderlayPolicy.pick(networkPreference,id(underlay),id(best),candidates));
     }
-    private Network migrationCandidate(){
+    private Network migrationCandidate(boolean peerReady){
         if(!guardedSession())return preferredNetwork();
         // Do not follow Android's best-network score off a still-working link
         // merely because the direct validation probes are blocked.
-        if(NativeUnderlayPolicy.retainUnvalidated(networkPreference,true,eligibleLink(underlay),usable(underlay),true))return underlay;
+        if(NativeUnderlayPolicy.retainUnvalidated(networkPreference,true,eligibleLink(underlay),usable(underlay),peerReady))return underlay;
         // Explicit Wi-Fi/cellular preferences may trial an attached but
         // unvalidated candidate. A failed authenticated trial is cooled down.
         if(networkPreference==NativeUnderlayPolicy.WIFI_FIRST||networkPreference==NativeUnderlayPolicy.CELL_FIRST)
@@ -260,7 +312,7 @@ public final class NativeAppRoutingService extends VpnService {
         Network candidate=pickNetwork(true,true);
         // When every eligible link is cooled down, bounded recovery may
         // retry an eligible link rather than strand a single-network device.
-        // No forwarding until all fresh protected peers are verified.
+        // No forwarding until both required Internet peers are verified.
         return candidate!=null?candidate:pickNetwork(true,false);
     }
     private String peerDetails(long now){
@@ -271,6 +323,8 @@ public final class NativeAppRoutingService extends VpnService {
             if(NativeRoutingSafety.held(i,isolationRole,now,isolationUntil))b.append("traffic held · ");
             b.append(peerAge[i]<0?"handshake unverified":"handshake age "+peerAge[i]+" s");
             b.append(" · peer RX/TX ").append(peerRx[i]).append("/").append(peerTx[i]).append(" bytes");
+            long sent=outgoing[i]-generationOut[i],received=incoming[i]-generationIn[i];
+            b.append(" · data ").append(received>0?(sent>0?"bidirectional observed":"receive observed"):sent>0?"no admitted reply yet":"not observed").append(" (out/in ").append(sent).append("/").append(received).append(")");
         }
         return b.length()==0?"Not verified":b.toString();
     }
@@ -315,6 +369,7 @@ public final class NativeAppRoutingService extends VpnService {
             +" physical callback="+callbacksRegistered+" system best callback="+bestRegistered
             +" last verified underlay="+lastVerifiedUnderlay
             +" Android validation losses="+validationLosses+" peer evidence="+peerEvidence
+            +" health classification="+NativeUnderlayPolicy.healthLabel(eligibleLink(underlay),usable(underlay),NativeRoutingSafety.anyInternetReady(count,peerAge)&&protectedSockets(),guardedSession())
             +" candidate cooldowns="+underlayCooldown.size()+" trial="+trialStatus;
     }
     private boolean captureIntact(){return tun!=null&&ownNetwork()&&VpnService.prepare(this)==null;}
@@ -348,17 +403,106 @@ public final class NativeAppRoutingService extends VpnService {
         refreshValidationRelay(SystemClock.elapsedRealtime());
     }
     private void createPeers()throws Exception{
+        System.arraycopy(outgoing,0,generationOut,0,3);System.arraycopy(incoming,0,generationIn,0,3);
         peerEvidence="Awaiting fresh protected peer handshakes";
         Arrays.fill(peerAge,-1);Arrays.fill(peerRx,0);Arrays.fill(peerTx,0);
-        if(stopping||!dnsOff()||!physical(underlay)||sessionConfigs==null)throw new IllegalStateException();
+        if(stopping)throw new NativePeerProfiles.Rejected("START_CANCELLED");
+        if(!dnsOff())throw new NativePeerProfiles.Rejected("PRIVATE_DNS_CHANGED");
+        if(!physical(underlay))throw new NativePeerProfiles.Rejected("PHYSICAL_UNDERLAY_LOST");
+        if(sessionConfigs==null)throw new NativePeerProfiles.Rejected("SESSION_CONFIG_MISSING");
         count=sessionConfigs.length;
-        if(!RootlessNativeBridge.setVpnService(this))throw new IllegalStateException();registered=true;
+        homeGraceUntil=0;
+        for(NativeRecoveryPlan.RoleRetry r:roleRetry)r.reset();
+        expectedProtected=2L*count;
+        if(!RootlessNativeBridge.setVpnService(this))throw new NativePeerProfiles.Rejected("JNI_SERVICE_REGISTRATION_FAILED");registered=true;
         for(int i=0;i<count;i++){
             rewrite[i]=new MultiTunnelIpv4Rewriter("10.253.0.1",sessionAddresses[i]);
             long h=RootlessNativeBridge.createRouteSession(NativePeerProfiles.IDS[i],sessionConfigs[i],sessionAddresses[i],i==2?sessionHomeCidr:"");
-            if(h<=0)throw new IllegalStateException("peer creation rejected");
+            if(h<=0){
+                long[] p=RootlessNativeBridge.protectionStats();
+                String counts=p!=null&&p.length>=2?"; protected="+p[0]+"; failed="+p[1]:"; protection counters unavailable";
+                throw new NativePeerProfiles.Rejected(NativePeerProfiles.SLOTS[i]+"/"+nativeStartupReason(h)+" (code "+h+")"+counts);
+            }
             handles[i]=h;
         }
+    }
+    // Only the worker mutates role state. Never change endpoint, policy, VPN
+    // registration or another role's ledger during a scoped replacement.
+    private void retireRole(int role)throws Exception{
+        if(role==0&&validationBridge!=null)validationBridge.setRelay(null);
+        if(role<2&&dnsRelays[role]!=null){
+            NativeProtectedDnsRelay old=dnsRelays[role];
+            old.close();if(!old.awaitStopped()){cleanupFailed=true;throw new IllegalStateException("role DNS cleanup unconfirmed");}
+            priorBlocked+=old.blocked.get();dnsRelays[role]=null;
+        }
+        ledger.entries.entrySet().removeIf(e->e.getValue().role==role);
+        dnsLedger.entries.entrySet().removeIf(e->e.getValue().role==role);
+        if(handles[role]>0){
+            if(!RootlessNativeBridge.closeSession(handles[role])){cleanupFailed=true;throw new IllegalStateException("role close unconfirmed");}
+            handles[role]=0;
+        }
+        peerAge[role]=-1;peerRx[role]=0;peerTx[role]=0;
+    }
+    private void beginRoleRecovery(int role,long now)throws Exception{
+        if(roleRetry[role].pending)return;
+        roleRetry[role].begin(now);retireRole(role);
+        Log.i(TAG,"ROLE RECOVERY — "+NativePeerProfiles.SLOTS[role]+" held; other assigned routes retained");
+    }
+    private void advanceRoleRecovery(long now)throws Exception{
+        for(int role=0;role<count;role++){
+            NativeRecoveryPlan.RoleRetry r=roleRetry[role];
+            if(!r.pending&&peerAge[role]<0){
+                if(role==2&&handles[role]>0&&now<homeGraceUntil)continue;
+                beginRoleRecovery(role,now);
+            }
+            if(!r.pending)continue;
+            if(handles[role]>0&&NativeRoutingSafety.verifiedRole(role,count,peerAge)){
+                if(role<2&&(dnsStrategy!=NativeAppRoutingPolicy.DNS_GLOBAL||role==dnsRole)){
+                    Network vpn=vpnNetwork();if(vpn==null)throw new IllegalStateException();
+                    dnsRelays[role]=new NativeProtectedDnsRelay(vpn,dnsProvider,role,dnsMode,dnsAlternate,blocklist);
+                    dnsGeneration++;
+                }
+                r.reset();roleRecovered[role]++;
+                if(role<2&&dnsRelays[role]!=null)dnsRelays[role].testProvider();
+                Log.i(TAG,"ROLE RECOVERY — "+NativePeerProfiles.SLOTS[role]+" verified; original TUN retained");
+                continue;
+            }
+            if(!r.due(now))continue;
+            if(handles[role]>0)retireRole(role);
+            if(!r.canAttempt())continue; // held until explicit retry or full recovery
+            if(!protectedSockets())throw new IllegalStateException("socket protection accounting changed");
+            r.attempt(now);roleRestarts[role]++;
+            long h=RootlessNativeBridge.createRouteSession(NativePeerProfiles.IDS[role],sessionConfigs[role],sessionAddresses[role],role==2?sessionHomeCidr:"");
+            if(h>0){
+                handles[role]=h;
+                expectedProtected+=2;
+                if(!protectedSockets())throw new IllegalStateException("replacement socket protection unverified");
+                generationOut[role]=outgoing[role];generationIn[role]=incoming[role];
+                rewrite[role]=new MultiTunnelIpv4Rewriter("10.253.0.1",sessionAddresses[role]);
+                r.waitHandshake(now);
+            }else{
+                // A refusal before any protect callback is safe to retry. A
+                // changed counter cannot be attributed safely: block globally.
+                if(!protectedSockets())throw new NativePeerProfiles.Rejected("ROLE_REPLACEMENT_PROTECTION_UNCONFIRMED");
+                Log.i(TAG,"ROLE RECOVERY — "+NativePeerProfiles.SLOTS[role]+"/"+nativeStartupReason(h));
+            }
+        }
+    }
+    private static String nativeStartupReason(long code){
+        if(code==-1)return "JNI_INPUT_OR_SERVICE_UNAVAILABLE";
+        if(code==-2)return "SESSION_CONSTRUCTION_FAILED";
+        if(code==-4)return "WIREGUARD_IPC_CONFIG_REJECTED";
+        if(code==-5)return "NATIVE_DEVICE_START_FAILED";
+        if(code==-6)return "HANDLE_ALLOCATION_FAILED";
+        if(code==-7)return "ROUTE_SCOPE_REJECTED";
+        if(code==-21)return "BIND_OR_PROTECTOR_MISSING";
+        if(code==-22)return "SOCKET_DESCRIPTOR_API_UNAVAILABLE";
+        if(code==-23)return "UDP_BIND_OPEN_FAILED";
+        if(code==-24)return "DUAL_FAMILY_BIND_INCOMPLETE";
+        if(code==-25)return "SOCKET_DESCRIPTOR_INVALID";
+        if(code==-26)return "IPV4_SOCKET_PROTECT_REFUSED";
+        if(code==-27)return "IPV6_SOCKET_PROTECT_REFUSED";
+        return "UNKNOWN_NATIVE_START_FAILURE";
     }
     private boolean recover()throws InterruptedException{
         if(!autoRecovery||guardTest||cleanupFailed||!captureIntact()||(egressGuard!=null&&egressGuard.failed()))return false;
@@ -384,14 +528,17 @@ public final class NativeAppRoutingService extends VpnService {
                 while(!stopping&&!guardTest){
                     if(!captureIntact()||!dnsOff()||!sessionUsable(next)||!protectedSockets()||(egressGuard!=null&&egressGuard.failed()))throw new IllegalStateException();
                     discardCaptured();
-                    if(ready())break;
+                    // Optional LAN peer must not consume the whole cellular trial.
+                    if(ready()||internetReady())break;
                     if(SystemClock.elapsedRealtime()>=deadline)throw new IllegalStateException();
                     Thread.sleep(100);
                 }
-                if(stopping||guardTest||!captureIntact()||!dnsOff()||!sessionUsable(next)||!ready()||(egressGuard!=null&&egressGuard.failed()))throw new IllegalStateException();
+                ready(); // Refresh every peer; optional Home may remain held.
+                if(stopping||guardTest||!captureIntact()||!dnsOff()||!sessionUsable(next)||!protectedSockets()||!internetReady()||(egressGuard!=null&&egressGuard.failed()))throw new IllegalStateException();
                 discardCaptured();
                 ledger.entries.clear();
                 newRelay();
+                homeGraceUntil=homeUnavailable()?SystemClock.elapsedRealtime()+60000L:0;
                 recoverySuccess++;
                 if(recoveryFrom!=null&&!recoveryFrom.equals(next))networkMigrations++;
                 lastRecoveryMs=SystemClock.elapsedRealtime()-recoveryStarted;
@@ -411,7 +558,7 @@ public final class NativeAppRoutingService extends VpnService {
                     Log.i(TAG,"UNDERLAY TRIAL — not verified; candidate cooled down for 120 seconds");
                 }
                 if(cleanupFailed||(egressGuard!=null&&egressGuard.failed()))return false;
-                report(stats("RECOVERING — attempt refused; forwarding remains disabled"));
+                report(stats("RECOVERING — attempt refused; forwarding remains disabled; "+(failure instanceof NativePeerProfiles.Rejected?((NativePeerProfiles.Rejected)failure).code:failure.getClass().getSimpleName())));
                 if(failure instanceof InterruptedException)throw (InterruptedException)failure;
             }
         }
@@ -424,10 +571,27 @@ public final class NativeAppRoutingService extends VpnService {
         }
         return null;
     }
+    private ParcelFileDescriptor establishCapture(boolean home,String homeCidr,String[] apps)throws Exception{
+            Builder builder=new Builder().setSession(allApps?"Wonhee all-app preview":"Wonhee selected apps").setMtu(1280).setBlocking(false)
+                .addAddress("10.253.0.1",32).addRoute("0.0.0.0",0)
+                .addAddress("fd00:776f:6e68:6565::1",128).addRoute("::",0)
+                .addDnsServer("1.1.1.1").setUnderlyingNetworks(new Network[]{underlay});
+            // Capture the service UID as well for VPN Network visibility; no
+            // ordinary service-owned flows are admitted by the UID ledger.
+            if(!allApps)builder.addAllowedApplication(getPackageName());
+            if(home){String[] parts=homeCidr.split("/",-1);builder.addRoute(parts[0],Integer.parseInt(parts[1]));}
+            if(!allApps)for(String app:apps)builder.addAllowedApplication(app);
+            ParcelFileDescriptor fd=builder.establish();if(fd==null)throw new IllegalStateException();return fd;
+
+    }
+    private boolean startupCaptureIntact(){
+        return persistentSession?captureIntact()&&lockdownActive():noVpn();
+    }
     private void run(Intent intent){
         String stage="preflight";boolean captured=false;
         try{
-            if(NativeEgressGuard.pending(this))throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
+            if(persistentSession&&!NativeLockdownSnapshot.strict(intent))throw new NativePeerProfiles.Rejected("LOCKDOWN_CONFIG_REQUIRED");
+            if(NativeEgressGuard.pending(this)&&!persistentSession)throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
             boolean rootGuard=intent.getBooleanExtra("rootEgressGuard",false);
             boolean validationCompat=intent.getBooleanExtra("validationCompat",false);
             boolean strictIp=intent.getBooleanExtra("strictIpGuard",false);
@@ -442,9 +606,19 @@ public final class NativeAppRoutingService extends VpnService {
             networkPreference=intent.getIntExtra("networkPreference",NativeUnderlayPolicy.WIFI_FIRST);
             if(!NativeUnderlayPolicy.valid(networkPreference)){networkPreference=NativeUnderlayPolicy.WIFI_FIRST;throw new IllegalArgumentException();}
             watchNetworks();
-            underlay=initialNetwork();if(underlay==null){stage=noVpn()?"preflight/NO_VALIDATED_PHYSICAL_NETWORK (check connectivity or firewall)":"preflight/EXISTING_VPN_ACTIVE";throw new IllegalStateException();}
+            underlay=initialNetwork();
+            if(persistentSession){
+                long waitUntil=SystemClock.elapsedRealtime()+60000;
+                while(underlay==null&&!stopping&&noVpn()&&SystemClock.elapsedRealtime()<waitUntil){
+                    Thread.sleep(500);underlay=initialNetwork();
+                }
+                if(stopping)return;
+            }
+            if(underlay==null){stage=noVpn()?"preflight/NO_ELIGIBLE_PHYSICAL_NETWORK (check connectivity or firewall)":"preflight/EXISTING_VPN_ACTIVE";throw new IllegalStateException();}
             boolean home=intent.getBooleanExtra("home",false);
             String homeCidr=home?intent.getStringExtra("homeCidr"):"";sessionHomeCidr=homeCidr;
+            stage="preflight/home-route";
+            if(home)NativePeerProfiles.requireSavedHomeRoute(this,homeCidr);
             policy=new NativeAppRoutingPolicy(home?new NativeAppRoutingPolicy.Prefix(homeCidr):null,intent.getIntExtra("default",0),intent.getIntArrayExtra("categories"),intent.getIntArrayExtra("protocols"));
             stage="protection-config/DNS_SELECTION";
             dnsStrategy=intent.getIntExtra("dnsStrategy",0);
@@ -481,13 +655,41 @@ public final class NativeAppRoutingService extends VpnService {
                 owners.put(uid,assignment);
             }
             Log.i(TAG,"PREFLIGHT — "+(allApps?"all-app capture; explicit rules=":"selected-app capture; packages=")+apps.length+"; validated UID groups="+owners.size()+"; bootstrap="+intent.getIntExtra("bootstrapOption",0));
+            if(persistentSession){
+                // Android 16 checks running VPN ownership before answering the
+                // public Always-on/lockdown queries. Establish full capture
+                // with NO forwarding, then prove both flags before any socket,
+                // bootstrap DNS, or root journal cleanup.
+                stage="lockdown-held-capture";
+                if(stopping||!noVpn()||VpnService.prepare(this)!=null)throw new NativePeerProfiles.Rejected("LOCKDOWN_CAPTURE_REFUSED");
+                tun=establishCapture(home,homeCidr,apps);captured=true;
+                report("STARTING — all-app capture held; verifying Android lockdown");
+                long until=SystemClock.elapsedRealtime()+20000;
+                while(!stopping&&!startupCaptureIntact()&&SystemClock.elapsedRealtime()<until){
+                    discardCaptured();Thread.sleep(100);
+                }
+                if(stopping)return;
+                if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE");
+                Log.i(TAG,"LOCKDOWN — held capture established; Always-on and lockdown confirmed");
+            }
+            if(persistentSession&&NativeEgressGuard.pending(this)){
+                stage="lockdown-owned-guard-reconcile";
+                if(!startupCaptureIntact()||stopping)throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
+                NativeEgressGuard.reconcileUnderLockdown(this);
+            }
+            if(rootGuard){
+                stage="retained-filter-preflight";
+                NativeEgressGuard.requireCleanFilterBeforeBootstrap(this);
+            }
             stage="bootstrap";
+            if(persistentSession&&!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
             String[] addresses=new String[3],configs=null;
             NativeEndpointBootstrap resolver=new NativeEndpointBootstrap(this,underlay,intent.getIntExtra("bootstrapOption",0));bootstrap=resolver;
             try{
                 configs=NativePeerProfiles.prepare(this,home,intent.getStringArrayExtra("overrides"),addresses,resolver,false);
+                if(home)NativePeerProfiles.requireHomeRoute(configs[2],homeCidr);
                 report(resolver.summary());
-                if(stopping||!dnsOff()||!usable(underlay)||!noVpn())throw new IllegalStateException();
+                if(stopping||!dnsOff()||!startupLinkUsable(underlay)||!startupCaptureIntact())throw new IllegalStateException();
                 // Immutable session snapshot: recovery cannot silently load a newly
                 // imported profile or change a resolved endpoint. No disk persistence.
                 sessionConfigs=configs.clone();sessionAddresses=addresses.clone();
@@ -498,11 +700,16 @@ public final class NativeAppRoutingService extends VpnService {
             long deadline=SystemClock.elapsedRealtime()+60000;
             while(!stopping){
                 if(!dnsOff())throw new NativePeerProfiles.Rejected("PRIVATE_DNS_CHANGED");
-                if(!usable(underlay))throw new NativePeerProfiles.Rejected("UNDERLAY_NOT_VALIDATED");
-                if(!noVpn())throw new NativePeerProfiles.Rejected("OTHER_VPN_PRESENT");
+                if(!startupLinkUsable(underlay))throw new NativePeerProfiles.Rejected("UNDERLAY_NOT_VALIDATED");
+                if(persistentSession&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
+                if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("VPN_CAPTURE_OR_LOCKDOWN_CHANGED");
                 if(!protectedSockets())throw new NativePeerProfiles.Rejected("PEER_SOCKET_PROTECTION_FAILED");
+                if(captured)discardCaptured();
                 if(ready())break;
-                if(SystemClock.elapsedRealtime()>=deadline)throw new NativePeerProfiles.Rejected("PEER_HANDSHAKE_TIMEOUT");
+                if(SystemClock.elapsedRealtime()>=deadline){
+                    if(internetReady())break; // Home stays captured and denied until verified.
+                    throw new NativePeerProfiles.Rejected("PEER_HANDSHAKE_TIMEOUT");
+                }
                 Thread.sleep(250);
             }
             if(stopping)return;
@@ -516,16 +723,8 @@ public final class NativeAppRoutingService extends VpnService {
                 if(stopping)return;
             }
             stage="establish";
-            Builder builder=new Builder().setSession(allApps?"Wonhee all-app preview":"Wonhee selected apps").setMtu(1280).setBlocking(false)
-                .addAddress("10.253.0.1",32).addRoute("0.0.0.0",0)
-                .addAddress("fd00:776f:6e68:6565::1",128).addRoute("::",0)
-                .addDnsServer("1.1.1.1").setUnderlyingNetworks(new Network[]{underlay});
-            // Capture the service UID as well for VPN Network visibility; no
-            // ordinary service-owned flows are admitted by the UID ledger.
-            if(!allApps)builder.addAllowedApplication(getPackageName());
-            if(home){String[] parts=homeCidr.split("/",-1);builder.addRoute(parts[0],Integer.parseInt(parts[1]));}
-            if(!allApps)for(String app:apps)builder.addAllowedApplication(app);
-            tun=builder.establish();if(tun==null)throw new IllegalStateException();captured=true;
+            if(persistentSession&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
+            if(!captured){tun=establishCapture(home,homeCidr,apps);captured=true;}
             stage="vpn-visible";
             long visibleUntil=SystemClock.elapsedRealtime()+8000;
             while(!stopping&&!ownNetwork()){if(SystemClock.elapsedRealtime()>visibleUntil)throw new IllegalStateException();Thread.sleep(50);}
@@ -542,32 +741,45 @@ public final class NativeAppRoutingService extends VpnService {
             newRelay();
             lastVerifiedUnderlay=physicalLabel(underlay);lastAndroidValidated=usable(underlay);
             validationProbePending=guardedSession()&&!lastAndroidValidated;
-            stage="forwarding";report("ACTIVE — "+count+" verified peers; "+(allApps?"all-app preview":apps.length+" selected apps")+"; configured "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel()+"; hosts="+blocklist.size()+"; IPv6 blocked");
-            long nextReport=0,nextHealth=0;
+            stage="forwarding";report("ACTIVE — "+(homeUnavailable()?2:count)+" verified peers; "+(allApps?"all-app preview":apps.length+" selected apps")+"; configured "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel()+"; hosts="+blocklist.size()+"; IPv6 blocked");
+            long nextReport=0,nextHealth=0,guardWaitStarted=-1;
             while(!stopping){
                 long now=SystemClock.elapsedRealtime();
+                if(persistentSession&&!lockdownActive()){stage="android-lockdown-changed";throw new IllegalStateException();}
                 if(egressGuard!=null&&egressGuard.failed()){stage="root-egress-verification";throw new IllegalStateException();}
+                if(egressGuard!=null&&!egressGuard.proofFresh()){
+                    // Keep capture in place; do not pump or start migrations on
+                    // stale evidence. The periodic auditor can restore freshness.
+                    if(validationBridge!=null)validationBridge.setRelay(null);
+                    long awake=SystemClock.uptimeMillis();
+                    if(guardWaitStarted<0){guardWaitStarted=awake;report(stats("RECOVERING — guard proof stale; forwarding held pending audit"));}
+                    if(NativeGuardProof.waitExpired(guardWaitStarted,awake)){stage="root-egress-proof-timeout";throw new IllegalStateException();}
+                    discardCaptured();Thread.sleep(50);continue;
+                }
+                if(guardWaitStarted>=0){guardWaitStarted=-1;nextHealth=0;nextReport=0;Log.i(TAG,"GUARD AUDIT — fresh proof restored; rechecking peer health");}
                 String reason=null;Network requestedMigration=null;
                 if(now>=nextHealth||networkDirty.getAndSet(false)){
                     if(!dnsOff()){stage="private-dns-changed";throw new IllegalStateException();}
                     if(!captureIntact()){stage="vpn-capture-lost";throw new IllegalStateException();}
                     boolean androidValidated=usable(underlay);
-                    boolean peerReady=protectedSockets()&&ready();
+                    ready();
+                    boolean socketProof=protectedSockets();
+                    boolean peerReady=socketProof&&NativeRoutingSafety.anyInternetReady(count,peerAge);
                     if(androidValidated!=lastAndroidValidated){
                         if(!androidValidated){validationLosses++;validationProbePending=guardedSession();}
                         Log.i(TAG,"UNDERLAY VALIDATION — "+(androidValidated?"Android validated":"Android validation lost")
-                            +"; link eligible="+eligibleLink(underlay)+"; recent peer proof="+peerReady);
+                            +"; link eligible="+eligibleLink(underlay)+"; recent peer proof="+peerReady+"; guard verified="+guardedSession());
                         lastAndroidValidated=androidValidated;
                     }
                     if(!sessionUsable(underlay))reason="physical-underlay-lost";
-                    else if(!peerReady)reason="peer-health";
-                    else if(autoRecovery){
-                        Network candidate=migrationCandidate();
+                    else if(!socketProof||(!internetReady()&&(!autoRecovery||!peerReady)))reason="peer-health";
+                    else if(autoRecovery&&internetReady()&&!roleRetry[0].pending&&!roleRetry[1].pending){
+                        Network candidate=migrationCandidate(peerReady);
                         NetworkCapabilities target=candidate==null?null:cm().getNetworkCapabilities(candidate);
                         boolean targetWifi=target!=null&&target.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
                         long settle=NativeUnderlayPolicy.migrationSettle(validationRelayReady(now),androidValidated,targetWifi,usable(candidate));
                         if(migration.due(id(underlay),id(candidate),now,settle)){reason="preferred-network-migration";requestedMigration=candidate;}
-                    }
+                    }else migration.reset();
                     nextHealth=now+1000;
                 }
                 if(guardTest){stage="controlled-guard-test";throw new IllegalStateException();}
@@ -594,6 +806,12 @@ public final class NativeAppRoutingService extends VpnService {
                     if(!recover())throw new IllegalStateException("recovery unavailable");
                     stage="forwarding";nextHealth=0;nextReport=0;continue;
                 }
+                int roleRequest=roleRecoveryRequest.getAndSet(-1);
+                if(autoRecovery&&roleRequest>=0&&roleRequest<count){
+                    if(roleRetry[roleRequest].pending&&!roleRetry[roleRequest].canAttempt()&&handles[roleRequest]==0)roleRetry[roleRequest].reset();
+                    beginRoleRecovery(roleRequest,now);
+                }
+                if(autoRecovery&&sessionUsable(underlay)&&protectedSockets())advanceRoleRecovery(now);
                 // Diagnostic only: a resolver outage must not be mistaken for
                 // physical link loss. Probe fixed example.com inside active
                 // encrypted relays only, never a held exit or direct underlay.
@@ -609,6 +827,7 @@ public final class NativeAppRoutingService extends VpnService {
                 // Prime configured encrypted relays after the pump is running;
                 // skip any held role and never use the physical resolver.
                 if(startupProbePending){startupProbePending=false;runDnsTests(false,now);}
+                for(NativeProtectedDnsRelay r:dnsRelays)if(r!=null&&roleReady(r.role)&&!NativeRoutingSafety.held(r.role,isolationRole,now,isolationUntil))r.retryUnhealthyProbe(now);
                 if(now>=nextReport){report(stats("ACTIVE"));nextReport=now+2000;}
                 Thread.sleep(2);
             }
@@ -622,7 +841,8 @@ public final class NativeAppRoutingService extends VpnService {
                     report(stats(captureIntact()?blockedReason:"CAPTURE LOST — VPN visibility lost; blocking cannot be guaranteed; press Stop"));
                     // Keep the default routes in the established VPN; discard rather
                     // than silently release selected applications to direct Internet.
-                    long nextBlockedReport=0;
+                    long nextBlockedReport=0,heldSince=SystemClock.elapsedRealtime(),nextBlockedRetryCheck=heldSince+60000;
+                    boolean restartConsidered=false;
                     while(!stopping){
                         long now=SystemClock.elapsedRealtime();if(now>=nextBlockedReport){
                             if(captureIntact())report(stats(blockedReason));
@@ -630,9 +850,23 @@ public final class NativeAppRoutingService extends VpnService {
                             nextBlockedReport=now+2000;
                         }
                         discardCaptured();
+                        if(!restartConsidered&&now>=nextBlockedRetryCheck){
+                            nextBlockedRetryCheck=now+2000;
+                            if(NativeGuardLifecycle.blockedRestartAllowed(persistentSession,autoRecovery,captureIntact(),lockdownActive(),guardedSession(),NativeEgressGuard.pending(this),!cleanupFailed,stopping,now-heldSince,stage,why)){
+                            restartConsidered=true;
+                            if(NativeRecoveryMonitor.reserveBlockedRestart(this)&&captureIntact()&&lockdownActive()&&guardedSession()&&!stopping){
+                                // Do not remove the guard. The next monitor tick or
+                                // Android start must establish held capture and
+                                // reconcile exact owned rules before bootstrap.
+                                NativeRecoveryMonitor.serviceEvent(this,"lastServiceOutcome","Transient hold · restarting under verified Android lockdown");
+                                break;
+                            }
+                            }
+                        }
                         try{Thread.sleep(10);}catch(InterruptedException ignored){}
                     }
-                }else report("NOT STARTED — "+stage+"/"+why+"; apps were not captured");
+                }else report("NOT STARTED — "+stage+"/"+why+"; apps were not captured"+
+                    ("PEER_HANDSHAKE_TIMEOUT".equals(why)?"; peers: "+peerEvidence:""));
             }
         }finally{
             unwatchNetworks();
@@ -649,25 +883,35 @@ public final class NativeAppRoutingService extends VpnService {
             }
             if(validationBridge!=null)validationBridge.close();
             if(tun!=null){try{tun.close();}catch(Exception e){ok=false;}tun=null;}
-            if(stopping||captured)report(stats(ok?"STOPPED — peer sessions released; TUN closed; normal networking resumes":NativeEgressGuard.pending(this)?"STOPPED — owned guard journal retained; inspect/recover offline; protection unconfirmed":"STOPPED — cleanup unconfirmed"));
+            if(stopping||captured){
+                String end=revoked?"CAPTURE LOST — Android revoked VPN; protection unconfirmed":
+                    ok?(lockdownActive()?"STOPPED — TUN closed; Android lockdown still configured":"STOPPED — peer sessions released; TUN closed; normal networking resumes"):
+                    NativeEgressGuard.pending(this)?"STOPPED — owned guard journal retained; inspect/recover offline; protection unconfirmed":"STOPPED — cleanup unconfirmed";
+                report(stats(end));
+            }
             serviceRunning=false;
             stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
         }
     }
-    private boolean protectedSockets(){long[] p=RootlessNativeBridge.protectionStats();return p!=null&&p.length>=2&&p[0]==2L*count&&p[1]==0;}
+    private boolean protectedSockets(){long[] p=RootlessNativeBridge.protectionStats();return p!=null&&p.length>=2&&p[0]==expectedProtected&&p[1]==0;}
     private boolean ready(){
-        long maxAge=0,now=System.currentTimeMillis()/1000L;
+        long now=System.currentTimeMillis()/1000L;
         String missing=null;
+        StringBuilder evidence=new StringBuilder();
         for(int i=0;i<count;i++){
+            if(i>0)evidence.append("; ");
+            evidence.append(NativePeerProfiles.SLOTS[i]).append('=');
             long[] s=RootlessNativeBridge.peerStats(handles[i]);
             if(s==null||s.length<3||s[0]<=0||s[1]<=0||s[2]<=0||now-s[0]>240||now-s[0]<-5){
                 peerAge[i]=-1;peerRx[i]=0;peerTx[i]=0;
-                if(missing==null)missing=NativePeerProfiles.SLOTS[i];continue;
+                if(missing==null)missing=NativePeerProfiles.SLOTS[i];
+                evidence.append("unverified");continue;
             }
             peerAge[i]=Math.max(0,now-s[0]);peerRx[i]=s[1];peerTx[i]=s[2];
-            maxAge=Math.max(maxAge,peerAge[i]);
+            evidence.append("verified (").append(peerAge[i]).append(" s)");
         }
-        peerEvidence=missing==null?count+" peers · oldest handshake "+maxAge+" s":missing+" lacks recent authenticated handshake evidence";
+        if(homeUnavailable())ledger.entries.entrySet().removeIf(e->e.getValue().role==NativeAppRoutingPolicy.HOME);
+        peerEvidence=evidence.toString();
         return missing==null;
     }
     // Resolve a reported UID, never infer an owner from a packet or default-route an unknown UID.
@@ -711,6 +955,8 @@ public final class NativeAppRoutingService extends VpnService {
         return -1;
     }
     private void pump(long now)throws Exception{
+        if(persistentSession&&!lockdownActive())return;
+        if(egressGuard!=null&&!egressGuard.proofFresh())return;
         ledger.sweep(now);dnsLedger.sweep(now);
         for(int k=0;k<64;k++){
             int n;try{n=Os.read(tun.getFileDescriptor(),buffer,0,buffer.length);}catch(ErrnoException e){if(e.errno==OsConstants.EAGAIN)break;throw e;}
@@ -730,6 +976,7 @@ public final class NativeAppRoutingService extends VpnService {
                     if(owner==UNKNOWN_DNS)dnsUnattributedDropped++;
                     dnsFirewallDrops++;continue;
                 }
+                if(!roleReady(route)){unavailableOut++;continue;}
                 if(NativeRoutingSafety.held(route,isolationRole,now,isolationUntil)){dnsIsolationDropped++;continue;}
                 if(dnsLedger.admit(key,syn,owner,route,now)==null){dnsReplyRejected++;continue;}
                 NativeProtectedDnsRelay dnsRelay=dnsRelays[route];
@@ -741,13 +988,14 @@ public final class NativeAppRoutingService extends VpnService {
             NativeProtectedDnsRelay dnsRelay=owner==RELAY_UID?relayForSocket(key):null;
             int role=owner==RELAY_UID?(dnsRelay==null?-1:dnsRelay.role):policy.choose(key,owners.get(owner),false);
             if(role<0||role>=count){policyDrop++;if(owner==RELAY_UID)relayEnded++;else deniedRoute++;continue;}
+            if(!roleReady(role)){unavailableOut++;continue;}
             if(NativeRoutingSafety.held(role,isolationRole,now,isolationUntil)){isolationOut[role]++;continue;}
             byte[] translated=rewrite[role].toSession(p);
             if(translated==null){unsupported++;continue;}
             NativeAppRoutingPolicy.Owner admitted=ledger.admit(key,syn,owner,role,now);
             if(admitted==null){policyDrop++;deniedLedger++;continue;}
             int result=RootlessNativeBridge.injectPacket(handles[role],translated);
-            if(result==-4){queueDrop++;continue;}if(result!=1){policyDrop++;deniedNative++;continue;}
+            if(result==-4){queueDrop++;roleQueueDrop[role]++;continue;}if(result!=1){policyDrop++;deniedNative++;continue;}
             if(prior==null){
                 opened[role]++;
                 if(owner!=RELAY_UID){int selector=NativeAppRoutingPolicy.selector(key);if(selector>=0)portFlows[selector][role]++;NativeAppRoutingPolicy.App app=owners.get(owner);if(app!=null)categoryFlows[app.category][role]++;}
@@ -756,7 +1004,7 @@ public final class NativeAppRoutingService extends VpnService {
             outgoing[role]++;outBytes[role]+=n;
         }
         for(NativeProtectedDnsRelay dnsRelay:dnsRelays)if(dnsRelay!=null){
-            boolean held=NativeRoutingSafety.held(dnsRelay.role,isolationRole,now,isolationUntil);
+            boolean held=!roleReady(dnsRelay.role)||NativeRoutingSafety.held(dnsRelay.role,isolationRole,now,isolationUntil);
             if(!held)dnsRelay.drainTcpQueries();
             for(int k=0;k<64;k++){
             byte[] response=dnsRelay.poll();if(response==null)break;
@@ -768,15 +1016,17 @@ public final class NativeAppRoutingService extends VpnService {
             }
         }
         for(int i=0;i<count;i++)for(int k=0;k<64;k++){
+            if(handles[i]<=0)break;
             int n=RootlessNativeBridge.pollRoutePacket(handles[i],buffer);
-            if(n==0)break;if(n==-4){foreignReply++;continue;}if(n<0)throw new IllegalStateException();
+            if(n==0)break;if(n==-4){foreignReply++;nativeReplyDrop[i]++;continue;}if(n<0)throw new IllegalStateException();
+            if(!roleReady(i)){unavailableIn++;continue;}
             if(NativeRoutingSafety.held(i,isolationRole,now,isolationUntil)){isolationIn[i]++;continue;}
             byte[] p=rewrite[i].toTun(Arrays.copyOf(buffer,n));
             NativeAppRoutingPolicy.Key key=NativeAppRoutingPolicy.key(p,true);
             NativeProtectedDnsRelay dnsRelay=relayForSocket(key);
-            if(key==null||!ledger.reply(key,i,now)){if(dnsRelay!=null&&dnsRelay.quicOwns(key))dnsRelay.quicTunRejected.incrementAndGet();foreignReply++;continue;}
+            if(key==null||!ledger.reply(key,i,now)){if(dnsRelay!=null&&dnsRelay.quicOwns(key))dnsRelay.quicTunRejected.incrementAndGet();foreignReply++;if(key==null)rewriteReplyDrop[i]++;else javaReplyDrop[i]++;continue;}
             try{if(Os.write(tun.getFileDescriptor(),p,0,p.length)!=p.length)throw new IllegalStateException();}
-            catch(ErrnoException e){if(e.errno==OsConstants.EAGAIN){queueDrop++;continue;}throw e;}
+            catch(ErrnoException e){if(e.errno==OsConstants.EAGAIN){queueDrop++;roleQueueDrop[i]++;continue;}throw e;}
             if(dnsRelay!=null&&dnsRelay.quicOwns(key)&&i==dnsRelay.role)dnsRelay.quicTunRx.incrementAndGet();
             incoming[i]++;inBytes[i]+=p.length;
         }
@@ -792,6 +1042,8 @@ public final class NativeAppRoutingService extends VpnService {
     }
     private String stats(String prefix){
         StringBuilder b=new StringBuilder(prefix);
+        for(int i=0;i<count;i++)b.append("\nRole recovery ").append(NativePeerProfiles.SLOTS[i]).append(" pending=").append(roleRetry[i].pending).append(" attempts=").append(roleRestarts[i]).append(" verified=").append(roleRecovered[i]);
+        b.append("\nUnavailable peer drops out/in=").append(unavailableOut).append("/").append(unavailableIn);
         b.append("\nRoot egress guard=").append(egressStatus());
         b.append("\nValidation DNS bridge=").append(validationStatus());
         b.append("\nIsolation test=").append(isolationRole>=0?NativePeerProfiles.SLOTS[isolationRole]:"off").append(" held out A/B/Home=").append(isolationOut[0]).append("/").append(isolationOut[1]).append("/").append(isolationOut[2]).append(" held in A/B/Home=").append(isolationIn[0]).append("/").append(isolationIn[1]).append("/").append(isolationIn[2]);
@@ -799,8 +1051,9 @@ public final class NativeAppRoutingService extends VpnService {
         b.append("\nCapture mode=").append(allApps?"all-app preview":"selected apps").append(" resolved UIDs=").append(owners.size());
         for(int j=0;j<portFlows.length;j++)if(portFlows[j][0]+portFlows[j][1]+portFlows[j][2]>0)b.append("\nPort flows ").append(NativeAppRoutingPolicy.SELECTOR_NAMES[j]).append(" A/B/Home=").append(portFlows[j][0]).append("/").append(portFlows[j][1]).append("/").append(portFlows[j][2]);
         for(int i=0;i<count;i++)b.append("\n").append(NativePeerProfiles.SLOTS[i]).append(" new flows=").append(opened[i]).append(" packets out/in=").append(outgoing[i]).append('/').append(incoming[i]).append(" bytes out/in=").append(outBytes[i]).append('/').append(inBytes[i]);
+        for(int i=0;i<count;i++)b.append("\nReply evidence ").append(NativePeerProfiles.SLOTS[i]).append(" native scope=").append(nativeReplyDrop[i]).append(" Java owner=").append(javaReplyDrop[i]).append(" rewrite/key=").append(rewriteReplyDrop[i]).append(" queue=").append(roleQueueDrop[i]);
         b.append("\nDNS strategy=").append(dnsRouteLabel()).append(" unattributed packets=").append(dnsUnattributed).append(" unattributed denied=").append(dnsUnattributedDropped).append(" isolation DNS drops=").append(dnsIsolationDropped).append(" DNS ownership rejections=").append(dnsReplyRejected);
-        for(NativeProtectedDnsRelay dnsRelay:dnsRelays)if(dnsRelay!=null)b.append("\nDNS provider=").append(NativeProtectedDnsRelay.NAMES[dnsProvider]).append(" role=").append(NativePeerProfiles.SLOTS[dnsRelay.role]).append(" queries=").append(dnsRelay.queries.get()).append(" authenticated=").append(dnsRelay.verified.get()).append(" blocked=").append(dnsRelay.blocked.get()).append(" failed=").append(dnsRelay.failed.get()).append(" overflow=").append(dnsRelay.overflow.get()).append(" hosts=").append(blocklist.size()).append(" cache hits=").append(dnsRelay.cacheHits.get()).append(" cached entries=").append(dnsRelay.cacheSize()).append(" TLS opened=").append(dnsRelay.tlsConnections.get()).append(" TLS reused=").append(dnsRelay.tlsReuse.get()).append(" TLS fresh retries=").append(dnsRelay.tlsRetries.get()).append(" TLS closed=").append(dnsRelay.tlsClosed.get()).append(" retry EOF=").append(dnsRelay.retryEof.get()).append(" retry timeout=").append(dnsRelay.retryTimeout.get()).append(" retry TLS=").append(dnsRelay.retryTls.get()).append(" retry other=").append(dnsRelay.retryOther.get()).append(" active relay sockets=").append(dnsRelay.socketCount()).append(" registered relay ports=").append(dnsRelay.portCount()).append(" DNS transport=").append(NativeDnsTransportPolicy.LABELS[dnsMode]).append(" UDP queries=").append(dnsRelay.udpQueries.get()).append(" TCP queries=").append(dnsRelay.tcpQueries.get()).append(" TCP rejected=").append(dnsRelay.tcpRejected.get()).append(" UDP truncated=").append(dnsRelay.udpTruncated.get()).append(" QUIC cold trials=").append(dnsRelay.coldQuicTrials.get()).append(" QUIC opened=").append(dnsRelay.quicOpened.get()).append(" QUIC verified=").append(dnsRelay.quicVerified.get()).append(" QUIC failed=").append(dnsRelay.quicFailed.get()).append(" QUIC attempts=").append(dnsRelay.quicAttempts.get()).append(" QUIC reused=").append(dnsRelay.quicReused.get()).append(" QUIC closed=").append(dnsRelay.quicClosed.get()).append(" QUIC backoff=").append(dnsRelay.quicBackoff.get()).append(" QUIC timeout=").append(dnsRelay.quicTimeout.get()).append(" QUIC certificate=").append(dnsRelay.quicCertificate.get()).append(" QUIC socket error=").append(dnsRelay.quicSocketError.get()).append(" QUIC invalid=").append(dnsRelay.quicInvalid.get()).append(" QUIC other=").append(dnsRelay.quicOther.get()).append(" DNS coalesced=").append(dnsRelay.coalesced.get()).append(" DNS latency samples=").append(dnsRelay.dnsLatencySamples.get()).append(" DNS upstream total ms=").append(dnsRelay.dnsLatencyTotalMs.get()).append(" DNS upstream max ms=").append(dnsRelay.dnsLatencyMaxMs.get()).append(" endpoint=").append(dnsRelay.endpoint).append(" QUIC fresh retries=").append(dnsRelay.quicFreshRetries.get()).append(" QUIC retry success=").append(dnsRelay.quicRetrySuccess.get()).append(" QUIC fresh failures=").append(dnsRelay.quicFreshFailures.get()).append(" QUIC handshake timeout=").append(dnsRelay.quicHandshakeTimeout.get()).append(" endpoint port=").append(NativeDnsTransportPolicy.port(dnsMode)).append(" SNI=").append(NativeProtectedDnsRelay.HOSTS[dnsProvider]).append(" ALPN=").append(dnsMode==NativeDnsTransportPolicy.DOQ?"doq":dnsMode==NativeDnsTransportPolicy.DOH3?"h3":"n/a").append(" QUIC handshake retries=").append(dnsRelay.quicHandshakeRetries.get()).append(" QUIC handshake timeout last ms=").append(dnsRelay.quicHandshakeTimeoutLastMs.get()).append(" QUIC fresh exchange last ms=").append(dnsRelay.quicFreshExchangeLastMs.get()).append(" QUIC stream reset=").append(dnsRelay.quicStreamReset.get()).append(" QUIC remote close=").append(dnsRelay.quicRemoteClose.get()).append(" QUIC transport error=").append(dnsRelay.quicTransportError.get()).append(" QUIC TLS error=").append(dnsRelay.quicTlsError.get()).append(" QUIC socket tx=").append(dnsRelay.quicSocketTx.get()).append(" rx=").append(dnsRelay.quicSocketRx.get()).append(" tx min/max=").append(dnsRelay.quicTxMin.get()).append('/').append(dnsRelay.quicTxMax.get()).append(" rx min/max=").append(dnsRelay.quicRxMin.get()).append('/').append(dnsRelay.quicRxMax.get()).append(" write/read errors=").append(dnsRelay.quicWriteErrors.get()).append('/').append(dnsRelay.quicReadErrors.get()).append(" timeout tx/rx=").append(dnsRelay.lastTimeoutTx.get()).append('/').append(dnsRelay.lastTimeoutRx.get()).append(" QUIC TUN tx=").append(dnsRelay.quicTunTx.get()).append(" rx=").append(dnsRelay.quicTunRx.get()).append(" rejected=").append(dnsRelay.quicTunRejected.get()).append(" DNS probe attempts=").append(dnsRelay.probeAttempts.get()).append(" DNS probe passed=").append(dnsRelay.probePassed.get()).append(" DNS probe failed=").append(dnsRelay.probeFailed.get()).append(" DNS health=").append(dnsRelay.health()).append(" DNS probe=").append(dnsRelay.probeStatus()).append(" DNS functional test=").append(dnsRelay.functionalStatus());
+        for(NativeProtectedDnsRelay dnsRelay:dnsRelays)if(dnsRelay!=null)b.append("\nDNS provider=").append(NativeProtectedDnsRelay.NAMES[dnsProvider]).append(" role=").append(NativePeerProfiles.SLOTS[dnsRelay.role]).append(" queries=").append(dnsRelay.queries.get()).append(" authenticated=").append(dnsRelay.verified.get()).append(" blocked=").append(dnsRelay.blocked.get()).append(" failed=").append(dnsRelay.failed.get()).append(" overflow=").append(dnsRelay.overflow.get()).append(" hosts=").append(blocklist.size()).append(" cache hits=").append(dnsRelay.cacheHits.get()).append(" cached entries=").append(dnsRelay.cacheSize()).append(" TLS opened=").append(dnsRelay.tlsConnections.get()).append(" TLS reused=").append(dnsRelay.tlsReuse.get()).append(" TLS fresh retries=").append(dnsRelay.tlsRetries.get()).append(" TLS closed=").append(dnsRelay.tlsClosed.get()).append(" retry EOF=").append(dnsRelay.retryEof.get()).append(" retry timeout=").append(dnsRelay.retryTimeout.get()).append(" retry TLS=").append(dnsRelay.retryTls.get()).append(" retry other=").append(dnsRelay.retryOther.get()).append(" active relay sockets=").append(dnsRelay.socketCount()).append(" registered relay ports=").append(dnsRelay.portCount()).append(" DNS transport=").append(NativeDnsTransportPolicy.LABELS[dnsMode]).append(" UDP queries=").append(dnsRelay.udpQueries.get()).append(" TCP queries=").append(dnsRelay.tcpQueries.get()).append(" TCP rejected=").append(dnsRelay.tcpRejected.get()).append(" UDP truncated=").append(dnsRelay.udpTruncated.get()).append(" QUIC cold trials=").append(dnsRelay.coldQuicTrials.get()).append(" QUIC opened=").append(dnsRelay.quicOpened.get()).append(" QUIC verified=").append(dnsRelay.quicVerified.get()).append(" QUIC failed=").append(dnsRelay.quicFailed.get()).append(" QUIC attempts=").append(dnsRelay.quicAttempts.get()).append(" QUIC reused=").append(dnsRelay.quicReused.get()).append(" QUIC closed=").append(dnsRelay.quicClosed.get()).append(" QUIC backoff=").append(dnsRelay.quicBackoff.get()).append(" QUIC timeout=").append(dnsRelay.quicTimeout.get()).append(" QUIC certificate=").append(dnsRelay.quicCertificate.get()).append(" QUIC socket error=").append(dnsRelay.quicSocketError.get()).append(" QUIC invalid=").append(dnsRelay.quicInvalid.get()).append(" QUIC other=").append(dnsRelay.quicOther.get()).append(" last classified socket failure=").append(dnsRelay.socketFailure()).append(" DNS coalesced=").append(dnsRelay.coalesced.get()).append(" DNS latency samples=").append(dnsRelay.dnsLatencySamples.get()).append(" DNS upstream total ms=").append(dnsRelay.dnsLatencyTotalMs.get()).append(" DNS upstream max ms=").append(dnsRelay.dnsLatencyMaxMs.get()).append(" endpoint=").append(dnsRelay.endpoint).append(" QUIC fresh retries=").append(dnsRelay.quicFreshRetries.get()).append(" QUIC retry success=").append(dnsRelay.quicRetrySuccess.get()).append(" QUIC fresh failures=").append(dnsRelay.quicFreshFailures.get()).append(" QUIC handshake timeout=").append(dnsRelay.quicHandshakeTimeout.get()).append(" endpoint port=").append(NativeDnsTransportPolicy.port(dnsMode)).append(" SNI=").append(NativeProtectedDnsRelay.HOSTS[dnsProvider]).append(" ALPN=").append(dnsMode==NativeDnsTransportPolicy.DOQ?"doq":dnsMode==NativeDnsTransportPolicy.DOH3?"h3":"n/a").append(" QUIC handshake retries=").append(dnsRelay.quicHandshakeRetries.get()).append(" QUIC handshake timeout last ms=").append(dnsRelay.quicHandshakeTimeoutLastMs.get()).append(" QUIC fresh exchange last ms=").append(dnsRelay.quicFreshExchangeLastMs.get()).append(" QUIC stream reset=").append(dnsRelay.quicStreamReset.get()).append(" QUIC remote close=").append(dnsRelay.quicRemoteClose.get()).append(" QUIC transport error=").append(dnsRelay.quicTransportError.get()).append(" QUIC TLS error=").append(dnsRelay.quicTlsError.get()).append(" QUIC socket tx=").append(dnsRelay.quicSocketTx.get()).append(" rx=").append(dnsRelay.quicSocketRx.get()).append(" tx min/max=").append(dnsRelay.quicTxMin.get()).append('/').append(dnsRelay.quicTxMax.get()).append(" rx min/max=").append(dnsRelay.quicRxMin.get()).append('/').append(dnsRelay.quicRxMax.get()).append(" write/read errors=").append(dnsRelay.quicWriteErrors.get()).append('/').append(dnsRelay.quicReadErrors.get()).append(" timeout tx/rx=").append(dnsRelay.lastTimeoutTx.get()).append('/').append(dnsRelay.lastTimeoutRx.get()).append(" QUIC TUN tx=").append(dnsRelay.quicTunTx.get()).append(" rx=").append(dnsRelay.quicTunRx.get()).append(" rejected=").append(dnsRelay.quicTunRejected.get()).append(" DNS auto rechecks=").append(dnsRelay.autoProbeAttempts.get()).append(" DNS probe attempts=").append(dnsRelay.probeAttempts.get()).append(" DNS probe passed=").append(dnsRelay.probePassed.get()).append(" DNS probe failed=").append(dnsRelay.probeFailed.get()).append(" DNS health=").append(dnsRelay.health()).append(" DNS probe=").append(dnsRelay.probeStatus()).append(" DNS functional test=").append(dnsRelay.functionalStatus());
         if(dnsRelays[0]==null&&dnsRelays[1]==null&&!retiredDnsStats.isEmpty())b.append("\n").append(retiredDnsStats);
         b.append("\n").append(underlaySummary());
         b.append("\nPeer transport evidence: ").append(peerDetails(SystemClock.elapsedRealtime()).replace("\n"," | "));
@@ -810,9 +1063,18 @@ public final class NativeAppRoutingService extends VpnService {
         return b.append("\nactive tuples=").append(ledger.entries.size()).append(" unknown UID drops=").append(unknown).append(" unknown TCP=").append(unknownTcp).append(" unknown UDP=").append(unknownUdp).append(" unknown fixed DNS=").append(unknownDns).append(" policy drops=").append(policyDrop).append(" unsupported drops=").append(unsupported).append(" foreign reply drops=").append(foreignReply).append(" queue drops=").append(queueDrop).toString();
     }
     private void report(String s){
+        if(s.startsWith("ACTIVE")&&homeUnavailable())s="ACTIVE — PARTIAL; Home traffic blocked pending authenticated handshake\n"+s;
+        if((automaticStart||manualRetry)&&!automaticOutcomeRecorded&&(s.startsWith("ACTIVE")||s.startsWith("NOT STARTED")||s.startsWith("BLOCKED")||s.startsWith("CAPTURE LOST")||s.startsWith("STOPPED"))){
+            automaticOutcomeRecorded=true;
+            // Existing status headlines are redacted; do not retain traffic,
+            // profiles or the multiline diagnostic payload.
+            NativeBootAudit.record(this,manualRetry?"manualOutcome":"outcome",s.split("\\n",2)[0]);
+            NativeRecoveryMonitor.serviceEvent(this,"lastServiceOutcome",s.split("\\n",2)[0]);
+        }
         Log.i(TAG,s);getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("status",s).apply();
         String state=s.startsWith("ACTIVE")?"ACTIVE":s.startsWith("BLOCKED")?"BLOCKED":s.startsWith("RECOVERING")?"RECOVERING":s.startsWith("CAPTURE LOST")?"CAPTURE_LOST":s.startsWith("STOPPED")?"STOPPED":s.startsWith("NOT STARTED")?"FAILED":"STARTING";
         publishMetrics(state);
+        if(state.equals("ACTIVE")&&persistentSession&&!stopping&&guardedSession()&&lockdownActive())NativeRecoveryMonitor.verifiedActive(this);
     }
     private void publishMetrics(String state){
         long now=SystemClock.elapsedRealtime(),out=0,in=0;
@@ -821,12 +1083,12 @@ public final class NativeAppRoutingService extends VpnService {
         if(state.equals("ACTIVE")&&lastSample>0){upRate=NativeRoutingMetrics.perSecond(lastOut,out,now-lastSample);downRate=NativeRoutingMetrics.perSecond(lastIn,in,now-lastSample);}else{upRate=0;downRate=0;}
         lastSample=now;lastOut=out;lastIn=in;
         long blocked=priorBlocked+activeBlocked();
-        getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("state",state).putLong("heartbeat",now).putLong("upRate",upRate).putLong("downRate",downRate).putLong("blocked",blocked)
+        getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("state",state).putBoolean("homeUnavailable",state.equals("ACTIVE")&&homeUnavailable()).putLong("heartbeat",now).putLong("upRate",upRate).putLong("downRate",downRate).putLong("blocked",blocked)
             .putString("dnsHealth",state.equals("ACTIVE")?dnsStatus(0):"Not active").putString("dnsProbe",state.equals("ACTIVE")?dnsStatus(1):"Not active").putString("dnsFunctional",state.equals("ACTIVE")?dnsStatus(2):"Not active").putString("dnsActiveConfig",state.equals("ACTIVE")?NativeProtectedDnsRelay.NAMES[dnsProvider]+" · "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel():"None")
             .putInt("dnsActiveStrategy",dnsStrategy).putInt("dnsActiveProvider",dnsProvider).putInt("dnsActiveMode",dnsMode).putInt("dnsActiveRole",dnsRole).putInt("dnsActiveAlternate",dnsAlternate)
-            .putString("egressGuardStatus",egressStatus()).putString("validationStatus",validationStatus()).putString("peerEvidence",peerEvidence).putString("peerDetails",state.equals("ACTIVE")?peerDetails(now):"Not active").putString("trialStatus",trialStatus).putLong("validationLosses",validationLosses).putString("underlay",physicalLabel(underlay)).putString("networkPreference",NativeUnderlayPolicy.LABELS[networkPreference])
+            .putBoolean("androidLockdown",lockdownActive()).putBoolean("persistentSession",persistentSession).putString("egressGuardStatus",egressStatus()).putString("validationStatus",validationStatus()).putString("peerEvidence",peerEvidence).putString("peerDetails",state.equals("ACTIVE")?peerDetails(now):"Not active").putString("trialStatus",trialStatus).putLong("validationLosses",validationLosses).putString("underlay",physicalLabel(underlay)).putString("networkPreference",NativeUnderlayPolicy.LABELS[networkPreference])
             .putLong("isolationUntil",isolationUntil).putInt("isolationRole",isolationRole).putLong("networkMigrations",networkMigrations).putLong("lastRecoveryMs",lastRecoveryMs).putString("lastRecoveryReason",lastRecoveryReason).apply();
-        notificationLine=state.equals("ACTIVE")?"↓ "+NativeRoutingMetrics.rate(downRate)+"  ↑ "+NativeRoutingMetrics.rate(upRate)+"  ·  blocked "+blocked:state.equals("BLOCKED")?"Traffic blocked · Stop to release":state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"VPN capture lost · protection unconfirmed":state.equals("STARTING")?"Connecting · apps not yet protected":state;
+        notificationLine=state.equals("ACTIVE")?(homeUnavailable()?"Home blocked · ":"")+"↓ "+NativeRoutingMetrics.rate(downRate)+"  ↑ "+NativeRoutingMetrics.rate(upRate)+"  ·  blocked "+blocked:state.equals("BLOCKED")?(lockdownActive()?"Traffic blocked · Android lockdown configured":"Traffic blocked · Stop to release"):state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"VPN capture lost · protection unconfirmed":state.equals("STARTING")?(persistentSession?"Connecting · lockdown verification pending":"Connecting · apps not yet protected"):state;
         if(state.equals("ACTIVE")||state.equals("BLOCKED")||state.equals("RECOVERING")||state.equals("CAPTURE_LOST")||state.equals("STARTING")){
             NotificationManager manager=getSystemService(NotificationManager.class);
             if(manager!=null)try{manager.notify(8402,notification());}catch(SecurityException ignored){}
@@ -837,6 +1099,8 @@ public final class NativeAppRoutingService extends VpnService {
         if(m!=null)m.createNotificationChannel(new NotificationChannel(TAG,"Selected app routing",NotificationManager.IMPORTANCE_LOW));
         PendingIntent open=PendingIntent.getActivity(this,8402,new Intent(this,NativeAppRoutingActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent stop=PendingIntent.getService(this,8403,new Intent(this,NativeAppRoutingService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this,TAG).setSmallIcon(R.drawable.ic_vpn_status).setContentTitle("Wonhee Proxy · routing preview").setContentText(notificationLine).setStyle(new Notification.BigTextStyle().bigText(notificationLine)).setOnlyAlertOnce(true).setContentIntent(open).addAction(new Notification.Action.Builder(null,"Stop",stop).build()).setOngoing(true).build();
+        Notification.Builder b=new Notification.Builder(this,TAG).setSmallIcon(R.drawable.ic_vpn_status).setContentTitle("Wonhee VPN · routing preview").setContentText(notificationLine).setStyle(new Notification.BigTextStyle().bigText(notificationLine)).setOnlyAlertOnce(true).setContentIntent(open).setOngoing(true);
+        if(!lockdownActive())b.addAction(new Notification.Action.Builder(null,"Stop",stop).build());
+        return b.build();
     }
 }

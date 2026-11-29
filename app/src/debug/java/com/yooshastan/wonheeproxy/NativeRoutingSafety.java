@@ -18,5 +18,21 @@ final class NativeRoutingSafety {
     static boolean held(int role,int testRole,long now,long until){
         return role>=0&&role==testRole&&now<until;
     }
+    // Both public exits remain mandatory. Only Home can be unavailable.
+    static boolean internetReady(int count,long[] ages){
+        return (count==2||count==3)&&ages!=null&&ages.length>=count&&ages[0]>=0&&ages[1]>=0;
+    }
+    static boolean homeUnavailable(int count,long[] ages){
+        return count==3&&(ages==null||ages.length<3||ages[2]<0);
+    }
+    static boolean peerTrafficAllowed(int role,int count,long[] ages){
+        return role>=0&&role<count&&internetReady(count,ages)&&ages[role]>=0;
+    }
+    static boolean verifiedRole(int role,int count,long[] ages){
+        return (count==2||count==3)&&role>=0&&role<count&&ages!=null&&ages.length>=count&&ages[role]>=0;
+    }
+    static boolean anyInternetReady(int count,long[] ages){
+        return verifiedRole(0,count,ages)||verifiedRole(1,count,ages);
+    }
     private NativeRoutingSafety(){}
 }
