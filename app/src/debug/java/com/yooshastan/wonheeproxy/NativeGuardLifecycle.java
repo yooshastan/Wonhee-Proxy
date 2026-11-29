@@ -1,5 +1,20 @@
 package com.yooshastan.wonheeproxy;
 final class NativeGuardLifecycle {
+    // Configuration shape only: neither classification nor eligibility proves live protection.
+    // Standard persistent enrollment remains disabled until its separate lifecycle gates are implemented.
+    enum PersistentMode { STANDARD_CANDIDATE, ENHANCED_STRICT, INVALID }
+    static PersistentMode persistentMode(boolean allApps,boolean rootGuard,boolean strictIp,
+            boolean recovery,boolean validationBridge,boolean localDiscovery){
+        if(!allApps||!recovery||validationBridge||localDiscovery)return PersistentMode.INVALID;
+        if(rootGuard&&strictIp)return PersistentMode.ENHANCED_STRICT;
+        if(!rootGuard&&!strictIp)return PersistentMode.STANDARD_CANDIDATE;
+        return PersistentMode.INVALID;
+    }
+    static boolean legacyPersistentAllowed(boolean allApps,boolean rootGuard,boolean strictIp,
+            boolean recovery,boolean validationBridge,boolean localDiscovery){
+        return persistentMode(allApps,rootGuard,strictIp,recovery,validationBridge,localDiscovery)
+            ==PersistentMode.ENHANCED_STRICT;
+    }
     static boolean laterBoot(int installed,int current){return installed>=0&&current>installed;}
     static boolean keepSticky(boolean started,boolean persistent,boolean stopping,boolean explicitStop,boolean revoked){
         return started&&persistent&&!stopping&&!explicitStop&&!revoked;

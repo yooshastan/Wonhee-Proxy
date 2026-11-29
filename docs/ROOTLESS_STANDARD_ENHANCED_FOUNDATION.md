@@ -1,0 +1,33 @@
+# Issue #101 — Standard / Enhanced foundation (design + compatibility seam)
+
+Baseline: Batch H 0.32.0, commit 1d220312803d52e84bec97470dc6c4d9a5875ba6. Android CI 46235681278 and native CI 46235681290 succeeded; debug artifact 15299821427. No exact 0.32.0 overnight receipt available; last reported installer output ended REFUSED. Do not declare H accepted or bypass the safe installer. Keep the original PRODUCT_BATCH_ROADMAP_A_I.md and PRODUCT_BATCH_H_ACCEPTANCE.md unchanged.
+
+## Decision
+One application and shared UI. Standard is the intended default even on rooted devices; Enhanced explicitly adds root enforcement to the same native VpnService. Preserve saved Enhanced configurations and root journals; never auto-downgrade them or silently request su. Switching requires explicit stop, verified exact-owned cleanup, review and restart; no direct fallback. Exit A defaults for new configurations; preserve deliberate existing preferences. Explicit deny and Home destination constraints remain safety gates; protocol overrides precede public app/category choices. No YS Core dependency.
+
+## Source audit
+- Main WireGuardSession uses official single-active GoBackend; historical feature/moka-interop-rootfree-01527 is a reference, not a concurrent engine.
+- NativeAppRoutingService already extends VpnService. Root guard installation is conditional; VpnService.protect and physical network binding gate native UDP transport. Native JNI and Go Session/PacketTun already supply independent devices. NativeAppRoutingPolicy and route_scope.go are IPv4 TCP/UDP only; IPv6 capture is deny-only. No claim of dual-stack forwarding.
+- NativePeerProfiles requires two public exits and optional Home. Add explicit selected-role topology before supporting single exit; never duplicate credentials to fill slots.
+- NativeLockdownSnapshot schema 1 requires Enhanced Strict, all apps, recovery, no validation bridge/discovery. This commit extracts the configuration shape into NativeGuardLifecycle, exhaustively tests all 64 combinations, and keeps the existing schema-1 gate equivalent. STANDARD_CANDIDATE is intentionally NOT authorized to enroll or restore; no runtime expansion or version bump.
+- Recovery monitor, underlay eligibility, protected health probes and stale proof checks must separate Android capture/lockdown from root guard evidence. Do not reuse root proof as a substitute for Android proof or vice versa. Standard must establish held capture before protected bootstrap where possible; explain exposure before capture and require Android lockdown for crash/reboot claims. A retained root journal blocks Standard transition until safely resolved.
+- Debug-only classes, JNI packaging, launcher, API 29 guard, ARM64-only build and QUERY_ALL_PACKAGES debug permission must be reviewed before release promotion. Keep the existing development and production application IDs/signers, encrypted profile storage and schema compatibility. Official GoBackend and native service must never compete for system VPN ownership. Review licenses, NDK/ABI, foreground service, package visibility and distribution requirements.
+- DNS provider policy, caches, protected relay and HOSTS store are reusable. DNS through configured tunnel only except explicitly approved authenticated numeric endpoint bootstrap. No system plaintext fallback; no promise to identify arbitrary app HTTPS-based DoH. Preserve Private DNS OFF baseline; never change system setting silently.
+- Strict Wi-Fi validation warning remains unresolved in Enhanced. Do not fake NetworkMonitor success or add broad direct DNS/HTTP exceptions.
+
+## Consolidated implementation order
+1. Baseline: obtain exact installed version and overnight acceptance; genuinely unrooted single-tunnel GoBackend reference and current no-root native dual-exit smoke (existing candidate when safe). Preserve H baseline.
+2. Shared topology and mode/capability contract: single/dual/triple roles, immutable config, explicit unknown UID/shared UID handling; add separate versioned Standard persistent snapshot only after design and tests. Keep old snapshots unchanged; no implicit downgrade.
+3. Rootless data plane: held capture, protected sockets, IPv4/IPv6 flow and DNS isolation, bounded memory/MTU/fragment policy, per-role recovery and no cross-exit fallback. Unsupported packets denied and reported. Verify app protocol port selectors are not deep protocol recognition.
+4. Shared control/UI: existing dashboard, mode under Protection, root-free first-run, full feature parity where Android permits; Android always-on/lockdown guidance and actual evidence; root-specific controls only in Enhanced. Keep lilac/plum/pink, accessibility, traffic rates and block counts.
+5. Batch I: merge only after regression acceptance; release packaging and signer review. No version bump or APK delivery for this foundation-only commit.
+
+## One acceptance checklist for the next integrated candidate (all pending)
+- Pixel 8a rooted Standard (no su requests), Enhanced with AFWall+/YS Hardening; genuinely unrooted Samsung A36 or equivalent; another stock Android version if available. Record API, ABI, versionCode, commit, mode and lockdown state. No secrets.
+- In-place upgrade with existing dev signature, profile/archive/hosts/routing data intact, no new identity, no unreviewed snapshot migration; fresh install and no-root consent.
+- One exit, A+B, A+B+Home; simultaneous TCP/UDP traffic through independent endpoints. Verify external IP per exit and private Home service (Moka); Ultgram proxy/strict settings and normal app behavior. Exit A default, explicit protocol override, blocked/unknown/conflicting UIDs denied, package update and new app behavior.
+- IPv4/IPv6 paths with controlled endpoints and independent underlay capture; DNS DoH/DoT/DoQ, filtering, allowlist, provider failure, unknown resolver ownership; no direct payload or plaintext DNS, authorized bootstrap/transport only.
+- Kill one exit, Home unavailable, revoke consent, Wi-Fi/cellular migration, screen-off, process death, reboot before/after unlock, explicit Stop with/without Android lockdown; confirm unrelated healthy roles and no cross-role fallback. Standard OS limits separately reported from Enhanced guard proof. No fake Android validation. Exact rollback, retained guard refusal, AFWall+/YS compatibility.
+- Overnight battery, crash/ANR, memory/flow limits, session/traffic/drop counters and stale state; accessibility/light/dark/large fonts. Archive redacted evidence and signed artifact hash. CI green is required but never device proof.
+
+Status: source audit and compatibility-preserving contract/test groundwork only. No rootless persistent runtime enabled, no rootless device proof, no new release APK approved.

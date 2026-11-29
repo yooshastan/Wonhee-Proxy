@@ -26,6 +26,17 @@ public final class NativeGuardLifecycleTest {
         for(String stage:new String[]{"retained-filter-preflight","lockdown-owned-guard-reconcile","root-egress-verification","root-egress-proof-timeout","controlled-guard-test","controlled-recovery-test","vpn-capture-lost","private-dns-changed","android-lockdown-changed","bootstrap","app-config"})
             check(!NativeGuardLifecycle.transientBlockedStage(stage,"IllegalStateException"));
         check(!NativeGuardLifecycle.transientBlockedStage("handshakes","LOCKDOWN_CHANGED"));
+        // Exhaustively preserve the legacy persistent gate while identifying the rootless candidate shape.
+        for(int mask=0;mask<64;mask++){
+            boolean all=(mask&1)!=0,root=(mask&2)!=0,strict=(mask&4)!=0,
+                recovery=(mask&8)!=0,bridge=(mask&16)!=0,discovery=(mask&32)!=0;
+            NativeGuardLifecycle.PersistentMode mode=NativeGuardLifecycle.persistentMode(all,root,strict,recovery,bridge,discovery);
+            check((mode==NativeGuardLifecycle.PersistentMode.ENHANCED_STRICT)==(mask==15));
+            check((mode==NativeGuardLifecycle.PersistentMode.STANDARD_CANDIDATE)==(mask==9));
+            check((mode==NativeGuardLifecycle.PersistentMode.INVALID)==(mask!=9&&mask!=15));
+            check(NativeGuardLifecycle.legacyPersistentAllowed(all,root,strict,recovery,bridge,discovery)
+                ==(all&&root&&strict&&recovery&&!bridge&&!discovery));
+        }
         System.out.println("Guard reboot, live-state, restart-policy and monitor gates PASS");
     }
 }

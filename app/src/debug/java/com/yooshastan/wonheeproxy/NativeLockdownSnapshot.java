@@ -16,9 +16,10 @@ final class NativeLockdownSnapshot {
     private static final String[] ARRAYS={"categories","protocols","appCategories","appRoles"};
     private static final String[] STRINGS={"apps","overrides"};
     static boolean strict(Intent intent){
-        return intent!=null&&intent.getBooleanExtra("allApps",false)&&intent.getBooleanExtra("rootEgressGuard",false)
-            &&intent.getBooleanExtra("strictIpGuard",false)&&intent.getBooleanExtra("autoRecovery",false)
-            &&!intent.getBooleanExtra("validationCompat",true)&&!intent.getBooleanExtra("rootLocalDiscovery",true);
+        return intent!=null&&NativeGuardLifecycle.legacyPersistentAllowed(
+            intent.getBooleanExtra("allApps",false),intent.getBooleanExtra("rootEgressGuard",false),
+            intent.getBooleanExtra("strictIpGuard",false),intent.getBooleanExtra("autoRecovery",false),
+            intent.getBooleanExtra("validationCompat",true),intent.getBooleanExtra("rootLocalDiscovery",true));
     }
     static boolean present(Context c){return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).contains(KEY);}
     static void forget(Context c){c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().remove(KEY).commit();}
