@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(193)' in gradle
+assert 'versionCode.set(194)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.30.3-guarded-recovery')" in gradle
+assert "versionName.set('0.31.0-maintenance')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -548,3 +548,13 @@ assert 'reserveBlockedRestart' in monitor and 'n>=2' in monitor
 assert 'NativeGuardLifecycle.blockedRestartAllowed(persistentSession,autoRecovery,captureIntact(),lockdownActive(),guardedSession(),NativeEgressGuard.pending(this),!cleanupFailed,stopping' in app_routing
 assert 'NativeRecoveryMonitor.reserveBlockedRestart(this)&&captureIntact()&&lockdownActive()&&guardedSession()&&!stopping' in app_routing
 assert 'else{egressGuard.retain();ok=false;}' in app_routing
+
+# H1/H2: explicit maintenance and local health report. No network authority.
+assert 'android:label="Wonhee VPN Preview"' in manifest
+assert 'this::prepareForUpdate' in ui_activity and 'NativeRecoveryMonitor.disable(this)' in ui_activity
+assert 'if(NativeAppRoutingService.running()||!updateSwitchesOff())throw' in ui_activity
+assert 'NativeEgressGuard.recover(this);\n                NativeEgressGuard.verifyUpdateFirewallClean(this);' in ui_activity
+assert 'static void verifyUpdateFirewallClean' in egress and 'new String[]{"iptables-save","ip6tables-save"}' in egress
+assert 'EXPORT_DIAGNOSTICS' in ui_activity and 'out.write(healthReport().getBytes' in ui_activity
+assert 'No tunnel keys, endpoints, raw packet data, app inventory or raw status included.' in ui_activity
+assert 'this::chooseEverydayVpn' in ui_activity and 'protectionMode.setSelection(PROTECT_OFF)' in ui_activity

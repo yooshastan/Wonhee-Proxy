@@ -55,7 +55,7 @@
             <!-- Explicit diagnostic starts only; not an Always-on candidate. -->
         </service>
         <activity android:name=".NativeAppRoutingActivity"
-            android:exported="true" android:label="Wonhee Proxy">
+            android:exported="true" android:label="Wonhee VPN Preview">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

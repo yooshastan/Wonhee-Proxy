@@ -111,7 +111,7 @@ audit(){
     grep -Fq '*filter' <<< "$fw4" && grep -Fq '*filter' <<< "$fw6" || fail "Incomplete firewall audit."
     if grep -Eq 'WNE[46]_|WNE_|WNV[46]_|WNV_|WN_|WN-MULTI' <<< "$fw4"$'\n'"$fw6"; then fail "Retained Wonhee firewall objects. Inspect/recover before update."; fi
     local journal
-    journal="$(root "if [ -f /data/user/0/$pkg/shared_prefs/native_egress_guard_v1.xml ]; then if grep -q owned_plan /data/user/0/$pkg/shared_prefs/native_egress_guard_v1.xml; then echo pending; else echo clear; fi; else echo absent; fi")" || fail "Cannot check guard journal."
+    journal="$(root "p=/data/user/0/$pkg/shared_prefs/native_egress_guard_v1.xml; if [ -e \"\$p.bak\" ]; then echo pending; elif [ -f \"\$p\" ]; then grep -q owned_plan \"\$p\"; r=\$?; case \$r in 0) echo pending;; 1) echo clear;; *) echo unreadable;; esac; elif [ -e \"\$p\" ]; then echo unreadable; else echo absent; fi")" || fail "Cannot check guard journal."
     [[ "$journal" == clear || "$journal" == absent ]] || fail "Guard journal pending or unavailable."
     [[ "$(inventory)" == "$installed_uid" ]] || fail "Installed UID changed during preflight."
 }

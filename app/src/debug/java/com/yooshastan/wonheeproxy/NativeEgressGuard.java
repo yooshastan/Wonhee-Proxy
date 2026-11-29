@@ -74,6 +74,21 @@ final class NativeEgressGuard {
             android.util.Log.i("WonheeAppRouting","GUARD AUDIT — no retained Wonhee filter objects before bootstrap");
         }
     }
+    // Read-only maintenance audit, broader than the bootstrap filter inventory.
+    // Refuse any Wonhee-labelled object, even one not in the current journal.
+    static void verifyUpdateFirewallClean(Context c)throws Exception{
+        synchronized(LOCK){
+            if(NativeAppRoutingService.running()||pending(c))throw new IllegalStateException("UPDATE_GUARD_PENDING");
+            RootShell shell=new RootShell(c.getApplicationContext());
+            for(String cmd:new String[]{"iptables-save","ip6tables-save"}){
+                List<String> out=new ArrayList<>();
+                if(shell.run(out,cmd)!=0||out.stream().noneMatch(x->x.equals("*filter"))||out.stream().noneMatch(x->x.equals("COMMIT")))
+                    throw new IllegalStateException("UPDATE_FIREWALL_AUDIT_UNAVAILABLE");
+                for(String line:out)if(line.matches(".*(WNE[46]_|WNE_|WNV[46]_|WNV_|WN_|WN-MULTI).*"))
+                    throw new IllegalStateException("UPDATE_RETAINED_FIREWALL_OBJECTS");
+            }
+        }
+    }
     void install(String tun,String[] configs,boolean discovery,int validationPort,boolean validationDual,boolean strictIp)throws Exception{
         synchronized(LOCK){
             if(pending(context))throw new IllegalStateException("EGRESS_JOURNAL_PENDING");
