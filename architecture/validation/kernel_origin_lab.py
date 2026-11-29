@@ -5,6 +5,7 @@ import os
 import socket
 import struct
 import subprocess
+import sys
 
 TARGET = "198.18.0.1"
 OTHER = "198.18.0.3"
@@ -17,6 +18,16 @@ assert not subprocess.check_output(["ip", "route", "show", "default"]).strip()
 
 def rule(*args):
     subprocess.run(["iptables", "-w", "3", *args], check=True)
+
+def diagnostics():
+    # Reserved lab addresses only; capture exact rule counters and routes.
+    for cmd in [
+        ["iptables", "-w", "3", "-t", "nat", "-nvxL", "OUTPUT"],
+        ["iptables", "-w", "3", "-nvxL", "OUTPUT"],
+        ["ip", "-4", "route", "show", "table", "all"],
+        ["ip", "-s", "link", "show", "wnvtest0"],
+    ]:
+        subprocess.run(cmd, check=False)
 
 def connection(uid, dest, port):
     # The child has no inherited listener descriptor and cannot change rules.
@@ -45,13 +56,20 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
     rule("-t", "nat", "-A", "OUTPUT", "-o", "wnvtest0", "-p", "tcp",
          "-d", TARGET, "--dport", "443", "-m", "owner", "--uid-owner", str(PROBE),
          "-j", "REDIRECT", "--to-ports", port)
-    rule("-A", "OUTPUT", "-o", "lo", "-p", "tcp", "-d", "127.0.0.1",
+    # LOCAL_OUT hook can still expose the pre-NAT output device even
+    # after the destination has been rewritten. Match the translated
+    # loopback address AND the exact original conntrack tuple, not -o lo.
+    rule("-A", "OUTPUT", "-p", "tcp", "-d", "127.0.0.1",
          "--dport", port, "-m", "owner", "--uid-owner", str(PROBE),
          "-m", "conntrack", "--ctstate", "DNAT", "--ctdir", "ORIGINAL",
          "--ctorigdst", TARGET, "--ctorigdstport", "443", "-j", "ACCEPT")
     rule("-A", "OUTPUT", "-o", "lo", "-p", "tcp", "--sport", port,
+         "-d", "198.18.0.2", "-m", "owner", "--uid-owner", "0",
          "-m", "conntrack", "--ctstate", "ESTABLISHED", "--ctdir", "REPLY",
-         "-j", "ACCEPT")
+         "--ctorigdst", TARGET, "--ctorigdstport", "443", "-j", "ACCEPT")
+    # Independent postrouting guard: even a misrouted accepted packet may
+    # not leave the namespace's loopback. No default route or external peer.
+    rule("-t", "mangle", "-A", "POSTROUTING", "!", "-o", "lo", "-j", "DROP")
     rule("-P", "OUTPUT", "DROP")
     client = connection(PROBE, TARGET, 443)
     try:
@@ -66,6 +84,10 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
             assert incoming.recv(3) == b"LAB"
             incoming.sendall(b"ACK")
         assert client.wait(timeout=3) == 0
+    except Exception:
+        print("Permitted redirect failed; child status:", client.poll(), file=sys.stderr, flush=True)
+        diagnostics()
+        raise
     finally:
         if client.poll() is None:
             client.kill()
