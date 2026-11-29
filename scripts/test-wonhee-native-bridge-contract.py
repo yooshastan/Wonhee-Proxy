@@ -391,7 +391,7 @@ assert 'void installStrict(NativeEgressGuardPlan p)' in egress_runtime
 assert 'p.mode!=NativeEgressGuardPlan.STRICT_IP||p.localDiscovery||p.validationPort!=0' in egress_runtime
 assert 'String offlineState(OwnedPlan p)' in egress_runtime and 'if(!any)return "Absent"' in egress_runtime
 assert 'static String inspectOffline(Context c)' in egress and 'Inspect owned guard (offline)' in ui_activity
-assert 'if(NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,lockdownActive()))' in app_routing and 'else{egressGuard.retain();ok=false;}' in app_routing
+assert 'if(NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,isAlwaysOn()||isLockdownEnabled()))' in app_routing and 'else{egressGuard.retain();ok=false;}' in app_routing
 
 # 0.27.1: exclusive protection modes, retained journal and boot evidence.
 assert 'protectionMode=spinner(root,PROTECTION_MODES,previousMode)' in ui_activity
@@ -638,3 +638,9 @@ assert 'NativeRecoveryMonitor.pauseForDisconnect(this)' in ui_activity
 assert 'continueDisconnect(false)' in ui_activity and 'recoverForDisconnect(this,' in ui_activity
 assert 'pausedForDisconnect(context)' in monitor and 'pausedForDisconnect(this)' in app_routing
 assert 'resumeAfterExplicitConnect(this)' in ui_activity
+
+assert 'NativeAppRoutingService.disconnectState()' in ui_activity
+assert 'pending?NativeEgressGuard.rootDisconnectSwitchesOff(this)' in ui_activity
+assert 'settings --user 0 get secure always_on_vpn_app' in egress
+assert 'NativeGuardLifecycle.rootSwitchesOff' in egress
+assert 'recoverForDisconnect(this,()->!NativeAppRoutingService.running()' in ui_activity

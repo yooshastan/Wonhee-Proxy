@@ -875,7 +875,7 @@ public final class NativeAppRoutingActivity extends Activity {
         try{return NativeGuardLifecycle.switchState(
             android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_app"),
             android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_lockdown"),getPackageName());}
-        catch(RuntimeException e){return "Android VPN settings could not be read.";}
+        catch(RuntimeException e){return "Android VPN owner is not readable by this app; live service or owned-root audit will verify shutdown.";}
     }
     private void disconnectFromDashboard(){
         if(rootRecoveryBusy||disconnectInProgress)return;
@@ -889,7 +889,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(rootRecoveryBusy||disconnectInProgress)return;
         // Normal Disconnect already expresses intent to stop. For persistent
         // protection or retained offline guard, explain release before proceeding.
-        if(updateSwitchesOff()&&NativeAppRoutingService.running()){
+        if("OFF".equals(NativeAppRoutingService.disconnectState())){
             authorizeDisconnect();return;
         }
         new android.app.AlertDialog.Builder(this).setTitle("Disconnect Wonhee?")
@@ -905,37 +905,39 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     private void continueDisconnect(boolean openSettings){
         if(!disconnectInProgress||rootRecoveryBusy)return;
-        if(!updateSwitchesOff()){
-            notice.setText("Disconnect paused · "+vpnSwitchStatus()+". Turn both Android VPN switches off; recovery monitor is paused.");
-            if(openSettings){
-                returningFromVpnSettings=true;
-                try{startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS));}
-                catch(RuntimeException e){returningFromVpnSettings=false;disconnectInProgress=false;notice.setText("Open Android VPN settings manually. "+vpnSwitchStatus());}
-            }else{
-                // No loop of automatic dialogs. Another explicit press can retry.
-                disconnectInProgress=false;
-                updateLive();
-            }
-            return;
-        }
-        rootRecoveryBusy=true;updateLive();notice.setText("Disconnecting · waiting for verified cleanup…");
-        try{
-            if(NativeAppRoutingService.running())startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP));
-        }catch(RuntimeException e){rootRecoveryBusy=false;disconnectInProgress=false;notice.setText("Stop request refused. No offline cleanup attempted.");updateLive();return;}
+        rootRecoveryBusy=true;updateLive();notice.setText("Disconnecting · verifying Android VPN state…");
         new Thread(()->{
             String result;
+            boolean settingsRequired=false;
             try{
-                long until=android.os.SystemClock.elapsedRealtime()+30000;
-                while(NativeAppRoutingService.running()&&android.os.SystemClock.elapsedRealtime()<until)Thread.sleep(200);
-                if(!updateSwitchesOff()||NativeAppRoutingService.running()||!NativeRecoveryMonitor.pausedForDisconnect(this))throw new IllegalStateException("STOP_NOT_CONFIRMED");
-                // Revocation during Settings deliberately retains the guard.
-                // This explicit foreground disconnect authorizes exact offline removal.
-                if(NativeEgressGuard.pending(this))NativeEgressGuard.recoverForDisconnect(this,()->updateSwitchesOff()&&!NativeAppRoutingService.running()&&NativeRecoveryMonitor.pausedForDisconnect(this));
-                if(!updateSwitchesOff()||NativeAppRoutingService.running()||NativeEgressGuard.pending(this))throw new IllegalStateException("STOP_NOT_CONFIRMED");
-                result="Disconnected · recovery monitor paused · owned guard journal absent. VPN protection is off.";
-            }catch(Exception e){result="Disconnect not confirmed · "+vpnSwitchStatus()+". Recovery remains paused. Use Finish disconnect or inspect owned guard under Protection. Do not flush firewall.";}
-            final String message=result;
-            runOnUiThread(()->{rootRecoveryBusy=false;disconnectInProgress=false;if(isDestroyed()||isFinishing())return;notice.setText(message);updateLive();});
+                String live=NativeAppRoutingService.disconnectState();
+                boolean pending=NativeEgressGuard.pending(this);
+                // No root request for Standard without an existing owned journal.
+                boolean allowed=pending?NativeEgressGuard.rootDisconnectSwitchesOff(this):"OFF".equals(live);
+                android.util.Log.i("WonheeAppRouting","DISCONNECT CHECK — service="+NativeAppRoutingService.running()+" live="+live+" ownedJournal="+pending+" releaseAllowed="+allowed);
+                if("PERSISTENT".equals(live)||(NativeAppRoutingService.running()&&!allowed)||(pending&&!allowed)){
+                    settingsRequired=true;result="Disconnect paused · Android protection still enabled or could not be verified off. Recovery monitor paused.";
+                }else{
+                    if(NativeAppRoutingService.running())startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP));
+                    long until=android.os.SystemClock.elapsedRealtime()+30000;
+                    while(NativeAppRoutingService.running()&&android.os.SystemClock.elapsedRealtime()<until)Thread.sleep(200);
+                    if(NativeAppRoutingService.running()||!NativeRecoveryMonitor.pausedForDisconnect(this))throw new IllegalStateException("STOP_NOT_CONFIRMED");
+                    if(NativeEgressGuard.pending(this))NativeEgressGuard.recoverForDisconnect(this,()->!NativeAppRoutingService.running()&&NativeRecoveryMonitor.pausedForDisconnect(this)&&NativeEgressGuard.rootDisconnectSwitchesOff(this));
+                    if(NativeAppRoutingService.running()||NativeEgressGuard.pending(this))throw new IllegalStateException("STOP_NOT_CONFIRMED");
+                    result="Wonhee stopped · recovery paused · no owned guard journal. Check Android VPN settings if system protection remains enabled.";
+                }
+            }catch(Exception e){android.util.Log.w("WonheeAppRouting","DISCONNECT CLEANUP — "+e.getClass().getSimpleName());result="Disconnect not confirmed · recovery remains paused. Use Finish disconnect or inspect owned guard. Do not flush firewall.";}
+            final String message=result;final boolean needsSettings=settingsRequired;
+            runOnUiThread(()->{
+                rootRecoveryBusy=false;if(isDestroyed()||isFinishing()){disconnectInProgress=false;return;}
+                notice.setText(message);
+                if(needsSettings&&openSettings){
+                    returningFromVpnSettings=true;
+                    try{startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS));}
+                    catch(RuntimeException e){returningFromVpnSettings=false;disconnectInProgress=false;}
+                }else disconnectInProgress=false;
+                updateLive();
+            });
         },"WonheeIntentionalDisconnect").start();
     }
     private void chooseEverydayVpn(){

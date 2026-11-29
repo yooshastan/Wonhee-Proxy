@@ -277,6 +277,19 @@ final class NativeEgressGuard {
             android.util.Log.i("WonheeAppRouting","LOCKDOWN — previous strict guard reconciled under Android lockdown");
         }
     }
+    // Android 16 restricts normal app reads of the always-on owner.
+    // Existing owned journal only; background thread; no settings writes.
+    static boolean rootDisconnectSwitchesOff(Context c){
+        if(android.os.Process.myUid()/100000!=0||!pending(c))return false;
+        try{
+            RootShell shell=new RootShell(c.getApplicationContext());
+            List<String> values=new ArrayList<>();
+            if(shell.run(values,"am get-current-user && settings --user 0 get secure always_on_vpn_app && settings --user 0 get secure always_on_vpn_lockdown")!=0||values.size()!=3)return false;
+            boolean off=NativeGuardLifecycle.rootSwitchesOff(values.get(0).trim(),values.get(1).trim(),values.get(2).trim());
+            android.util.Log.i("WonheeAppRouting","DISCONNECT ROOT SETTINGS — "+(off?"both off":"not confirmed off"));
+            return off;
+        }catch(Exception e){android.util.Log.w("WonheeAppRouting","DISCONNECT ROOT SETTINGS — "+e.getClass().getSimpleName());return false;}
+    }
     static String recoverForDisconnect(Context c,java.util.function.BooleanSupplier authorized)throws Exception{
         synchronized(LOCK){
             if(!authorized.getAsBoolean()||NativeAppRoutingService.running())throw new IllegalStateException("EGRESS_RELEASE_NOT_AUTHORIZED");

@@ -69,6 +69,14 @@ public final class NativeAppRoutingService extends VpnService {
     private static final int MAX_RECOVERY_ATTEMPTS=5;
     private static volatile boolean serviceRunning;
     static boolean running(){return serviceRunning;}
+    private static volatile NativeAppRoutingService currentService;
+    static String disconnectState(){
+        NativeAppRoutingService s=currentService;
+        try{
+            if(s==null||!serviceRunning||!s.captureIntact())return "UNKNOWN";
+            return s.isAlwaysOn()||s.isLockdownEnabled()?"PERSISTENT":"OFF";
+        }catch(RuntimeException e){return "UNKNOWN";}
+    }
     // Local, process-memory-only diagnostic. Never include names, remote
     // addresses, or per-UID activity in exported logs or persistent preferences.
     private static volatile Map<Integer,String> uidEvidence=Collections.emptyMap();
@@ -183,7 +191,7 @@ public final class NativeAppRoutingService extends VpnService {
         if(ISOLATION_TEST.equals(action)){if(started.get())isolationRequest.set(intent.getIntExtra("role",-1));else stopSelf();return restartPolicy();}
         if(GUARD_TEST.equals(action)){if(started.get())guardTest=true;else stopSelf();return restartPolicy();}
         if(STOP.equals(action)){
-            if(lockdownActive()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return restartPolicy();}
+            if(isAlwaysOn()||isLockdownEnabled()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return restartPolicy();}
             if(!NativeRecoveryMonitor.pauseForDisconnect(this)){Log.w(TAG,"STOP — recovery pause not persisted");return restartPolicy();}
             explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;
         }
@@ -203,7 +211,7 @@ public final class NativeAppRoutingService extends VpnService {
             NativeBootAudit.record(this,manualRetry?"manual":"automatic",source+" · pid="+android.os.Process.myPid()+" · flags="+flags+" · startId="+id+" · lockdown at entry="+lockdownActive());
             NativeRecoveryMonitor.serviceEvent(this,"lastServiceStart",source+" · pid="+android.os.Process.myPid());
         }
-        serviceRunning=true;
+        currentService=this;serviceRunning=true;
         Notification n=notification();
         if(Build.VERSION.SDK_INT>=34)startForeground(8402,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(8402,n);
         report((systemStart||userRetry)?"STARTING — restoring saved configuration for held VPN capture":persistentSession?"STARTING — Android lockdown requested; restoring saved configuration":"STARTING — apps are not captured until VPN establishment");
@@ -213,7 +221,7 @@ public final class NativeAppRoutingService extends VpnService {
                 try{chosen=NativeLockdownSnapshot.restore(this);}
                 catch(Exception|LinkageError failure){
                     report("NOT STARTED — saved lockdown configuration missing, changed or invalid; check Protection and Android VPN settings");
-                    serviceRunning=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
+                    serviceRunning=false;if(currentService==this)currentService=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
                 }
             }
             run(chosen);
@@ -931,8 +939,8 @@ public final class NativeAppRoutingService extends VpnService {
             // owned firewall record for deliberate offline recovery.
             if(egressGuard!=null){
                 Thread.interrupted();
-                if(NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,lockdownActive())){
-                    if(!egressGuard.remove(()->NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,lockdownActive())))ok=false;
+                if(NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,isAlwaysOn()||isLockdownEnabled())){
+                    if(!egressGuard.remove(()->NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,isAlwaysOn()||isLockdownEnabled())&&NativeEgressGuard.rootDisconnectSwitchesOff(this)))ok=false;
                 }else{egressGuard.retain();ok=false;}
             }
             if(validationBridge!=null)validationBridge.close();
@@ -943,7 +951,7 @@ public final class NativeAppRoutingService extends VpnService {
                     NativeEgressGuard.pending(this)?"STOPPED — owned guard journal retained; inspect/recover offline; protection unconfirmed":"STOPPED — cleanup unconfirmed";
                 report(stats(end));
             }
-            serviceRunning=false;
+            serviceRunning=false;if(currentService==this)currentService=null;
             stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
         }
     }

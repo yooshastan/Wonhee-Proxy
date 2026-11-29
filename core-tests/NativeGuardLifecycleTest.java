@@ -8,6 +8,13 @@ public final class NativeGuardLifecycleTest {
         }
         for(String reason:new String[]{"EGRESS_JOURNAL_MISMATCH","EGRESS_FOREIGN_REFERENCE","EGRESS_UNOWNED_RULE","EGRESS_DUPLICATE_ANCHOR","EGRESS_JOURNAL_CLEAR_FAILED","EGRESS_RELEASE_NOT_AUTHORIZED","IllegalStateException"})
             check(!NativeGuardLifecycle.retryOwnedCleanup(reason,0));
+        check(NativeGuardLifecycle.rootSwitchesOff("0","null","0"));
+        check(NativeGuardLifecycle.rootSwitchesOff("0","","null"));
+        check(!NativeGuardLifecycle.rootSwitchesOff("10","null","0"));
+        check(!NativeGuardLifecycle.rootSwitchesOff("0","wonhee","0"));
+        check(!NativeGuardLifecycle.rootSwitchesOff("0","null","1"));
+        check(!NativeGuardLifecycle.rootSwitchesOff("0",null,"0"));
+        check(!NativeGuardLifecycle.rootSwitchesOff("0","null","Permission denied"));
         check(NativeGuardLifecycle.switchesOff(null,null));
         check(NativeGuardLifecycle.switchesOff("", "0"));
         check(!NativeGuardLifecycle.switchesOff("", "1"));

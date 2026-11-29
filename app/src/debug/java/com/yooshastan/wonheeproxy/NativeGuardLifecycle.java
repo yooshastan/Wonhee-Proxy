@@ -33,6 +33,10 @@ final class NativeGuardLifecycle {
     static boolean switchesOff(String owner,String lock){
         return (owner==null||owner.isEmpty())&&(lock==null||"0".equals(lock));
     }
+    // Only successful privileged CLI reads, with an explicit current user.
+    static boolean rootSwitchesOff(String user,String owner,String lock){
+        return "0".equals(user)&&("null".equals(owner)||"".equals(owner))&&("0".equals(lock)||"null".equals(lock));
+    }
     static String switchState(String owner,String lock,String ownPackage){
         String who=owner==null||owner.isEmpty()?"off":owner.equals(ownPackage)?"Wonhee":"another VPN";
         String blocked=lock==null||"0".equals(lock)?"off":"1".equals(lock)?"on":"unknown";
