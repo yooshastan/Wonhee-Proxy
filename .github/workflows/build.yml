@@ -457,7 +457,9 @@ jobs:
       - name: Install Android 16 SDK
         run: sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
       - name: Verify local persistent development signing and update helper
-        run: bash -n scripts/wonhee-dev-update.sh
+        run: |
+          bash -n scripts/wonhee-dev-update.sh scripts/wonhee-stock-preflight.sh scripts/test-wonhee-stock-preflight.sh
+          bash scripts/test-wonhee-stock-preflight.sh
       - name: Build disposable-signature debug candidate (locally re-sign before device install)
         run: |
           ./gradlew :app:assembleDebug --no-daemon --console=plain

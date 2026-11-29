@@ -246,7 +246,7 @@ assert 'if(!allApps)for(String app:apps)builder.addAllowedApplication(app)' in a
 assert 'if(resolveOwner(uid))return uid' in app_routing and 'common.same(a)' in app_routing
 assert 'uid==android.os.Process.myUid()' in app_routing
 assert 'NativeAppCategorySuggestions.suggest' in app_routing and 'NativeAppCategorySuggestions.suggest' in ui_activity
-assert 'allApps.isChecked()' in ui_activity and 'draft.getBoolean("allApps",false)' in ui_activity
+assert 'allApps.isChecked()' in ui_activity and 'draft.getBoolean("allApps",!draft.contains("home"))' in ui_activity
 assert 'Port flows ' in app_routing and 'portFlows[selector][role]++' in app_routing
 assert 'InvalidQuicResponse' in protected_dns and 'if(e instanceof InvalidQuicResponse)ok=true' in protected_dns
 assert 'android.permission.QUERY_ALL_PACKAGES' in manifest and 'android.permission.QUERY_ALL_PACKAGES' not in (root / "app/src/main/AndroidManifest.xml").read_text()

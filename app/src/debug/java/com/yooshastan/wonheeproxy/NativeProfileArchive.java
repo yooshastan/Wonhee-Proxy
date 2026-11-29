@@ -15,6 +15,15 @@ final class NativeProfileArchive {
     private static final int SALT=16, NONCE=12, TAG=16, HEADER=MAGIC.length+SALT+NONCE;
     static final int MAX_PACKET=HEADER+MAX_CLEAR+TAG;
     private NativeProfileArchive(){}
+    // Payload schema 1 retains the legacy required A+B shape. Schema 2
+    // explicitly permits missing B, preserving optional saved Home.
+    static int payloadSchema(boolean a,boolean b,boolean home){
+        if(!a)throw new IllegalArgumentException("Exit A required");
+        return b?1:2;
+    }
+    static boolean validPayloadSchema(int schema,boolean a,boolean b,boolean home){
+        return a&&(schema==1&&b||schema==2&&!b);
+    }
     static boolean validPassword(char[] password){return password!=null&&password.length>=MIN_PASSWORD&&password.length<=MAX_PASSWORD;}
     private static Cipher cipher(int mode,char[] password,byte[] header)throws Exception{
         if(!validPassword(password))throw new IllegalArgumentException("Invalid passphrase length");

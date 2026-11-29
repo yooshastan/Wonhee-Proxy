@@ -17,6 +17,14 @@ public final class NativeProfileArchiveTest {
         refused(()->NativeProfileArchive.open(new byte[NativeProfileArchive.MAX_PACKET+1],password));
         refused(()->NativeProfileArchive.seal(new byte[NativeProfileArchive.MAX_CLEAR+1],password));
         refused(()->NativeProfileArchive.seal(clear,"too short".toCharArray()));
+        for(int mask=0;mask<8;mask++){
+            boolean hasA=(mask&1)!=0,hasB=(mask&2)!=0,hasHome=(mask&4)!=0;
+            for(int schema=0;schema<=3;schema++)
+                check(NativeProfileArchive.validPayloadSchema(schema,hasA,hasB,hasHome)==
+                    (hasA&&(schema==1&&hasB||schema==2&&!hasB)));
+            if(hasA)check(NativeProfileArchive.payloadSchema(hasA,hasB,hasHome)==(hasB?1:2));
+            else refused(()->NativeProfileArchive.payloadSchema(hasA,hasB,hasHome));
+        }
         Arrays.fill(password,'\0');System.out.println("Portable archive authentication and bounds passed");
     }
 }

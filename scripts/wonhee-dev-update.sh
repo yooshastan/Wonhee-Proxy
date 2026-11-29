@@ -10,7 +10,15 @@ store="$dir/wonhee-dev.p12"
 pin="$dir/certificate.sha256"
 alias=wonhee-dev
 mode="${1:-}"
-[[ "$mode" =~ ^(init|sign|check|install|install-new)$ ]] || fail "Usage: $0 init | sign CANDIDATE OUT | check SIGNED | install SIGNED | install-new SIGNED"
+[[ "$mode" =~ ^(init|sign|check|install|install-new|check-standard|install-standard|install-new-standard)$ ]] || fail "Usage: $0 init | sign CANDIDATE OUT | check SIGNED | install SIGNED | install-new SIGNED | check-standard SIGNED | install-standard SIGNED | install-new-standard SIGNED"
+standard=false; fresh=false; check_only=false
+case "$mode" in
+    check-standard) standard=true; check_only=true ;;
+    install-standard) standard=true ;;
+    install-new-standard) standard=true; fresh=true ;;
+    check) check_only=true ;;
+    install-new) fresh=true ;;
+esac
 command -v keytool >/dev/null || fail "Java keytool unavailable."
 [[ ! -L "$dir" && ! -L "$store" && ! -L "$pin" ]] || fail "Signing paths must not be symlinks."
 tmp="$(mktemp -d)"
@@ -72,6 +80,7 @@ fi
 [[ "$(fingerprint "$apk")" == "$expected" ]] || fail "Candidate not signed by pinned development key. Use sign first."
 command -v adb >/dev/null || fail "adb unavailable."
 adb_cmd=(adb)
+if $standard && [[ -z "${ANDROID_SERIAL:-}" ]]; then fail "Explicit ANDROID_SERIAL required for stock device."; fi
 if [[ -n "${ANDROID_SERIAL:-}" ]]; then adb_cmd+=(-s "$ANDROID_SERIAL"); else
     mapfile -t devices < <(adb devices | awk 'NR>1 && $2=="device" {print $1}')
     [[ "${#devices[@]}" == 1 ]] || fail "Require one authorized device or ANDROID_SERIAL."
@@ -83,7 +92,7 @@ root(){ shell "su -c '$1'"; }
 inventory(){ shell "pm list packages -U" | awk -v p="package:$pkg" '$1==p {print $2}'; }
 installed_uid="$(inventory)" || fail "Package inventory unavailable."
 old_v=""
-if [[ "$mode" == install-new ]]; then
+if $fresh; then
     [[ -z "$installed_uid" ]] || fail "Package already installed. No migration/uninstall performed."
 else
     [[ "$installed_uid" =~ ^uid:[0-9]+$ ]] || fail "Development package not installed; explicit install-new is required."
@@ -99,6 +108,11 @@ else
     [[ "$old_v" =~ ^[0-9]+$ ]] && (( 10#$new_v > 10#$old_v )) || fail "Strictly increasing versionCode required."
 fi
 audit(){
+    if $standard; then
+        source "$(dirname "$0")/wonhee-stock-preflight.sh"
+        stock_audit
+        return
+    fi
     local a b s fw4 fw6
     [[ "$(root 'id -u')" == 0 ]] || fail "Root inventory unavailable."
     a="$(shell 'settings --user 0 get secure always_on_vpn_app')" || fail "Cannot read Always-on."
@@ -116,18 +130,28 @@ audit(){
     [[ "$(inventory)" == "$installed_uid" ]] || fail "Installed UID changed during preflight."
 }
 audit
-echo "PASS: pinned signer, candidate version $new_v, installed version ${old_v:-none}, UID ${installed_uid:-none}, stopped and firewall clean."
-[[ "$mode" != check ]] || exit 0
+if $standard; then
+    echo "PASS: pinned signer, stock boot indicators, stopped app, no known guard journal. Kernel firewall NOT audited."
+else
+    echo "PASS: pinned signer, candidate version $new_v, installed version ${old_v:-none}, UID ${installed_uid:-none}, stopped and firewall clean."
+fi
+$check_only && exit 0
 [[ -t 0 ]] || fail "Interactive confirmation required."
-read -r -p 'Type INSTALL to proceed (no uninstall/data clearing): ' confirm
-[[ "$confirm" == INSTALL ]] || fail "Cancelled."
+if $standard; then
+    read -r -p 'Confirm device is stock, never rooted and never used Wonhee root protection: type STOCK-INSTALL: ' confirm
+    [[ "$confirm" == STOCK-INSTALL ]] || fail "Cancelled."
+else
+    read -r -p 'Type INSTALL to proceed (no uninstall/data clearing): ' confirm
+    [[ "$confirm" == INSTALL ]] || fail "Cancelled."
+fi
 audit
-if [[ "$mode" == install-new ]]; then "${adb_cmd[@]}" install "$apk" || fail "Install failed; no fallback."
+if $fresh; then "${adb_cmd[@]}" install "$apk" || fail "Install failed; no fallback."
 else "${adb_cmd[@]}" install -r "$apk" || fail "In-place update refused; no uninstall attempted."; fi
 after="$(inventory)" || fail "Cannot verify post-install UID."
 [[ "$after" =~ ^uid:[0-9]+$ ]] || fail "Post-install package UID unavailable."
-[[ "$mode" == install-new || "$after" == "$installed_uid" ]] || fail "Unexpected UID change; do not start VPN."
+[[ "$fresh" == true || "$after" == "$installed_uid" ]] || fail "Unexpected UID change; do not start VPN."
 path="$(shell "pm path $pkg" | sed -n 's/^package://p' | grep '/base.apk$' | head -n 1)"
 "${adb_cmd[@]}" pull "$path" "$tmp/after.apk" >/dev/null || fail "Cannot verify installed output."
 [[ "$(fingerprint "$tmp/after.apk")" == "$expected" && "$(vcode "$(meta "$tmp/after.apk")")" == "$new_v" ]] || fail "Post-install identity mismatch."
-echo "PASS: installed versionCode $new_v, $after; pinned certificate verified. Recheck AFWall and saved configuration before connecting."
+echo "PASS: installed versionCode $new_v, $after; pinned certificate verified. Review saved configuration before connecting."
+if ! $standard; then echo "Recheck AFWall and firewall state before connecting."; fi

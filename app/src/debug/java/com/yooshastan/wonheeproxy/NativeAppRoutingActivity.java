@@ -98,6 +98,7 @@ public final class NativeAppRoutingActivity extends Activity {
         prepareUpdateHome=button(homeTools,"Prepare for update",this::prepareForUpdate);
         button(homeTools,"Back up settings",this::requestSettingsExport);
         button(homeTools,"Restore settings",this::requestSettingsImport);
+        button(homeTools,"Prepare stock Android update",this::prepareStockUpdate);
         button(homeTools,"Export encrypted tunnel profiles",()->requestProfileArchive(true));
         button(homeTools,"Restore encrypted tunnel profiles",()->requestProfileArchive(false));
         button(homeTools,"Export tracker list",this::requestHostsExport);
@@ -654,7 +655,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(archiveBusy)return;
         if(!exporting&&!settingsRestoreAllowed()){new android.app.AlertDialog.Builder(this).setMessage("Stop VPN, disable Android always-on and lockdown, and resolve any retained guard before restoring profiles.").setPositiveButton("OK",null).show();return;}
         new android.app.AlertDialog.Builder(this).setTitle(exporting?"Export encrypted profiles?":"Restore encrypted profiles?")
-            .setMessage(exporting?"Creates a password-encrypted file containing your WireGuard private keys for Exit A, Exit B and optional Home. Use a strong unique passphrase (for example five or more random words). Keep the file and passphrase separately. Lost passphrases cannot be recovered. No plaintext credential file is created.":"Replaces Exit A, Exit B and optional Home with the authenticated archive contents. If the archive has no Home profile, the old Home slot is removed. Other saved profiles remain unchanged. Review routing and resave persistent startup after restore.")
+            .setMessage(exporting?"Creates a password-encrypted file containing your WireGuard private keys for Exit A and any saved Exit B or Home profiles. Use a strong unique passphrase (for example five or more random words). Keep the file and passphrase separately. Lost passphrases cannot be recovered. No plaintext credential file is created.":"Replaces Exit A, Exit B and optional Home with the authenticated archive contents. Any absent Exit B or Home slot is removed from this installation. Export the current profiles first if you need to retain them. Other saved profiles remain unchanged. Review routing and resave persistent startup after restore.")
             .setPositiveButton("Continue",(d,b)->startActivityForResult(new Intent(exporting?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT).setType(exporting?"application/octet-stream":"*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-profiles.wnv"),exporting?EXPORT_PROFILES:IMPORT_PROFILES))
             .setNegativeButton("Cancel",null).show();
     }
@@ -708,7 +709,7 @@ public final class NativeAppRoutingActivity extends Activity {
             finally{Arrays.fill(pass,'\0');if(clear!=null)Arrays.fill(clear,(byte)0);if(packet!=null)Arrays.fill(packet,(byte)0);}
             final boolean ok=success;runOnUiThread(()->{
                 archiveBusy=false;if(isDestroyed()||isFinishing())return;progress.dismiss();refresh();
-                new android.app.AlertDialog.Builder(this).setTitle(ok?"Complete":"Archive operation refused").setMessage(ok?(exporting?"Encrypted profile archive saved. Keep its passphrase safe.":"Profiles restored. Review Home route and resave persistent startup before enabling lockdown."):"Check passphrase, archive integrity, profile compatibility and stopped VPN state. No plaintext backup is produced.").setPositiveButton("OK",null).show();
+                new android.app.AlertDialog.Builder(this).setTitle(ok?"Complete":"Archive operation refused").setMessage(ok?(exporting?"Encrypted profile archive saved. Keep its passphrase safe.":"Profiles restored. Review enabled tunnels, default exit, DNS, Home route and resave persistent startup before enabling lockdown."):"Check passphrase, archive integrity, profile compatibility and stopped VPN state. No plaintext backup is produced.").setPositiveButton("OK",null).show();
             });
         },"WonheeProfileArchive").start();
     }
@@ -781,7 +782,7 @@ public final class NativeAppRoutingActivity extends Activity {
         try{
             String owner=android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_app");
             String lock=android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_lockdown");
-            return owner==null&&"0".equals(lock);
+            return owner==null&&(lock==null||"0".equals(lock));
         }catch(RuntimeException e){return false;}
     }
     private void chooseEverydayVpn(){
@@ -792,6 +793,23 @@ public final class NativeAppRoutingActivity extends Activity {
             .setMessage("This selects VPN-only mode and disables the recovery monitor. Unlike persistent protection, there is no root firewall or Android lockdown; traffic may use ordinary networking if VPN stops. Tunnel profiles, routing, DNS and the saved strict startup configuration are kept.")
             .setPositiveButton("Select VPN only",(d,b)->{NativeRecoveryMonitor.disable(this);protectionMode.setSelection(PROTECT_OFF);save();updateLive();showPage(0);})
             .setNegativeButton("Cancel",null).show();
+    }
+    private void prepareStockUpdate(){
+        if(rootRecoveryBusy)return;
+        new android.app.AlertDialog.Builder(this).setTitle("Prepare stock Android update")
+            .setMessage("Only for a stock, locked-bootloader device that has never used Wonhee root protection. Disable Android Always-on and Block connections without VPN, then stop the connection. This only checks app state; it cannot inspect kernel firewall rules. The workstation installer separately checks stock boot properties, package identity and guard journal. On rooted or previously rooted devices use the existing Prepare for update instead.")
+            .setPositiveButton("Stop and check",(d,b)->{
+                if(rootGuardSelected()||NativeEgressGuard.pending(this)){notice.setText("Stock update refused · use Enhanced update preparation");return;}
+                if(!updateSwitchesOff()){startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS));return;}
+                NativeRecoveryMonitor.disable(this);
+                if(NativeAppRoutingService.running()){
+                    startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP));
+                    notice.setText("Stop requested · repeat stock update preparation once disconnected");
+                    return;
+                }
+                notice.setText("Stock app-state check complete · protection off; kernel firewall not audited. Use stock workstation installer.");
+                showPage(0);
+            }).setNegativeButton("Cancel",null).show();
     }
     private void prepareForUpdate(){
         if(rootRecoveryBusy)return;
