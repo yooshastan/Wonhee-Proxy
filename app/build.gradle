@@ -57,8 +57,8 @@ android {
 androidComponents {
     onVariants(selector().withBuildType('debug')) { variant ->
         variant.outputs.forEach { output ->
-            output.versionCode.set(186)
-            output.versionName.set('0.29.5-lockdown-boot-recovery')
+            output.versionCode.set(187)
+            output.versionName.set('0.29.6-lockdown-capture-first')
         }
     }
 }

@@ -177,34 +177,18 @@ public final class NativeAppRoutingService extends VpnService {
         boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action)||BOOT_RECOVERY.equals(action);
         if(!START.equals(action)&&!systemStart){if(!started.get())stopSelf();return START_NOT_STICKY;}
         if(!started.compareAndSet(false,true))return persistentSession?START_STICKY:START_NOT_STICKY;
-        persistentSession=lockdownActive();
+        persistentSession=systemStart||lockdownActive();
         automaticStart=systemStart;
         if(automaticStart){
             String source=BOOT_RECOVERY.equals(action)?"BOOT_COMPLETED":action==null?"sticky restart":"Android VPN start";
-            NativeBootAudit.record(this,"automatic",source+" · service entry · lockdown="+persistentSession);
+            NativeBootAudit.record(this,"automatic",source+" · service entry · lockdown="+lockdownActive());
         }
         serviceRunning=true;
         Notification n=notification();
         if(Build.VERSION.SDK_INT>=34)startForeground(8402,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(8402,n);
-        report(systemStart?"STARTING — checking Android lockdown before automatic restoration":persistentSession?"STARTING — Android lockdown requested; restoring saved strict configuration":"STARTING — apps are not captured until VPN establishment");
+        report(systemStart?"STARTING — restoring strict configuration for held VPN capture":persistentSession?"STARTING — Android lockdown requested; restoring saved strict configuration":"STARTING — apps are not captured until VPN establishment");
         worker=new Thread(()->{
             Intent chosen=intent;
-            if(automaticStart){
-                // Boot/unlock delivery can precede Android restoring the VPN
-                // settings. Wait only with a saved opt-in; never connect until
-                // the actual VpnService flags confirm both OS protections.
-                long until=SystemClock.elapsedRealtime()+20000;
-                try{
-                    while(!stopping&&!lockdownActive()&&NativeLockdownSnapshot.present(this)&&SystemClock.elapsedRealtime()<until)
-                        Thread.sleep(500);
-                    if(stopping)throw new InterruptedException();
-                    persistentSession=lockdownActive();
-                    if(!persistentSession)throw new IllegalStateException();
-                }catch(Exception failure){
-                    if(!stopping)report("NOT STARTED — automatic launch refused; Android Always-on and lockdown not confirmed");
-                    serviceRunning=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
-                }
-            }
             if(persistentSession){
                 try{chosen=NativeLockdownSnapshot.restore(this);}
                 catch(Exception|LinkageError failure){
@@ -234,7 +218,7 @@ public final class NativeAppRoutingService extends VpnService {
     private Network initialNetwork(){
         if(!noVpn())return null;
         Network normal=preferredNetwork();
-        if(normal!=null||!persistentSession||!lockdownActive())return normal;
+        if(normal!=null||!persistentSession)return normal;
         return pickNetwork(true,false);
     }
     private boolean ownNetwork(){return vpnNetwork()!=null;}
@@ -242,7 +226,7 @@ public final class NativeAppRoutingService extends VpnService {
     // Duplicate the descriptor; binding/closing the duplicate does not close the native socket.
     @Override public boolean protect(int fd){
         Network n=underlay;
-        if(stopping||!physical(n)||!super.protect(fd))return false;
+        if(stopping||(persistentSession&&!startupCaptureIntact())||!physical(n)||!super.protect(fd))return false;
         try(ParcelFileDescriptor copy=ParcelFileDescriptor.fromFd(fd)){
             n.bindSocket(copy.getFileDescriptor());
             return n.equals(underlay)&&physical(n)&&!stopping;
@@ -282,7 +266,7 @@ public final class NativeAppRoutingService extends VpnService {
         underlayCooldown.entrySet().removeIf(e->e.getValue()<=now);
         Map<Long,Integer> candidates=new HashMap<>();
         Map<Long,Network> networks=new HashMap<>();
-        for(Network n:cm().getAllNetworks())if(usable(n)||(allowUnvalidated&&(sessionUsable(n)||(persistentSession&&lockdownActive()&&eligibleLink(n))))){
+        for(Network n:cm().getAllNetworks())if(usable(n)||(allowUnvalidated&&(sessionUsable(n)||(persistentSession&&eligibleLink(n))))){
             NetworkCapabilities c=cm().getNetworkCapabilities(n);if(c==null)continue;
             long key=id(n);
             if(honorCooldown&&!NativeUnderlayPolicy.trialAllowed(now,underlayCooldown.getOrDefault(key,0L)))continue;
@@ -577,10 +561,26 @@ public final class NativeAppRoutingService extends VpnService {
         }
         return null;
     }
+    private ParcelFileDescriptor establishCapture(boolean home,String homeCidr,String[] apps)throws Exception{
+            Builder builder=new Builder().setSession(allApps?"Wonhee all-app preview":"Wonhee selected apps").setMtu(1280).setBlocking(false)
+                .addAddress("10.253.0.1",32).addRoute("0.0.0.0",0)
+                .addAddress("fd00:776f:6e68:6565::1",128).addRoute("::",0)
+                .addDnsServer("1.1.1.1").setUnderlyingNetworks(new Network[]{underlay});
+            // Capture the service UID as well for VPN Network visibility; no
+            // ordinary service-owned flows are admitted by the UID ledger.
+            if(!allApps)builder.addAllowedApplication(getPackageName());
+            if(home){String[] parts=homeCidr.split("/",-1);builder.addRoute(parts[0],Integer.parseInt(parts[1]));}
+            if(!allApps)for(String app:apps)builder.addAllowedApplication(app);
+            ParcelFileDescriptor fd=builder.establish();if(fd==null)throw new IllegalStateException();return fd;
+
+    }
+    private boolean startupCaptureIntact(){
+        return persistentSession?captureIntact()&&lockdownActive():noVpn();
+    }
     private void run(Intent intent){
         String stage="preflight";boolean captured=false;
         try{
-            if(persistentSession&&(!lockdownActive()||!NativeLockdownSnapshot.strict(intent)))throw new NativePeerProfiles.Rejected("LOCKDOWN_CONFIG_REQUIRED");
+            if(persistentSession&&!NativeLockdownSnapshot.strict(intent))throw new NativePeerProfiles.Rejected("LOCKDOWN_CONFIG_REQUIRED");
             if(NativeEgressGuard.pending(this)&&!persistentSession)throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
             boolean rootGuard=intent.getBooleanExtra("rootEgressGuard",false);
             boolean validationCompat=intent.getBooleanExtra("validationCompat",false);
@@ -599,11 +599,10 @@ public final class NativeAppRoutingService extends VpnService {
             underlay=initialNetwork();
             if(persistentSession){
                 long waitUntil=SystemClock.elapsedRealtime()+60000;
-                while(underlay==null&&!stopping&&lockdownActive()&&noVpn()&&SystemClock.elapsedRealtime()<waitUntil){
+                while(underlay==null&&!stopping&&noVpn()&&SystemClock.elapsedRealtime()<waitUntil){
                     Thread.sleep(500);underlay=initialNetwork();
                 }
                 if(stopping)return;
-                if(!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
             }
             if(underlay==null){stage=noVpn()?"preflight/NO_ELIGIBLE_PHYSICAL_NETWORK (check connectivity or firewall)":"preflight/EXISTING_VPN_ACTIVE";throw new IllegalStateException();}
             boolean home=intent.getBooleanExtra("home",false);
@@ -646,19 +645,37 @@ public final class NativeAppRoutingService extends VpnService {
                 owners.put(uid,assignment);
             }
             Log.i(TAG,"PREFLIGHT — "+(allApps?"all-app capture; explicit rules=":"selected-app capture; packages=")+apps.length+"; validated UID groups="+owners.size()+"; bootstrap="+intent.getIntExtra("bootstrapOption",0));
+            if(persistentSession){
+                // Android 16 checks running VPN ownership before answering the
+                // public Always-on/lockdown queries. Establish full capture
+                // with NO forwarding, then prove both flags before any socket,
+                // bootstrap DNS, or root journal cleanup.
+                stage="lockdown-held-capture";
+                if(stopping||!noVpn()||VpnService.prepare(this)!=null)throw new NativePeerProfiles.Rejected("LOCKDOWN_CAPTURE_REFUSED");
+                tun=establishCapture(home,homeCidr,apps);captured=true;
+                report("STARTING — all-app capture held; verifying Android lockdown");
+                long until=SystemClock.elapsedRealtime()+20000;
+                while(!stopping&&!startupCaptureIntact()&&SystemClock.elapsedRealtime()<until){
+                    discardCaptured();Thread.sleep(100);
+                }
+                if(stopping)return;
+                if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE");
+                Log.i(TAG,"LOCKDOWN — held capture established; Always-on and lockdown confirmed");
+            }
             if(persistentSession&&NativeEgressGuard.pending(this)){
                 stage="lockdown-owned-guard-reconcile";
-                if(!lockdownActive()||!noVpn()||stopping)throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
+                if(!startupCaptureIntact()||stopping)throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
                 NativeEgressGuard.reconcileUnderLockdown(this);
             }
             stage="bootstrap";
+            if(persistentSession&&!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
             String[] addresses=new String[3],configs=null;
             NativeEndpointBootstrap resolver=new NativeEndpointBootstrap(this,underlay,intent.getIntExtra("bootstrapOption",0));bootstrap=resolver;
             try{
                 configs=NativePeerProfiles.prepare(this,home,intent.getStringArrayExtra("overrides"),addresses,resolver,false);
                 if(home)NativePeerProfiles.requireHomeRoute(configs[2],homeCidr);
                 report(resolver.summary());
-                if(stopping||!dnsOff()||!startupLinkUsable(underlay)||!noVpn()||(persistentSession&&!lockdownActive()))throw new IllegalStateException();
+                if(stopping||!dnsOff()||!startupLinkUsable(underlay)||!startupCaptureIntact())throw new IllegalStateException();
                 // Immutable session snapshot: recovery cannot silently load a newly
                 // imported profile or change a resolved endpoint. No disk persistence.
                 sessionConfigs=configs.clone();sessionAddresses=addresses.clone();
@@ -671,8 +688,9 @@ public final class NativeAppRoutingService extends VpnService {
                 if(!dnsOff())throw new NativePeerProfiles.Rejected("PRIVATE_DNS_CHANGED");
                 if(!startupLinkUsable(underlay))throw new NativePeerProfiles.Rejected("UNDERLAY_NOT_VALIDATED");
                 if(persistentSession&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
-                if(!noVpn())throw new NativePeerProfiles.Rejected("OTHER_VPN_PRESENT");
+                if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("VPN_CAPTURE_OR_LOCKDOWN_CHANGED");
                 if(!protectedSockets())throw new NativePeerProfiles.Rejected("PEER_SOCKET_PROTECTION_FAILED");
+                if(captured)discardCaptured();
                 if(ready())break;
                 if(SystemClock.elapsedRealtime()>=deadline){
                     if(internetReady())break; // Home stays captured and denied until verified.
@@ -692,16 +710,7 @@ public final class NativeAppRoutingService extends VpnService {
             }
             stage="establish";
             if(persistentSession&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
-            Builder builder=new Builder().setSession(allApps?"Wonhee all-app preview":"Wonhee selected apps").setMtu(1280).setBlocking(false)
-                .addAddress("10.253.0.1",32).addRoute("0.0.0.0",0)
-                .addAddress("fd00:776f:6e68:6565::1",128).addRoute("::",0)
-                .addDnsServer("1.1.1.1").setUnderlyingNetworks(new Network[]{underlay});
-            // Capture the service UID as well for VPN Network visibility; no
-            // ordinary service-owned flows are admitted by the UID ledger.
-            if(!allApps)builder.addAllowedApplication(getPackageName());
-            if(home){String[] parts=homeCidr.split("/",-1);builder.addRoute(parts[0],Integer.parseInt(parts[1]));}
-            if(!allApps)for(String app:apps)builder.addAllowedApplication(app);
-            tun=builder.establish();if(tun==null)throw new IllegalStateException();captured=true;
+            if(!captured){tun=establishCapture(home,homeCidr,apps);captured=true;}
             stage="vpn-visible";
             long visibleUntil=SystemClock.elapsedRealtime()+8000;
             while(!stopping&&!ownNetwork()){if(SystemClock.elapsedRealtime()>visibleUntil)throw new IllegalStateException();Thread.sleep(50);}
@@ -1049,7 +1058,7 @@ public final class NativeAppRoutingService extends VpnService {
             .putInt("dnsActiveStrategy",dnsStrategy).putInt("dnsActiveProvider",dnsProvider).putInt("dnsActiveMode",dnsMode).putInt("dnsActiveRole",dnsRole).putInt("dnsActiveAlternate",dnsAlternate)
             .putBoolean("androidLockdown",lockdownActive()).putBoolean("persistentSession",persistentSession).putString("egressGuardStatus",egressStatus()).putString("validationStatus",validationStatus()).putString("peerEvidence",peerEvidence).putString("peerDetails",state.equals("ACTIVE")?peerDetails(now):"Not active").putString("trialStatus",trialStatus).putLong("validationLosses",validationLosses).putString("underlay",physicalLabel(underlay)).putString("networkPreference",NativeUnderlayPolicy.LABELS[networkPreference])
             .putLong("isolationUntil",isolationUntil).putInt("isolationRole",isolationRole).putLong("networkMigrations",networkMigrations).putLong("lastRecoveryMs",lastRecoveryMs).putString("lastRecoveryReason",lastRecoveryReason).apply();
-        notificationLine=state.equals("ACTIVE")?(homeUnavailable()?"Home blocked · ":"")+"↓ "+NativeRoutingMetrics.rate(downRate)+"  ↑ "+NativeRoutingMetrics.rate(upRate)+"  ·  blocked "+blocked:state.equals("BLOCKED")?(lockdownActive()?"Traffic blocked · Android lockdown configured":"Traffic blocked · Stop to release"):state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"VPN capture lost · protection unconfirmed":state.equals("STARTING")?(persistentSession?"Connecting · Android lockdown configured":"Connecting · apps not yet protected"):state;
+        notificationLine=state.equals("ACTIVE")?(homeUnavailable()?"Home blocked · ":"")+"↓ "+NativeRoutingMetrics.rate(downRate)+"  ↑ "+NativeRoutingMetrics.rate(upRate)+"  ·  blocked "+blocked:state.equals("BLOCKED")?(lockdownActive()?"Traffic blocked · Android lockdown configured":"Traffic blocked · Stop to release"):state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"VPN capture lost · protection unconfirmed":state.equals("STARTING")?(persistentSession?"Connecting · lockdown verification pending":"Connecting · apps not yet protected"):state;
         if(state.equals("ACTIVE")||state.equals("BLOCKED")||state.equals("RECOVERING")||state.equals("CAPTURE_LOST")||state.equals("STARTING")){
             NotificationManager manager=getSystemService(NotificationManager.class);
             if(manager!=null)try{manager.notify(8402,notification());}catch(SecurityException ignored){}

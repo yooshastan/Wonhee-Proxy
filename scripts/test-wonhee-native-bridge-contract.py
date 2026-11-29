@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(186)' in gradle
+assert 'versionCode.set(187)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.29.5-lockdown-boot-recovery')" in gradle
+assert "versionName.set('0.29.6-lockdown-capture-first')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -289,7 +289,7 @@ egress = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuar
 egress_plan = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardPlan.java").read_text()
 egress_runtime = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardRuntime.java").read_text()
 assert 'getBooleanExtra("rootEgressGuard",false)' in app_routing
-assert app_routing.index('tun=builder.establish()') < app_routing.index('egressGuard.install(') < app_routing.index('stage="dns-relay";')
+assert app_routing.index('if(!captured){tun=establishCapture(') < app_routing.index('egressGuard.install(') < app_routing.index('stage="dns-relay";')
 assert 'egressGuard.failed()' in app_routing and 'egressGuard.retain()' in app_routing and 'egressGuard.remove()' in app_routing
 assert 'EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE' in app_routing
 assert 'rootEgressGuard' in ui_activity and 'Recover owned root guard (offline)' in ui_activity
@@ -367,7 +367,7 @@ assert 'udpWorker6,tcpWorker6' in validation_bridge
 assert 'validationRoot=1' in egress_plan and 'rootOnly||dual' in egress_plan
 assert 'static boolean validationDualAvailable' in egress and 'VALIDATION_IPV4_NAT_UNAVAILABLE' in egress
 assert 'validationDual=NativeEgressGuard.validationDualAvailable(this)' in app_routing
-assert app_routing.index('validationBridge=new NativeValidationDnsBridge(validationDual)') < app_routing.index('tun=builder.establish()')
+assert app_routing.index('validationBridge=new NativeValidationDnsBridge(validationDual)') < app_routing.index('if(!captured){tun=establishCapture(')
 assert 'report(stats(blockedReason))' in app_routing
 assert 'if(udp6!=null)udp6.close()' in validation_bridge
 
@@ -411,7 +411,7 @@ assert 'evidence.append("unverified")' in app_routing
 assert 'evidence.append("verified (")' in app_routing
 assert 'peerEvidence=evidence.toString()' in app_routing
 assert '"PEER_HANDSHAKE_TIMEOUT".equals(why)?"; peers: "+peerEvidence' in app_routing
-assert app_routing.index('if(ready())break;', app_routing.index('stage="handshakes";')) < app_routing.index('tun=builder.establish()')
+assert app_routing.index('if(ready())break;', app_routing.index('stage="handshakes";')) < app_routing.index('if(!captured){tun=establishCapture(')
 assert 'return missing==null;' in app_routing
 assert 'Overrides apply only to hostname profiles' in ui_activity
 assert 'state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")' in ui_activity
@@ -491,5 +491,14 @@ boot = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLockdownBoot
 assert 'android:name=".NativeLockdownBootReceiver" android:exported="false"' in manifest
 assert 'Intent.ACTION_BOOT_COMPLETED.equals' in boot and 'isUserUnlocked()' in boot
 assert 'NativeLockdownSnapshot.present(context)' in boot and 'NativeAppRoutingService.BOOT_RECOVERY' in boot
-assert 'BOOT_RECOVERY.equals(action)' in app_routing and 'if(!persistentSession)throw new IllegalStateException()' in app_routing
+assert 'BOOT_RECOVERY.equals(action)' in app_routing and 'LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE' in app_routing
 assert 'NativeBootAudit.record(this,"outcome"' in app_routing and 'NativeBootAudit.summary(this)' in ui_activity
+
+# Android 16's VPN owner query requires a running interface. Persistent startup
+# holds full capture first, then validates both flags before bootstrap or cleanup.
+assert 'persistentSession=systemStart||lockdownActive()' in app_routing
+assert app_routing.index('stage="lockdown-held-capture"') < app_routing.index('if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE")') < app_routing.index('NativeEgressGuard.reconcileUnderLockdown(this)') < app_routing.index('stage="bootstrap";')
+assert 'return persistentSession?captureIntact()&&lockdownActive():noVpn();' in app_routing
+assert 'if(captured)discardCaptured();' in app_routing
+assert 'persistentSession&&!startupCaptureIntact()' in app_routing
+assert 'Retry saved lockdown connection' in ui_activity
