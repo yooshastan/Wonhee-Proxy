@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(195)' in gradle
+assert 'versionCode.set(196)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.31.1-wifi-evidence')" in gradle
+assert "versionName.set('0.32.0-batch-h')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -567,3 +567,12 @@ assert '.putBoolean("wifiValidationMismatch",wifiValidationMismatch)' in app_rou
 assert 'active&&prefs.getBoolean("wifiValidationMismatch",false)' in ui_activity
 assert 'live&&"ACTIVE".equals(state)&&p.getBoolean("wifiValidationMismatch",false)' in ui_activity
 assert 'strictIp&&(!rootGuard||validationCompat||intent.getBooleanExtra("rootLocalDiscovery",false))' in app_routing
+
+# Batch H consolidated presentation and explicit draft-only migration.
+assert 'private LinearLayout fold(' in ui_activity and 'child.setVisibility(View.GONE)' in ui_activity
+assert 'bulkAssign(filter.getText().toString())' in ui_activity and 'Apply to "+matching.size()+" apps?' in ui_activity
+assert 'put("schema",2).put("settings",values)' in ui_activity
+assert 'private boolean settingsRestoreAllowed()' in ui_activity and 'if(!settingsRestoreAllowed()||!e.commit())' in ui_activity
+assert 'if(settingsKey(entry.getKey()))' in ui_activity and 'return routingKey(k)||Arrays.asList(SETTINGS_BOOL).contains(k)||Arrays.asList(SETTINGS_INT).contains(k)' in ui_activity
+assert 'NativePeerProfiles.requireSavedHomeRoute(this,cidr);e.putString(CONFIRMED_HOME,cidr)' in ui_activity
+assert 'healthReport()));' in ui_activity

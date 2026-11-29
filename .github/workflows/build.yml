@@ -34,7 +34,7 @@ jobs:
         run: python3 scripts/test-wonhee-home-entrypoints.py
       - name: Verify App Routing draft privacy and safety contract
         run: python3 scripts/test-wonhee-app-routing.py
-      - name: Verify debug-only 0.31.1 RootLab APK and read-only readiness screen
+      - name: Verify debug-only 0.32.0 RootLab APK and read-only readiness screen
         run: python3 scripts/test-wonhee-rootlab-preview.py
       - name: Verify secure endpoint DNS wire codec
         run: |
@@ -458,7 +458,7 @@ jobs:
           apk="app/build/outputs/apk/debug/app-debug.apk"
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
           badging="$("$aapt" dump badging "$apk")"
-          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy.rootlab01562triple1native160' versionCode='195' versionName='0.31.1-wifi-evidence'"
+          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy.rootlab01562triple1native160' versionCode='196' versionName='0.32.0-batch-h'"
           launchers="$(printf '%s\n' "$badging" | grep '^launchable-activity:')"
           test "$(printf '%s\n' "$launchers" | wc -l)" -eq 1
           printf '%s\n' "$launchers" | grep -F "name='com.yooshastan.wonheeproxy.NativeAppRoutingActivity'"
@@ -467,7 +467,7 @@ jobs:
           echo "Debug candidate has a disposable CI certificate. Locally re-sign with scripts/wonhee-dev-update.sh before installing." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: wonhee-0.31.1-wifi-evidence-apk
+          name: wonhee-0.32.0-batch-h-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
