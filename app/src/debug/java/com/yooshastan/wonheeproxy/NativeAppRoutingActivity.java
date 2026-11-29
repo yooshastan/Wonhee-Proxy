@@ -64,7 +64,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.32.0",12);
+        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.33.0",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
@@ -110,7 +110,7 @@ public final class NativeAppRoutingActivity extends Activity {
         root=pages[1];
         label(root,"Tunnels",23);
         label(root,"Your encrypted WireGuard profiles",16);
-        label(root,"Choose one Internet exit in Standard, or two Internet exits with optional Home for authorized private destinations.",14);
+        label(root,"Start with Exit A alone in Standard, or enable two exits and optional Home for authorized private destinations. Enhanced requires two exits in this preview.",14);
         profiles=label(root,"",14);
         for(int i=0;i<3;i++){
             final int slot=i;
@@ -141,19 +141,19 @@ public final class NativeAppRoutingActivity extends Activity {
         root=pages[3];
         label(root,"Protection",23);
         label(root,"Persistent protection",18);
-        guidedStatus=label(root,"Set up strict startup and recovery in one step.",14);
+        guidedStatus=label(root,"Set up Android lockdown and recovery for your chosen protection mode.",14);
         guidedProtectionButton=button(root,"Set up persistent protection",this::guidePersistentProtection);
-        everydayButton=button(root,"Use Everyday VPN (no root guard)",this::chooseEverydayVpn);
+        everydayButton=button(root,"Use Standard Mode (no root guard)",this::chooseEverydayVpn);
         prepareUpdateProtection=button(root,"Prepare for update",this::prepareForUpdate);
         button(root,"Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
         button(root,"Retry persistent connection",this::retryPersistentConnection);
         LinearLayout protectionRoot=root;
         root=fold(protectionRoot,"Protection modes & firewall");
         label(root,"Advanced protection and diagnostics",18);
-        label(root,"Local UDP and TCP DNS use the selected authenticated encrypted transport and DNS routing strategy. DoT and QUIC reuse authenticated connections. No transport fallback. Application-owned DoH is not intercepted. Captured IPv6 is blocked. The default guard is in-process only; the optional root trial below covers additional physical egress.",14);
+        label(root,"Local UDP and TCP DNS use the selected authenticated encrypted transport and DNS routing strategy. DoT and QUIC reuse authenticated connections. No transport fallback. Application-owned DoH is not intercepted. Captured IPv6 is blocked. Standard uses the Android VPN; enable Android Always-on and Block connections without VPN for persistent protection. Enhanced adds optional root enforcement.",14);
         autoRecovery=new CheckBox(this);autoRecovery.setText("Recover tunnels automatically while VPN remains established");autoRecovery.setChecked(draft.getBoolean("autoRecovery",true));root.addView(autoRecovery);
         label(root,"Recovery keeps selected apps inside the existing TUN. It uses the current session's endpoints and stops after five attempts. No protection guarantee if Android revokes or kills VPN.",13);
-        label(root,"Protection mode · experimental",18);
+        label(root,"Operating mode · Standard or Enhanced",18);
         // Preserve the existing draft and service intent keys. Strict wins if
         // a legacy draft had conflicting selections; never auto-start VPN.
         int previousMode=draft.getBoolean("strictIpGuard",false)?PROTECT_STRICT:
@@ -856,7 +856,7 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean live=NativeAppRoutingService.running()&&age>=0&&age<=8000;
         String state=p.getString("state","IDLE");
         if(!NativeGuardLifecycle.liveState(state)&&!"STOPPED".equals(state)&&!"FAILED".equals(state)&&!"IDLE".equals(state))state="UNKNOWN";
-        StringBuilder out=new StringBuilder("Wonhee VPN 0.32.0 · local health report\n").append(new java.util.Date())
+        StringBuilder out=new StringBuilder("Wonhee VPN 0.33.0 · local health report\n").append(new java.util.Date())
             .append("\nAndroid SDK: ").append(android.os.Build.VERSION.SDK_INT)
             .append("\nUID: ").append(android.os.Process.myUid())
             .append("\nService running: ").append(NativeAppRoutingService.running())
