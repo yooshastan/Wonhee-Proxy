@@ -209,6 +209,25 @@ final class SecureTunnelProfileStore {
         write(profiles);
     }
 
+    // Replace an explicit set in one encrypted commit; never clear unrelated profiles.
+    synchronized void replaceNamedProfiles(List<String> names,List<Profile> replacements) throws Exception {
+        if(names==null||replacements==null||names.size()!=replacements.size())throw new IllegalArgumentException();
+        List<Profile> profiles=load(); // Do not overwrite if existing data cannot be authenticated.
+        int selected=preferredIndex(profiles.size());String priorName=selected<0?null:profiles.get(selected).name;
+        java.util.Set<String> unique=new java.util.HashSet<>();
+        for(int i=0;i<names.size();i++){
+            String name=names.get(i);Profile replacement=replacements.get(i);
+            if(name==null||name.isEmpty()||!unique.add(name.toLowerCase(java.util.Locale.ROOT))||(replacement!=null&&!name.equals(replacement.name)))throw new IllegalArgumentException();
+            int at=-1;for(int j=0;j<profiles.size();j++)if(profiles.get(j).name.equalsIgnoreCase(name)){at=j;break;}
+            if(at>=0){if(replacement==null)profiles.remove(at);else profiles.set(at,replacement);}
+            else if(replacement!=null)profiles.add(replacement);
+        }
+        if(profiles.size()>MAX_PROFILES)throw new IllegalArgumentException();
+        int next=profiles.isEmpty()?-1:0;
+        for(int i=0;i<profiles.size();i++)if(profiles.get(i).name.equalsIgnoreCase(priorName)){next=i;break;}
+        write(profiles,next);
+    }
+
     synchronized void delete(String name) throws Exception {
         List<Profile> profiles = load();
         int removed = -1;
@@ -228,7 +247,9 @@ final class SecureTunnelProfileStore {
         rememberSelectedIndex(nextSelection);
     }
 
-    private void write(List<Profile> profiles) throws Exception {
+    private void write(List<Profile> profiles) throws Exception {write(profiles,null);}
+
+    private void write(List<Profile> profiles,Integer selected) throws Exception {
         JSONObject document = new JSONObject();
         document.put("version", 1);
         JSONArray items = new JSONArray();
@@ -247,7 +268,9 @@ final class SecureTunnelProfileStore {
             output[0] = 1;
             System.arraycopy(iv, 0, output, 1, IV_BYTES);
             System.arraycopy(sealed, 0, output, 1 + IV_BYTES, sealed.length);
-            if (!prefs.edit().putString(FIELD, Base64.encodeToString(output, Base64.NO_WRAP)).commit()) {
+            SharedPreferences.Editor edit=prefs.edit().putString(FIELD,Base64.encodeToString(output,Base64.NO_WRAP));
+            if(selected!=null){if(selected<0)edit.remove(SELECTED_INDEX);else edit.putInt(SELECTED_INDEX,selected);}
+            if (!edit.commit()) {
                 throw new IllegalStateException("Encrypted VPN profiles were not saved.");
             }
             Arrays.fill(sealed, (byte) 0);

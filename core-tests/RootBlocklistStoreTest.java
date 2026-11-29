@@ -30,6 +30,10 @@ public final class RootBlocklistStoreTest {
                     RootBlocklistStore.importFrom(dir.toFile(), input(hosts));
             check(first.domains.size() == 3, "deduplicate hosts and plain domains");
             check(first.sha256.length() == 64, "SHA-256");
+            java.io.ByteArrayOutputStream exported=new java.io.ByteArrayOutputStream();
+            check(RootBlocklistStore.exportTo(dir.toFile(),exported).sha256.equals(first.sha256),"export snapshot checksum");
+            RootBlocklistStore.Snapshot roundtrip=RootBlocklistStore.parse(new ByteArrayInputStream(exported.toByteArray()));
+            check(roundtrip.sha256.equals(first.sha256)&&roundtrip.domains.equals(first.domains),"portable canonical list round trip");
             check(RootBlocklistStore.current(dir.toFile()).domains.size() == 3,
                     "read committed snapshot");
             RootTrackerPolicy.Config filter = RootTrackerPolicy.compileWithManaged(
@@ -63,6 +67,8 @@ public final class RootBlocklistStoreTest {
             check(restored.sha256.equals(first.sha256), "restored previous snapshot");
             RootBlocklistStore.clear(dir.toFile());
             check(RootBlocklistStore.current(dir.toFile()) == null, "cleared current");
+            try{RootBlocklistStore.exportTo(dir.toFile(),new java.io.ByteArrayOutputStream());throw new AssertionError("export accepted without snapshot");}
+            catch(IOException expected){}
             check(RootBlocklistStore.previous(dir.toFile()) != null,
                     "backup preserved after clearing current");
 

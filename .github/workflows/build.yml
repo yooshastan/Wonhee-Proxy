@@ -34,7 +34,7 @@ jobs:
         run: python3 scripts/test-wonhee-home-entrypoints.py
       - name: Verify App Routing draft privacy and safety contract
         run: python3 scripts/test-wonhee-app-routing.py
-      - name: Verify debug-only 0.31.0 RootLab APK and read-only readiness screen
+      - name: Verify debug-only 0.32.0 RootLab APK and read-only readiness screen
         run: python3 scripts/test-wonhee-rootlab-preview.py
       - name: Verify secure endpoint DNS wire codec
         run: |
@@ -42,6 +42,16 @@ jobs:
           javac -d /tmp/wonhee-dns-codec app/src/debug/java/com/yooshastan/wonheeproxy/NativeEndpointDnsMessage.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeBootstrapHttp.java core-tests/NativeEndpointDnsMessageTest.java core-tests/NativeBootstrapHttpTest.java
           java -cp /tmp/wonhee-dns-codec com.yooshastan.wonheeproxy.NativeEndpointDnsMessageTest
           java -cp /tmp/wonhee-dns-codec com.yooshastan.wonheeproxy.NativeBootstrapHttpTest
+      - name: Verify protected web health framing and exact socket policy
+        run: |
+          mkdir -p /tmp/wonhee-web-probe
+          javac -d /tmp/wonhee-web-probe app/src/debug/java/com/yooshastan/wonheeproxy/NativeProtectedWebProbe.java core-tests/NativeProtectedWebProbeTest.java
+          java -cp /tmp/wonhee-web-probe com.yooshastan.wonheeproxy.NativeProtectedWebProbeTest
+      - name: Verify portable encrypted profile archive authentication
+        run: |
+          mkdir -p /tmp/wonhee-profile-archive
+          javac -d /tmp/wonhee-profile-archive app/src/debug/java/com/yooshastan/wonheeproxy/NativeProfileArchive.java core-tests/NativeProfileArchiveTest.java
+          java -cp /tmp/wonhee-profile-archive com.yooshastan.wonheeproxy.NativeProfileArchiveTest
       - name: Verify bounded sustained transfer framing
         run: |
           mkdir -p /tmp/wonhee-transfer
@@ -458,7 +468,7 @@ jobs:
           apk="app/build/outputs/apk/debug/app-debug.apk"
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
           badging="$("$aapt" dump badging "$apk")"
-          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy.rootlab01562triple1native160' versionCode='194' versionName='0.31.0-maintenance'"
+          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy.rootlab01562triple1native160' versionCode='196' versionName='0.32.0-batch-h'"
           launchers="$(printf '%s\n' "$badging" | grep '^launchable-activity:')"
           test "$(printf '%s\n' "$launchers" | wc -l)" -eq 1
           printf '%s\n' "$launchers" | grep -F "name='com.yooshastan.wonheeproxy.NativeAppRoutingActivity'"
@@ -467,7 +477,7 @@ jobs:
           echo "Debug candidate has a disposable CI certificate. Locally re-sign with scripts/wonhee-dev-update.sh before installing." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: wonhee-0.31.0-maintenance-apk
+          name: wonhee-0.32.0-batch-h-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

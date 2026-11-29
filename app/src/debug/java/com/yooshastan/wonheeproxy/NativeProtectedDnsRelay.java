@@ -38,6 +38,67 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
     private final ExecutorService functionalWorker=Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicBoolean functionalRunning=new java.util.concurrent.atomic.AtomicBoolean();
     private volatile String functionalStatus="Not tested";
+    private final java.util.concurrent.atomic.AtomicBoolean webRunning=new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile String webStatus="Not tested";
+    private volatile long webCompleted;
+    private long webRequested=-NativeProtectedWebProbe.MIN_INTERVAL_MS;
+    private long webEpoch;
+    private static final class WebSocket {
+        final Socket socket;final int ip,port;
+        WebSocket(Socket socket,int ip){this.socket=socket;this.ip=ip;this.port=socket.getLocalPort();}
+    }
+    private volatile WebSocket webSocket;
+    private boolean webOwns(NativeAppRoutingPolicy.Key key){
+        WebSocket w=webSocket;
+        return !closed&&w!=null&&!w.socket.isClosed()&&NativeProtectedWebProbe.tuple(key.remote,key.localPort,key.remotePort,key.proto,w.ip,w.port);
+    }
+    private synchronized void registerWeb(Socket socket,int ip,long epoch)throws IOException{
+        if(closed||webEpoch!=epoch||webSocket!=null||!NativeProtectedWebProbe.publicV4(ip))throw new IOException();
+        webSocket=new WebSocket(socket,ip);
+    }
+    private synchronized void closeWeb(){
+        WebSocket w=webSocket;webSocket=null;if(w!=null)try{w.socket.close();}catch(IOException ignored){}
+    }
+    synchronized void invalidateWeb(){
+        if(webRunning.get()||webCompleted!=0){webEpoch++;closeWeb();webCompleted=0;webStatus="Retest after recovery";}
+    }
+    String webStatus(long now){
+        if(closed)return "Not active";
+        if(webRunning.get())return "Testing…";
+        return webCompleted!=0&&!NativeProtectedWebProbe.fresh(now,webCompleted)?"Previous test expired":webStatus;
+    }
+    synchronized void testWeb(long now){
+        if(closed||now-webRequested<NativeProtectedWebProbe.MIN_INTERVAL_MS||!webRunning.compareAndSet(false,true))return;
+        webRequested=now;webCompleted=0;webStatus="Testing…";final long epoch=webEpoch;
+        try{functionalWorker.execute(()->{
+            String result="Failed · DNS or HTTPS unavailable";
+            try{
+                synchronized(this){if(closed||epoch!=webEpoch)throw new IOException();}
+                byte[] query=NativeProtectedDnsMessage.testQuery(NativeProtectedWebProbe.HOST,new java.security.SecureRandom().nextInt(65536));
+                CompletableFuture<byte[]> answer=new CompletableFuture<>();
+                resolveValidation(query,answer::complete);
+                byte[] bytes;try{bytes=answer.get(6000,TimeUnit.MILLISECONDS);}finally{answer.cancel(false);}
+                NativeEndpointDnsMessage.Answer address=NativeEndpointDnsMessage.parse(bytes,NativeProtectedWebProbe.HOST,NativeProtectedDnsMessage.u16(query,0),1);
+                if(address==null)throw new IOException();
+                int target=MultiTunnelIpv4Rewriter.parseIpv4(address.ip);
+                if(!NativeProtectedWebProbe.publicV4(target))throw new IOException();
+                try(Socket raw=new Socket()){
+                    network.bindSocket(raw);
+                    raw.bind(new InetSocketAddress(numeric(NativeAppRoutingPolicy.TUN),0));
+                    registerWeb(raw,target,epoch);
+                    raw.connect(new InetSocketAddress(numeric(target),443),4000);raw.setSoTimeout(5000);
+                    try(SSLSocket tls=(SSLSocket)((SSLSocketFactory)SSLSocketFactory.getDefault()).createSocket(raw,NativeProtectedWebProbe.HOST,443,false)){
+                        SSLParameters params=tls.getSSLParameters();params.setEndpointIdentificationAlgorithm("HTTPS");params.setServerNames(Collections.singletonList(new SNIHostName(NativeProtectedWebProbe.HOST)));tls.setSSLParameters(params);
+                        tls.setSoTimeout(5000);tls.startHandshake();
+                        NativeProtectedWebProbe.request(tls.getOutputStream());
+                        NativeProtectedWebProbe.require204(tls.getInputStream());
+                        result="Passed · authenticated HTTPS";
+                    }finally{closeWeb();}
+                }
+            }catch(Exception|LinkageError ignored){/* No endpoint, payload or raw exception logging. */}
+            finally{synchronized(this){closeWeb();if(!closed&&epoch==webEpoch){webStatus=result;webCompleted=SystemClock.elapsedRealtime();}webRunning.set(false);}}
+        });}catch(RejectedExecutionException e){webRunning.set(false);webStatus="Busy · retry later";}
+    }
     private volatile int functionalPort;
     private Socket functionalSocket;
     private volatile String probeStatus="Not tested";
@@ -111,6 +172,8 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
         return pem.toByteArray();
     }
     boolean owns(NativeAppRoutingPolicy.Key k){
+        if(k==null)return false;
+        if(webOwns(k))return true;
         if(k.remote!=ip||k.remotePort!=NativeDnsTransportPolicy.port(mode)||k.proto!=NativeDnsTransportPolicy.protocol(mode))return false;
         return mode==NativeDnsTransportPolicy.DOT?ports.containsKey(k.localPort):quicPorts.containsKey(k.localPort);
     }
@@ -178,7 +241,7 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
             }finally{functionalRunning.set(false);}
         });}catch(RejectedExecutionException e){functionalRunning.set(false);functionalStatus="Busy · retry later";}
     }
-    boolean quicOwns(NativeAppRoutingPolicy.Key k){return k!=null&&mode!=NativeDnsTransportPolicy.DOT&&owns(k);}
+    boolean quicOwns(NativeAppRoutingPolicy.Key k){return k!=null&&k.proto==17&&mode!=NativeDnsTransportPolicy.DOT&&owns(k);}
     boolean feedTcp(byte[] packet){
         if(closed)return false;
         boolean ok=NativeAdvancedDnsBridge.feedTcp(tcpHandle,packet)==1;
@@ -537,7 +600,7 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
     }
     @Override public void close(){
         closed=true;
-        closeFunctional();functionalWorker.shutdownNow();
+        invalidateWeb();closeWeb();closeFunctional();functionalWorker.shutdownNow();
         NativeAdvancedDnsBridge.closeTcp(tcpHandle);
         for(DatagramSocket s:quicSockets)s.close();
         workers.shutdownNow();reaper.shutdownNow();

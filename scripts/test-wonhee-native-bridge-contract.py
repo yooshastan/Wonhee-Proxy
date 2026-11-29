@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(194)' in gradle
+assert 'versionCode.set(196)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.31.0-maintenance')" in gradle
+assert "versionName.set('0.32.0-batch-h')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -558,3 +558,34 @@ assert 'static void verifyUpdateFirewallClean' in egress and 'new String[]{"ipta
 assert 'EXPORT_DIAGNOSTICS' in ui_activity and 'out.write(healthReport().getBytes' in ui_activity
 assert 'No tunnel keys, endpoints, raw packet data, app inventory or raw status included.' in ui_activity
 assert 'this::chooseEverydayVpn' in ui_activity and 'protectionMode.setSelection(PROTECT_OFF)' in ui_activity
+
+# Wi-Fi validation evidence is diagnostic, not a firewall exception.
+assert 'c.getOwnerUid()!=android.os.Process.myUid()' in app_routing
+assert 'c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)?"Validated":"Not validated"' in app_routing
+assert 'eligibleLink(underlay)&&!usable(underlay)&&"Validated".equals(vpnValidation)' in app_routing
+assert '.putBoolean("wifiValidationMismatch",wifiValidationMismatch)' in app_routing
+assert 'active&&prefs.getBoolean("wifiValidationMismatch",false)' in ui_activity
+assert 'live&&"ACTIVE".equals(state)&&p.getBoolean("wifiValidationMismatch",false)' in ui_activity
+assert 'strictIp&&(!rootGuard||validationCompat||intent.getBooleanExtra("rootLocalDiscovery",false))' in app_routing
+
+# Batch H consolidated presentation and explicit draft-only migration.
+assert 'private LinearLayout fold(' in ui_activity and 'child.setVisibility(View.GONE)' in ui_activity
+assert 'bulkAssign(filter.getText().toString())' in ui_activity and 'Apply to "+matching.size()+" apps?' in ui_activity
+assert 'put("schema",2).put("settings",values)' in ui_activity
+assert 'private boolean settingsRestoreAllowed()' in ui_activity and 'if(!settingsRestoreAllowed()||!e.commit())' in ui_activity
+assert 'if(settingsKey(entry.getKey()))' in ui_activity and 'return routingKey(k)||Arrays.asList(SETTINGS_BOOL).contains(k)||Arrays.asList(SETTINGS_INT).contains(k)' in ui_activity
+assert 'NativePeerProfiles.requireSavedHomeRoute(this,cidr);e.putString(CONFIRMED_HOME,cidr)' in ui_activity
+assert 'healthReport()));' in ui_activity
+# Profile transfer requires authenticated decryption before validation and one encrypted store write.
+assert 'NativeProfileArchive.open(packet,pass)' in ui_activity and 'NativePeerProfiles.restoreArchive(this,clear' in ui_activity
+assert ui_activity.index('clear=NativeProfileArchive.open(packet,pass)') < ui_activity.index('NativePeerProfiles.restoreArchive(this,clear')
+assert 'FLAG_SECURE' in ui_activity and 'IME_FLAG_NO_PERSONALIZED_LEARNING' in ui_activity
+assert 'replaceNamedProfiles(Arrays.asList(SLOTS),Arrays.asList(slots))' in profiles
+
+# User-initiated fixed-host protected HTTPS evidence, never Android validation or a bypass.
+assert 'WEB_TEST.equals(action)' in app_routing and 'NativeAppRoutingService.WEB_TEST' in ui_activity
+assert 'NativeProtectedWebProbe.tuple(key.remote,key.localPort,key.remotePort,key.proto,w.ip,w.port)' in protected_dns
+assert 'network.bindSocket(raw)' in protected_dns and 'registerWeb(raw,target,epoch)' in protected_dns
+assert 'NativeProtectedWebProbe.require204(tls.getInputStream())' in protected_dns
+assert 'if(Build.VERSION.SDK_INT<30)return "Unknown"' in app_routing
+assert 'relay.invalidateWeb()' in app_routing and 'webEpoch==epoch' not in protected_dns or 'epoch==webEpoch' in protected_dns
