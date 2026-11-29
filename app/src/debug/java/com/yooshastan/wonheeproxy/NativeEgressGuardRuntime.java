@@ -75,6 +75,30 @@ final class NativeEgressGuardRuntime {
         }
         return result;
     }
+    // A random new journal token does not prove that earlier Wonhee filter
+    // chains are absent. Inspect both families before bootstrap or install.
+    // Names are diagnostic only, never authority to delete unknown rules.
+    List<String> retainedFilterObjects()throws Exception{
+        Set<String> found=new TreeSet<>();
+        java.util.regex.Pattern names=java.util.regex.Pattern.compile("(?<![A-Za-z0-9_])WNE[46]_[0-9a-f]{12}(?![A-Za-z0-9_])");
+        java.util.regex.Pattern tags=java.util.regex.Pattern.compile("(?<![A-Za-z0-9_])WNE_([0-9a-f]{12})_([46])_(?:anchor|[0-9]+)(?![A-Za-z0-9_])");
+        for(int f:new int[]{4,6}){
+            List<String> out=new ArrayList<>();
+            String cmd=(f==4?"iptables":"ip6tables")+" -w 3 -t filter -S";
+            if(runner.run(out,cmd)!=0||out.stream().noneMatch(x->x.startsWith("-P OUTPUT ")))
+                throw new IllegalStateException("EGRESS_LIST_UNAVAILABLE");
+            for(String line:out){
+                java.util.regex.Matcher m=names.matcher(line);
+                while(m.find())found.add(m.group());
+                m=tags.matcher(line);
+                while(m.find())found.add("WNE"+m.group(2)+"_"+m.group(1));
+            }
+        }
+        return new ArrayList<>(found);
+    }
+    void requireNoRetainedFilterObjects()throws Exception{
+        if(!retainedFilterObjects().isEmpty())throw new IllegalStateException("EGRESS_RETAINED_FILTER_OBJECTS");
+    }
     void preflight(OwnedPlan p)throws Exception{
         for(int f:p.families()){
             Snapshot s=inspect(p,f,false);

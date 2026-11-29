@@ -62,6 +62,18 @@ final class NativeEgressGuard {
         out.clear();
         return shell.run(out,"ip6tables -w 3 -t nat -S")==0&&out.stream().anyMatch(x->x.startsWith("-P OUTPUT "));
     }
+    static void requireCleanFilterBeforeBootstrap(Context c)throws Exception{
+        synchronized(LOCK){
+            if(pending(c))throw new IllegalStateException("EGRESS_JOURNAL_PENDING");
+            NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(new RootShell(c.getApplicationContext())::run);
+            List<String> remaining=runtime.retainedFilterObjects();
+            if(!remaining.isEmpty()){
+                android.util.Log.w("WonheeAppRouting","GUARD AUDIT — retained filter objects without active journal: "+remaining);
+                throw new NativePeerProfiles.Rejected("EGRESS_RETAINED_FILTER_OBJECTS");
+            }
+            android.util.Log.i("WonheeAppRouting","GUARD AUDIT — no retained Wonhee filter objects before bootstrap");
+        }
+    }
     void install(String tun,String[] configs,boolean discovery,int validationPort,boolean validationDual,boolean strictIp)throws Exception{
         synchronized(LOCK){
             if(pending(context))throw new IllegalStateException("EGRESS_JOURNAL_PENDING");
@@ -69,6 +81,7 @@ final class NativeEgressGuard {
             byte[] bytes=new byte[6];new SecureRandom().nextBytes(bytes);
             StringBuilder token=new StringBuilder();for(byte b:bytes)token.append(String.format(Locale.ROOT,"%02x",b&255));
             plan=new NativeEgressGuardPlan(token.toString(),tun,android.os.Process.myUid(),strictIp?NativeEgressGuardPlan.STRICT_IP:NativeEgressGuardPlan.DNS_IPV6,discovery,NativeEgressGuardPlan.endpoints(configs),validationPort,true,validationDual,validationPort!=0);
+            runtime.requireNoRetainedFilterObjects();
             runtime.preflight(plan);
             if(plan.validationPlan()!=null)runtime.preflight(plan.validationPlan());
             if(!prefs(context).edit().putString(KEY,plan.encode()).putInt(BOOT,bootCount(context)).commit())throw new IllegalStateException("EGRESS_JOURNAL_WRITE_FAILED");
@@ -165,7 +178,12 @@ final class NativeEgressGuard {
         synchronized(LOCK){
             if(NativeAppRoutingService.running())throw new IllegalStateException("STOP_VPN_FIRST");
             String data=prefs(c).getString(KEY,null);
-            if(data==null)return "No owned guard journal; protection unconfirmed · "+lastCleanup(c);
+            if(data==null){
+                NativeEgressGuardRuntime scan=new NativeEgressGuardRuntime(new RootShell(c.getApplicationContext())::run);
+                List<String> retained=scan.retainedFilterObjects();
+                return retained.isEmpty()?"No owned guard journal; no Wonhee filter objects observed; protection unconfirmed · "+lastCleanup(c):
+                    "Unjournaled Wonhee filter objects: "+retained+"\nNo ownership proof; nothing removed. Reboot with Android lockdown retained if possible; inspect again before connecting.";
+            }
             NativeEgressGuardPlan p=NativeEgressGuardPlan.decode(data);
             RootShell shell=new RootShell(c.getApplicationContext());
             NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(shell::run);

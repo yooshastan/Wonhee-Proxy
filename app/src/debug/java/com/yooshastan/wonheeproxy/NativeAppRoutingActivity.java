@@ -56,7 +56,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.29.7 PREVIEW",12);
+        label(header,"PROXY  /  0.29.8 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -351,7 +351,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(summary!=null)summary.setText("Configuration · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
         if(validationStatus!=null)validationStatus.setText("Validation bridge · "+(busy?prefs.getString("validationStatus","Pending"):"Off"));
         if(rootGuardStatus!=null)rootGuardStatus.setText("Root guard · "+(state.equals("STALE")?"Service heartbeat stale · protection unconfirmed":busy?prefs.getString("egressGuardStatus","Waiting for VPN") : NativeEgressGuard.staleStatus(this)));
-        if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
+        if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy);
         if(rootRecoverButton!=null)rootRecoverButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
         if(rootRebootButton!=null)rootRebootButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.rebootCheckAvailable(this));
         if(lockdownStatus!=null)lockdownStatus.setText("Saved startup configuration · "+(NativeLockdownSnapshot.present(this)?"present (revalidated on start)":"none")+(busy&&prefs.getBoolean("androidLockdown",false)?" · Android lockdown configured":" · check Android VPN settings"));

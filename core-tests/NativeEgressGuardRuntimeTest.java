@@ -49,6 +49,18 @@ public final class NativeEgressGuardRuntimeTest {
   List<String> endpoints=Arrays.asList("192.0.2.1:51820","198.51.100.1:443");
   NativeEgressGuardPlan p=new NativeEgressGuardPlan("123456abcdef","tun0",10123,1,false,endpoints);
   Fake fake=new Fake();NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(fake);
+  check(runtime.retainedFilterObjects().isEmpty());
+  int cleanBefore=fake.mutations.size();
+  String orphan="WNE6_deadbeef1234";
+  fake.tables.get(6).put(orphan,new ArrayList<>());
+  check(runtime.retainedFilterObjects().equals(Collections.singletonList(orphan)));
+  reject(()->runtime.requireNoRetainedFilterObjects());
+  check(fake.mutations.size()==cleanBefore);
+  fake.tables.get(6).remove(orphan);
+  fake.tables.get(4).get("OUTPUT").add("-m comment --comment WNE_deadbeef1234_4_anchor -j WNE4_deadbeef1234");
+  reject(()->runtime.requireNoRetainedFilterObjects());check(fake.mutations.size()==cleanBefore);
+  fake.tables.get(4).get("OUTPUT").remove(1);
+  runtime.requireNoRetainedFilterObjects();
   runtime.install(p);runtime.verify(p);
   // AFWall can insert an earlier OUTPUT rule between listing and -C.
   int mutationCount=fake.mutations.size();

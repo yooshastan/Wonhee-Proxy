@@ -674,6 +674,10 @@ public final class NativeAppRoutingService extends VpnService {
                 if(!startupCaptureIntact()||stopping)throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
                 NativeEgressGuard.reconcileUnderLockdown(this);
             }
+            if(rootGuard){
+                stage="retained-filter-preflight";
+                NativeEgressGuard.requireCleanFilterBeforeBootstrap(this);
+            }
             stage="bootstrap";
             if(persistentSession&&!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
             String[] addresses=new String[3],configs=null;
