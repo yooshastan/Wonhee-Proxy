@@ -1,0 +1,22 @@
+name: Wonhee commercial offline architecture contracts
+on:
+  pull_request:
+    paths:
+      - 'architecture/commercial/**'
+      - 'scripts/test-commercial-contracts.sh'
+      - '.github/workflows/commercial-contracts.yml'
+      - 'app/**'
+      - 'native/**'
+      - 'roothelper/**'
+  push:
+    branches: [feature/commercial-architecture-foundation]
+jobs:
+  offline-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: bash scripts/test-commercial-contracts.sh
