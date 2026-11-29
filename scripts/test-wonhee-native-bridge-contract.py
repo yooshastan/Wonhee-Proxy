@@ -400,7 +400,12 @@ assert 'return protection()==PROTECT_DNS||protection()==PROTECT_WIFI' in ui_acti
 assert 'if(!discoveryAllowed())rootLocalDiscovery.setChecked(false)' in ui_activity
 assert 'draft.getBoolean("validationCompat",false)?PROTECT_WIFI' in ui_activity
 assert 'Wi-Fi recovery mode requires Strict DNS under Protection.' in ui_activity
-assert 'Guard recovery required · protection unconfirmed' in ui_activity
+# Offline retained guard is still a distinct blocked state; it is not a clean stop.
+assert 'if(!busy&&NativeEgressGuard.pending(this))headline.setText' in ui_activity
+assert 'VPN stopped · firewall cleanup needed' in ui_activity
+assert 'Finishing disconnect…' in ui_activity
+assert 'startButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress&&!NativeEgressGuard.pending(this))' in ui_activity
+assert 'rootRecoverButton=button(root,"Recover owned root guard (offline)",this::finishDisconnect)' in ui_activity
 assert 'Settings.Global.BOOT_COUNT' in egress and 'String encoded=plan.encode();int boot=bootCount(context);' in egress and '.putInt(BOOT,boot).commit()' in egress
 assert '.remove(KEY).remove(BOOT).putString(RECEIPT,receipt)' in egress
 assert 'Explicit offline recovery: prior filter ' in egress and 'Explicit Stop: owned rules absent after cleanup' in egress
