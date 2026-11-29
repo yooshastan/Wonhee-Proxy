@@ -52,6 +52,41 @@ final class NativePeerProfiles {
             for(int i=0;i<3;i++) if(SLOTS[i].equals(p.name)) slots[i]=p;
         return slots;
     }
+    static byte[] archivePayload(Context context)throws Exception{
+        SecureTunnelProfileStore.Profile[] slots=load(context);
+        if(slots[0]==null||slots[1]==null)throw new IllegalArgumentException();
+        org.json.JSONArray profiles=new org.json.JSONArray();
+        for(int i=0;i<slots.length;i++)if(slots[i]!=null){
+            profiles.put(new org.json.JSONObject().put("slot",IDS[i]).put("configuration",slots[i].configuration));
+        }
+        byte[] payload=new org.json.JSONObject().put("schema",1).put("profiles",profiles).toString().getBytes(StandardCharsets.UTF_8);
+        if(payload.length>NativeProfileArchive.MAX_CLEAR){Arrays.fill(payload,(byte)0);throw new IllegalArgumentException();}
+        return payload;
+    }
+    static void restoreArchive(Context context,byte[] payload,java.util.function.BooleanSupplier allowed)throws Exception{
+        if(payload==null||payload.length>NativeProfileArchive.MAX_CLEAR||!allowed.getAsBoolean())throw new IllegalArgumentException();
+        org.json.JSONObject doc=new org.json.JSONObject(new String(payload,StandardCharsets.UTF_8));
+        if(doc.length()!=2||!(doc.get("schema") instanceof Integer)||doc.getInt("schema")!=1)throw new IllegalArgumentException();
+        org.json.JSONArray items=doc.getJSONArray("profiles");
+        if(items.length()<2||items.length()>3)throw new IllegalArgumentException();
+        SecureTunnelProfileStore.Profile[] slots=new SecureTunnelProfileStore.Profile[3];
+        Set<String> pairs=new HashSet<>();
+        for(int i=0;i<items.length();i++){
+            org.json.JSONObject item=items.getJSONObject(i);
+            if(item.length()!=2||!(item.get("slot") instanceof String)||!(item.get("configuration") instanceof String))throw new IllegalArgumentException();
+            int slot=Arrays.asList(IDS).indexOf(item.getString("slot"));
+            if(slot<0||slots[slot]!=null)throw new IllegalArgumentException();
+            byte[] data=item.getString("configuration").getBytes(StandardCharsets.UTF_8);
+            Config config;try{config=parse(new ByteArrayInputStream(data));}finally{Arrays.fill(data,(byte)0);}
+            checkedCanonical(config,slot,true);
+            String pair=config.getInterface().getKeyPair().getPublicKey().toBase64()+":"+config.getPeers().get(0).getPublicKey().toBase64();
+            if(!pairs.add(pair))throw new IllegalArgumentException();
+            slots[slot]=new SecureTunnelProfileStore.Profile(SLOTS[slot],config.toWgQuickString());
+        }
+        if(slots[0]==null||slots[1]==null||!allowed.getAsBoolean())throw new IllegalArgumentException();
+        // All profile parsing and identity validation precede the single encrypted store write.
+        new SecureTunnelProfileStore(context).replaceNamedProfiles(Arrays.asList(SLOTS),Arrays.asList(slots));
+    }
     private static String checkedCanonical(Config c,int slot,boolean allowHostname) {
         if(c.getPeers().size()!=1) throw reject(slot,"REQUIRES_ONE_PEER");
         String stripped;

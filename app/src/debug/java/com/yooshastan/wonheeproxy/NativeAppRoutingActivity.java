@@ -11,7 +11,7 @@ import java.io.InputStream;
 import java.util.*;
 
 public final class NativeAppRoutingActivity extends Activity {
-    private static final int VPN=8300,IMPORT=8310,HOSTS=8320,EXPORT_RULES=8340,IMPORT_RULES=8341,EXPORT_DIAGNOSTICS=8342,EXPORT_SETTINGS=8343,IMPORT_SETTINGS=8344;
+    private static final int VPN=8300,IMPORT=8310,HOSTS=8320,EXPORT_RULES=8340,IMPORT_RULES=8341,EXPORT_DIAGNOSTICS=8342,EXPORT_SETTINGS=8343,IMPORT_SETTINGS=8344,EXPORT_PROFILES=8345,IMPORT_PROFILES=8346;
     private static final String[] CHOICES={"Inherit","Exit A","Exit B","Block"};
     private static final int[] VALUES={NativeAppRoutingPolicy.INHERIT,0,1,-1};
     private final List<AppRow> apps=new ArrayList<>();
@@ -42,6 +42,8 @@ public final class NativeAppRoutingActivity extends Activity {
     private boolean rootRecoveryBusy,guidedSelection;
     private Button guidedProtectionHome,guidedProtectionButton,homeRetry,prepareUpdateHome,prepareUpdateProtection,everydayButton;
     private TextView homeHealth,maintenanceStatus;
+    private final TextView[] profileReceipts=new TextView[3];
+    private boolean archiveBusy;
     private String maintenanceReceipt="No update preparation performed";
     private TextView guidedStatusHome,guidedStatus;
     private TextView hostsStatus,dnsHealth,dnsPending;
@@ -72,15 +74,16 @@ public final class NativeAppRoutingActivity extends Activity {
             LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);v.setPadding(dp(16),dp(12),dp(16),dp(24));pages[i]=v;holder.addView(v,new android.widget.FrameLayout.LayoutParams(-1,-2));
         }
         LinearLayout root=pages[0];
-        headline=label(root,"Disconnected",25);headline.setTypeface(null,android.graphics.Typeface.BOLD);headline.setPadding(dp(14),dp(16),dp(14),dp(8));headline.setBackground(round(SURFACE,18));
-        underlayStatus=label(root,"Physical connection · disconnected",14);
-        speed=label(root,"↓ 0 B/s   ↑ 0 B/s",20);speed.setPadding(dp(12),dp(12),dp(12),dp(8));
-        blocked=label(root,"Blocked DNS · 0",17);blocked.setPadding(dp(12),dp(8),dp(12),dp(12));blocked.setBackground(round(PINK,14));
-        startButton=button(root,"Start connection",()->{
+        LinearLayout dashboard=panel(root,CARD);
+        headline=label(dashboard,"Disconnected",25);headline.setTypeface(null,android.graphics.Typeface.BOLD);headline.setPadding(dp(14),dp(16),dp(14),dp(8));headline.setBackground(round(SURFACE,18));
+        underlayStatus=label(dashboard,"Physical connection · disconnected",14);
+        speed=label(dashboard,"↓ 0 B/s   ↑ 0 B/s",20);speed.setPadding(dp(12),dp(12),dp(12),dp(8));
+        blocked=label(dashboard,"Blocked DNS · 0",17);blocked.setPadding(dp(12),dp(8),dp(12),dp(12));blocked.setBackground(round(PINK,14));
+        startButton=button(dashboard,"Connect",()->{
             try{makeIntent();confirmHomeSelection();save();Intent consent=VpnService.prepare(this);if(consent!=null)startActivityForResult(consent,VPN);else launch();}
             catch(Exception e){notice.setText("Start refused: "+preflightReason(e));}
-        });startButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));startButton.setTextColor(0xffffffff);
-        stopButton=button(root,"Stop connection",()->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP)));
+        });styleButton(startButton,ACCENT,0xffffffff);
+        stopButton=button(dashboard,"Disconnect",()->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP)));
         notice=label(root,"",14);
         guidedStatusHome=label(root,"Persistent protection · setup",14);
         homeHealth=label(root,"Connection health · awaiting evidence",14);
@@ -91,6 +94,8 @@ public final class NativeAppRoutingActivity extends Activity {
         prepareUpdateHome=button(homeTools,"Prepare for update",this::prepareForUpdate);
         button(homeTools,"Back up settings",this::requestSettingsExport);
         button(homeTools,"Restore settings",this::requestSettingsImport);
+        button(homeTools,"Export encrypted tunnel profiles",()->requestProfileArchive(true));
+        button(homeTools,"Restore encrypted tunnel profiles",()->requestProfileArchive(false));
         maintenanceStatus=label(homeTools,maintenanceReceipt,13);
         summary=label(root,"",15);
         label(homeTools,"Choose capture in Routing. Private DNS must remain OFF. Protection availability depends on selected mode.",13);
@@ -98,11 +103,13 @@ public final class NativeAppRoutingActivity extends Activity {
         root=pages[1];
         label(root,"Tunnels",23);
         label(root,"Your encrypted WireGuard profiles",16);
+        label(root,"Exit A and B carry Internet traffic. Home is optional and only for authorized private destinations.",14);
         profiles=label(root,"",14);
         for(int i=0;i<3;i++){
             final int slot=i;
             LinearLayout tunnelCard=panel(root,CARD);
             label(tunnelCard,NativePeerProfiles.SLOTS[i],18);
+            profileReceipts[i]=label(tunnelCard,"Checking encrypted profile…",14);
             button(tunnelCard,"Import or replace profile",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot));
             EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;LinearLayout endpointOptions=fold(tunnelCard,"Advanced endpoint override");endpointOptions.addView(ip);
         }
@@ -282,7 +289,7 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         root=routingRoot;
         label(root,"Installed applications",18);
-        label(root,"All-app mode needs no checked apps. Use checkboxes only to expand individual exceptions or select apps in the limited test mode. Changes apply at next Start.",14);
+        label(root,"All-app mode needs no checked apps. Open Routing preferences to edit a category or exit. Checkboxes select apps only in limited capture mode. Changes apply at next Start.",14);
         button(root,"Use recommended all-app capture",()->{if(!allApps.isChecked())allApps.setChecked(true);});
         button(root,"Clear selected apps",()->{for(AppRow a:apps)a.selected.setChecked(false);});
         button(root,"Reset categories to automatic suggestions",()->new android.app.AlertDialog.Builder(this).setTitle("Reset app categories?").setMessage("Replaces manual category choices for visible apps; individual exit overrides are retained.").setPositiveButton("Reset",(d,b)->{for(AppRow a:apps)try{android.content.pm.ApplicationInfo info=getPackageManager().getApplicationInfo(a.pkg,0);a.category.setSelection(NativeAppCategorySuggestions.suggest(a.pkg,info.category,(info.flags&android.content.pm.ApplicationInfo.FLAG_SYSTEM)!=0));}catch(Exception ignored){}}).setNegativeButton("Cancel",null).show());
@@ -313,8 +320,11 @@ public final class NativeAppRoutingActivity extends Activity {
                     +"\n\nSaved choices may differ from the running session. Observations count admitted, unexpired tuples, not successful requests. Shared UID evidence can include multiple packages; no tuples does not prove blocking. Private Home routes and protocol rules can override the public exit.")
                     .setPositiveButton("Close",null).show();
             });
-            appCard.addView(detail);detail.setVisibility(selected.isChecked()?View.VISIBLE:View.GONE);
-            selected.setOnCheckedChangeListener((v,checked)->{detail.setVisibility(checked?View.VISIBLE:View.GONE);autoSave();});
+            Button expand=button(appCard,"Routing preferences  +",()->{});
+            appCard.addView(detail);detail.setVisibility(View.GONE);
+            expand.setContentDescription("Routing preferences for "+selected.getText()+", collapsed");
+            expand.setOnClickListener(v->{boolean open=detail.getVisibility()!=View.VISIBLE;detail.setVisibility(open?View.VISIBLE:View.GONE);expand.setText("Routing preferences"+(open?"  −":"  +"));expand.setContentDescription("Routing preferences for "+selected.getText()+(open?", expanded":", collapsed"));});
+            selected.setOnCheckedChangeListener((v,checked)->autoSave());
             apps.add(new AppRow(pkg,selected,category,role,suggested));
         }
         filter.addTextChangedListener(new android.text.TextWatcher(){
@@ -382,7 +392,15 @@ public final class NativeAppRoutingActivity extends Activity {
     private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     private android.graphics.drawable.GradientDrawable round(int color,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     private TextView label(LinearLayout root,String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextColor(INK);v.setTextSize(size);v.setLineSpacing(dp(2),1f);if(size>=18)v.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));else if(size<=13)v.setTextColor(MUTED);v.setPadding(0,dp(6),0,dp(6));root.addView(v);return v;}
-    private Button button(LinearLayout root,String value,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(value);b.setTextColor(INK);b.setBackground(round(SURFACE,12));b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(SURFACE));b.setMinHeight(dp(48));b.setPadding(dp(12),dp(8),dp(12),dp(8));b.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(3),0,dp(3));root.addView(b,lp);return b;}
+    private void styleButton(Button b,int fill,int foreground){
+        int[][] states={new int[]{-android.R.attr.state_enabled},new int[]{}};
+        android.graphics.drawable.StateListDrawable shape=new android.graphics.drawable.StateListDrawable();
+        shape.addState(states[0],round(0xffe7e0eb,12));shape.addState(states[1],round(fill,12));
+        b.setBackgroundTintList(null);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x2268449b),shape,round(0xffffffff,12)));
+        b.setTextColor(new android.content.res.ColorStateList(states,new int[]{MUTED,foreground}));
+    }
+    private Button button(LinearLayout root,String value,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(value);b.setTextColor(INK);styleButton(b,SURFACE,INK);b.setMinHeight(dp(48));b.setPadding(dp(12),dp(8),dp(12),dp(8));b.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(3),0,dp(3));root.addView(b,lp);return b;}
     private void showPage(int next){page=next;for(int i=0;i<pages.length;i++){pages[i].setVisibility(i==next?View.VISIBLE:View.GONE);tabs[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==next?ACCENT:SURFACE));tabs[i].setTextColor(i==next?0xffffffff:INK);}scroll.scrollTo(0,0);updateLive();}
     @Override protected void onResume(){super.onResume();ui.removeCallbacks(tick);ui.post(tick);}
     @Override protected void onPause(){ui.removeCallbacks(tick);autoSave();super.onPause();}
@@ -453,8 +471,9 @@ public final class NativeAppRoutingActivity extends Activity {
         if(recoveryMonitorStatus!=null)recoveryMonitorStatus.setText(NativeRecoveryMonitor.summary(this));
         if(lockdownSave!=null)lockdownSave.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
         if(lockdownForget!=null)lockdownForget.setEnabled(!busy&&!rootRecoveryBusy&&NativeLockdownSnapshot.present(this));
-        startButton.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
-        stopButton.setEnabled(busy&&!prefs.getBoolean("androidLockdown",false));status.setText(formatActivity(report));
+        startButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!NativeEgressGuard.pending(this));
+        stopButton.setEnabled(busy&&!prefs.getBoolean("androidLockdown",false));
+        startButton.setVisibility(busy?View.GONE:View.VISIBLE);stopButton.setVisibility(busy?View.VISIBLE:View.GONE);status.setText(formatActivity(report));
     }
     private static String formatActivity(String report){
         return report.replace("\nDNS provider=","\n\nDNS relay\nDNS provider=")
@@ -604,6 +623,68 @@ public final class NativeAppRoutingActivity extends Activity {
         }catch(Exception ignored){}
         if(!e.commit())throw new java.io.IOException("Could not save routing backup");
         draftReady=false;recreate();
+    }
+    private void requestProfileArchive(boolean exporting){
+        if(archiveBusy)return;
+        if(!exporting&&!settingsRestoreAllowed()){new android.app.AlertDialog.Builder(this).setMessage("Stop VPN, disable Android always-on and lockdown, and resolve any retained guard before restoring profiles.").setPositiveButton("OK",null).show();return;}
+        new android.app.AlertDialog.Builder(this).setTitle(exporting?"Export encrypted profiles?":"Restore encrypted profiles?")
+            .setMessage(exporting?"Creates a password-encrypted file containing your WireGuard private keys for Exit A, Exit B and optional Home. Keep the file and passphrase safe. Lost passphrases cannot be recovered. No plaintext credential file is created.":"Replaces Exit A, Exit B and optional Home with the authenticated archive contents. If the archive has no Home profile, the old Home slot is removed. Other saved profiles remain unchanged. Review routing and resave persistent startup after restore.")
+            .setPositiveButton("Continue",(d,b)->startActivityForResult(new Intent(exporting?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT).setType(exporting?"application/octet-stream":"*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-profiles.wnv"),exporting?EXPORT_PROFILES:IMPORT_PROFILES))
+            .setNegativeButton("Cancel",null).show();
+    }
+    private EditText passwordField(LinearLayout form,String hint){
+        EditText field=new EditText(this);field.setHint(hint);field.setSingleLine(true);field.setSaveEnabled(false);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(NativeProfileArchive.MAX_PASSWORD)});
+        form.addView(field);return field;
+    }
+    private static char[] passwordChars(EditText field){
+        android.text.Editable e=field.getText();char[] result=new char[e.length()];e.getChars(0,e.length(),result,0);return result;
+    }
+    private void profilePassword(android.net.Uri uri,boolean exporting){
+        if(archiveBusy||(!exporting&&!settingsRestoreAllowed()))return;
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText password=passwordField(form,"Passphrase (12 or more characters)");
+        EditText confirm=exporting?passwordField(form,"Confirm passphrase"):null;
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle(exporting?"Protect your profile archive":"Unlock your profile archive")
+            .setView(form).setPositiveButton(exporting?"Encrypt & save":"Decrypt & restore",null).setNegativeButton("Cancel",null).create();
+        dialog.setOnDismissListener(d->{password.getText().clear();if(confirm!=null)confirm.getText().clear();});
+        dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            char[] pass=passwordChars(password),again=confirm==null?null:passwordChars(confirm);
+            boolean valid=NativeProfileArchive.validPassword(pass)&&(again==null||Arrays.equals(pass,again));
+            if(again!=null)Arrays.fill(again,'\0');
+            if(!valid){Arrays.fill(pass,'\0');password.setError("Use at least 12 characters and matching passphrases.");return;}
+            dialog.dismiss();runProfileArchive(uri,exporting,pass);
+        }));
+        dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private void runProfileArchive(android.net.Uri uri,boolean exporting,char[] pass){
+        if(archiveBusy||(!exporting&&!settingsRestoreAllowed())){Arrays.fill(pass,'\0');return;}
+        archiveBusy=true;updateLive();
+        android.app.AlertDialog progress=new android.app.AlertDialog.Builder(this).setMessage(exporting?"Encrypting profiles…":"Authenticating and validating profiles…").setCancelable(false).show();
+        new Thread(()->{
+            byte[] clear=null,packet=null;boolean success=false;
+            try{
+                if(exporting){
+                    clear=NativePeerProfiles.archivePayload(this);packet=NativeProfileArchive.seal(clear,pass);
+                    try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new java.io.IOException();out.write(packet);}
+                }else{
+                    try(InputStream in=getContentResolver().openInputStream(uri);java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+                        if(in==null)throw new java.io.IOException();byte[] buf=new byte[8192];int n;
+                        while((n=in.read(buf))!=-1){if(out.size()+n>NativeProfileArchive.MAX_PACKET)throw new java.io.IOException();out.write(buf,0,n);}packet=out.toByteArray();
+                    }
+                    clear=NativeProfileArchive.open(packet,pass);
+                    NativePeerProfiles.restoreArchive(this,clear,()->!isDestroyed()&&!isFinishing()&&settingsRestoreAllowed());
+                }
+                success=true;
+            }catch(Exception ignored){/* Never expose archive contents, passphrases or parser details. */}
+            finally{Arrays.fill(pass,'\0');if(clear!=null)Arrays.fill(clear,(byte)0);if(packet!=null)Arrays.fill(packet,(byte)0);}
+            final boolean ok=success;runOnUiThread(()->{
+                archiveBusy=false;if(isDestroyed()||isFinishing())return;progress.dismiss();refresh();
+                new android.app.AlertDialog.Builder(this).setTitle(ok?"Complete":"Archive operation refused").setMessage(ok?(exporting?"Encrypted profile archive saved. Keep its passphrase safe.":"Profiles restored. Review Home route and resave persistent startup before enabling lockdown."):"Check passphrase, archive integrity, profile compatibility and stopped VPN state. No plaintext backup is produced.").setPositiveButton("OK",null).show();
+            });
+        },"WonheeProfileArchive").start();
     }
     private static final String[] SETTINGS_BOOL={"autoRecovery","rootEgressGuard","rootLocalDiscovery","validationCompat","strictIpGuard","hostsEnabled","blockExternal853"};
     private static final String[] SETTINGS_INT={"bootstrapOption","networkPreference","dnsMode","dnsProvider","dnsAlternate"};
@@ -863,9 +944,9 @@ public final class NativeAppRoutingActivity extends Activity {
     private void refresh(){
         try{
             SecureTunnelProfileStore.Profile[] p=NativePeerProfiles.load(this);StringBuilder s=new StringBuilder();
-            for(int i=0;i<3;i++)s.append(NativePeerProfiles.SLOTS[i]).append(": ").append(p[i]==null?"missing":"encrypted profile saved").append('\n');
+            for(int i=0;i<3;i++){String receipt=p[i]==null?"Not configured":"Encrypted profile saved";s.append(NativePeerProfiles.SLOTS[i]).append(": ").append(receipt).append('\n');profileReceipts[i].setText(receipt);}
             profiles.setText(s.toString());
-        }catch(Exception e){profiles.setText("Encrypted profile store unavailable");}
+        }catch(Exception e){profiles.setText("Encrypted profile store unavailable");for(TextView receipt:profileReceipts)receipt.setText("Profile status unavailable");}
         final long generation=++hostsGeneration;
         new Thread(()->{
             String result;try{RootBlocklistStore.Snapshot snapshot=RootBlocklistStore.current(getFilesDir());result=snapshot==null?"No imported hosts list":snapshot.summary();}
@@ -884,6 +965,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 notice.setText("Health report exported. Review before sharing.");showPage(0);
             }catch(Exception e){notice.setText("Health report export refused.");showPage(0);}return;
         }
+        if((request==EXPORT_PROFILES||request==IMPORT_PROFILES)&&data!=null&&data.getData()!=null){profilePassword(data.getData(),request==EXPORT_PROFILES);return;}
         if((request==EXPORT_SETTINGS||request==IMPORT_SETTINGS)&&data!=null&&data.getData()!=null){
             try{if(request==EXPORT_SETTINGS){exportSettings(data.getData());notice.setText("Settings backup exported. Keep it private.");showPage(0);}else importSettings(data.getData());}
             catch(Exception e){notice.setText("Settings operation refused. Existing profiles retained; check backup and stopped protection state.");showPage(0);}return;

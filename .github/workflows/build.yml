@@ -42,6 +42,11 @@ jobs:
           javac -d /tmp/wonhee-dns-codec app/src/debug/java/com/yooshastan/wonheeproxy/NativeEndpointDnsMessage.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeBootstrapHttp.java core-tests/NativeEndpointDnsMessageTest.java core-tests/NativeBootstrapHttpTest.java
           java -cp /tmp/wonhee-dns-codec com.yooshastan.wonheeproxy.NativeEndpointDnsMessageTest
           java -cp /tmp/wonhee-dns-codec com.yooshastan.wonheeproxy.NativeBootstrapHttpTest
+      - name: Verify portable encrypted profile archive authentication
+        run: |
+          mkdir -p /tmp/wonhee-profile-archive
+          javac -d /tmp/wonhee-profile-archive app/src/debug/java/com/yooshastan/wonheeproxy/NativeProfileArchive.java core-tests/NativeProfileArchiveTest.java
+          java -cp /tmp/wonhee-profile-archive com.yooshastan.wonheeproxy.NativeProfileArchiveTest
       - name: Verify bounded sustained transfer framing
         run: |
           mkdir -p /tmp/wonhee-transfer

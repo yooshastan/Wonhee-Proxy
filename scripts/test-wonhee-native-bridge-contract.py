@@ -576,3 +576,8 @@ assert 'private boolean settingsRestoreAllowed()' in ui_activity and 'if(!settin
 assert 'if(settingsKey(entry.getKey()))' in ui_activity and 'return routingKey(k)||Arrays.asList(SETTINGS_BOOL).contains(k)||Arrays.asList(SETTINGS_INT).contains(k)' in ui_activity
 assert 'NativePeerProfiles.requireSavedHomeRoute(this,cidr);e.putString(CONFIRMED_HOME,cidr)' in ui_activity
 assert 'healthReport()));' in ui_activity
+# Profile transfer requires authenticated decryption before validation and one encrypted store write.
+assert 'NativeProfileArchive.open(packet,pass)' in ui_activity and 'NativePeerProfiles.restoreArchive(this,clear' in ui_activity
+assert ui_activity.index('clear=NativeProfileArchive.open(packet,pass)') < ui_activity.index('NativePeerProfiles.restoreArchive(this,clear')
+assert 'FLAG_SECURE' in ui_activity and 'IME_FLAG_NO_PERSONALIZED_LEARNING' in ui_activity
+assert 'replaceNamedProfiles(Arrays.asList(SLOTS),Arrays.asList(slots))' in profiles

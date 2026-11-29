@@ -209,6 +209,20 @@ final class SecureTunnelProfileStore {
         write(profiles);
     }
 
+    // Replace an explicit set in one encrypted commit; never clear unrelated profiles.
+    synchronized void replaceNamedProfiles(List<String> names,List<Profile> replacements) throws Exception {
+        if(names==null||replacements==null||names.size()!=replacements.size())throw new IllegalArgumentException();
+        List<Profile> profiles=load(); // Do not overwrite if existing data cannot be authenticated.
+        for(int i=0;i<names.size();i++){
+            String name=names.get(i);Profile replacement=replacements.get(i);
+            if(name==null||name.isEmpty()||(replacement!=null&&!name.equals(replacement.name)))throw new IllegalArgumentException();
+            profiles.removeIf(p->p.name.equalsIgnoreCase(name));
+            if(replacement!=null)profiles.add(replacement);
+        }
+        if(profiles.size()>MAX_PROFILES)throw new IllegalArgumentException();
+        write(profiles);
+    }
+
     synchronized void delete(String name) throws Exception {
         List<Profile> profiles = load();
         int removed = -1;
