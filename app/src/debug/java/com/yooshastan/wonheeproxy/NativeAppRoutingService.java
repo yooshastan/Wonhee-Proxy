@@ -841,7 +841,7 @@ public final class NativeAppRoutingService extends VpnService {
                     report(stats(captureIntact()?blockedReason:"CAPTURE LOST — VPN visibility lost; blocking cannot be guaranteed; press Stop"));
                     // Keep the default routes in the established VPN; discard rather
                     // than silently release selected applications to direct Internet.
-                    long nextBlockedReport=0,heldSince=SystemClock.elapsedRealtime();
+                    long nextBlockedReport=0,heldSince=SystemClock.elapsedRealtime(),nextBlockedRetryCheck=heldSince+60000;
                     boolean restartConsidered=false;
                     while(!stopping){
                         long now=SystemClock.elapsedRealtime();if(now>=nextBlockedReport){
@@ -850,7 +850,9 @@ public final class NativeAppRoutingService extends VpnService {
                             nextBlockedReport=now+2000;
                         }
                         discardCaptured();
-                        if(!restartConsidered&&NativeGuardLifecycle.blockedRestartAllowed(persistentSession,autoRecovery,captureIntact(),lockdownActive(),guardedSession(),NativeEgressGuard.pending(this),!cleanupFailed,stopping,now-heldSince,stage,why)){
+                        if(!restartConsidered&&now>=nextBlockedRetryCheck){
+                            nextBlockedRetryCheck=now+2000;
+                            if(NativeGuardLifecycle.blockedRestartAllowed(persistentSession,autoRecovery,captureIntact(),lockdownActive(),guardedSession(),NativeEgressGuard.pending(this),!cleanupFailed,stopping,now-heldSince,stage,why)){
                             restartConsidered=true;
                             if(NativeRecoveryMonitor.reserveBlockedRestart(this)&&captureIntact()&&lockdownActive()&&guardedSession()&&!stopping){
                                 // Do not remove the guard. The next monitor tick or
@@ -858,6 +860,7 @@ public final class NativeAppRoutingService extends VpnService {
                                 // reconcile exact owned rules before bootstrap.
                                 NativeRecoveryMonitor.serviceEvent(this,"lastServiceOutcome","Transient hold · restarting under verified Android lockdown");
                                 break;
+                            }
                             }
                         }
                         try{Thread.sleep(10);}catch(InterruptedException ignored){}
