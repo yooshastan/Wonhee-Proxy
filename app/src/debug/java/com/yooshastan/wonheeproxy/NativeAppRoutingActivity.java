@@ -37,7 +37,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private Spinner protectionMode;
     private static final int PROTECT_OFF=0,PROTECT_DNS=1,PROTECT_WIFI=2,PROTECT_STRICT=3;
     private static final String[] PROTECTION_MODES={"VPN only · no root guard","DNS / IPv6 guard","DNS / IPv6 + Wi-Fi recovery","Strict IP · crash-survival test"};
-    private TextView rootGuardStatus,peerDetailsStatus,validationStatus,lockdownStatus,bootAuditStatus;
+    private TextView rootGuardStatus,peerDetailsStatus,validationStatus,lockdownStatus,bootAuditStatus,recoveryMonitorStatus;
     private Button rootRecoverButton,rootInspectButton,rootRebootButton,lockdownSave,lockdownForget;
     private boolean rootRecoveryBusy;
     private TextView hostsStatus,dnsHealth,dnsPending;
@@ -56,7 +56,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.29.8 PREVIEW",12);
+        label(header,"PROXY  /  0.30.0 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -187,7 +187,7 @@ public final class NativeAppRoutingActivity extends Activity {
         lockdownForget=button(root,"Forget saved lockdown configuration",()->{
             if(NativeAppRoutingService.running())return;
             new android.app.AlertDialog.Builder(this).setTitle("Forget startup configuration?").setMessage("Disable Android Always-on and Block connections without VPN first. Forgetting a configuration does not change Android settings; networking can remain blocked.")
-                .setPositiveButton("Forget",(d,b)->{NativeLockdownSnapshot.forget(this);updateLive();}).setNegativeButton("Cancel",null).show();
+                .setPositiveButton("Forget",(d,b)->{NativeRecoveryMonitor.disable(this);NativeLockdownSnapshot.forget(this);updateLive();}).setNegativeButton("Cancel",null).show();
         });
         button(root,"Retry saved lockdown connection",()->{
             if(NativeAppRoutingService.running()||!NativeLockdownSnapshot.present(this))return;
@@ -195,6 +195,15 @@ public final class NativeAppRoutingActivity extends Activity {
             startForegroundService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.MANUAL_LOCKDOWN_RETRY));
         });
         button(root,"Open Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
+        label(root,"Background recovery monitor · experimental",18);
+        label(root,"Optional: an inexact Android alarm checks for a missing VPN service after a verified strict lockdown session. Up to three unattended requests per boot or explicit re-enable. Android may delay or deny background starts. No recovery without a saved strict configuration and fresh lockdown verification; no force-stop bypass.",13);
+        recoveryMonitorStatus=label(root,NativeRecoveryMonitor.summary(this),13);
+        button(root,"Enable / reset recovery monitor",()->{
+            if(!NativeLockdownSnapshot.present(this)){new android.app.AlertDialog.Builder(this).setMessage("Save a strict lockdown configuration first.").setPositiveButton("OK",null).show();return;}
+            NativeRecoveryMonitor.enable(this);updateLive();
+        });
+        button(root,"Disable recovery monitor",()->{NativeRecoveryMonitor.disable(this);updateLive();});
+        button(root,"Open battery optimization settings",()->startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
         label(root,"Encrypted DNS protocol",14);
         dnsMode=spinner(root,NativeDnsTransportPolicy.LABELS,draft.getInt("dnsMode",0));
         label(root,"DoT: all four providers. DoQ: Quad9 or AdGuard. DoH3: Cloudflare, Quad9 or AdGuard (experimental). Unsupported combinations are refused; select a supported provider before Start. Endpoint bootstrap is configured separately in Tunnels. No plaintext fallback.",13);
@@ -356,6 +365,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(rootRebootButton!=null)rootRebootButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.rebootCheckAvailable(this));
         if(lockdownStatus!=null)lockdownStatus.setText("Saved startup configuration · "+(NativeLockdownSnapshot.present(this)?"present (revalidated on start)":"none")+(busy&&prefs.getBoolean("androidLockdown",false)?" · Android lockdown configured":" · check Android VPN settings"));
         if(bootAuditStatus!=null)bootAuditStatus.setText(NativeBootAudit.summary(this));
+        if(recoveryMonitorStatus!=null)recoveryMonitorStatus.setText(NativeRecoveryMonitor.summary(this));
         if(lockdownSave!=null)lockdownSave.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
         if(lockdownForget!=null)lockdownForget.setEnabled(!busy&&!rootRecoveryBusy&&NativeLockdownSnapshot.present(this));
         startButton.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));

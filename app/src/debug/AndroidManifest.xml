@@ -67,6 +67,7 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <receiver android:name=".NativeRecoveryMonitor" android:exported="false" />
         <service android:name=".NativeAppRoutingService"
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:exported="false" android:foregroundServiceType="specialUse">

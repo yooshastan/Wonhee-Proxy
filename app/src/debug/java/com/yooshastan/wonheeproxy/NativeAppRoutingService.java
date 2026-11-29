@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class NativeAppRoutingService extends VpnService {
     static final String START="com.yooshastan.wonheeproxy.APP_ROUTE_START",STOP="com.yooshastan.wonheeproxy.APP_ROUTE_STOP";
     static final String PREFS="native_app_route_status",TAG="WonheeAppRouting";
+    static final String MONITOR_RECOVERY="com.yooshastan.wonheeproxy.APP_ROUTE_MONITOR_RECOVERY";
     static final String BOOT_RECOVERY="com.yooshastan.wonheeproxy.APP_ROUTE_BOOT_RECOVERY";
     static final String MANUAL_LOCKDOWN_RETRY="com.yooshastan.wonheeproxy.APP_ROUTE_LOCKDOWN_RETRY";
     private boolean automaticStart,manualRetry,automaticOutcomeRecorded;
@@ -178,16 +179,17 @@ public final class NativeAppRoutingService extends VpnService {
         if(GUARD_TEST.equals(action)){if(started.get())guardTest=true;else stopSelf();return restartPolicy();}
         if(STOP.equals(action)){
             if(lockdownActive()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return restartPolicy();}
+            NativeRecoveryMonitor.disarm(this,"Explicit Stop");
             explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;
         }
-        boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action)||BOOT_RECOVERY.equals(action);
+        boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action)||BOOT_RECOVERY.equals(action)||MONITOR_RECOVERY.equals(action);
         boolean userRetry=MANUAL_LOCKDOWN_RETRY.equals(action);
         if(!START.equals(action)&&!systemStart&&!userRetry){if(!started.get())stopSelf();return restartPolicy();}
         if(!started.compareAndSet(false,true))return restartPolicy();
         persistentSession=systemStart||userRetry||lockdownActive();
         automaticStart=systemStart;manualRetry=userRetry;
         if(automaticStart||manualRetry){
-            String source=manualRetry?"Manual saved retry":BOOT_RECOVERY.equals(action)?"BOOT_COMPLETED":action==null?"sticky restart":"Android VPN start";
+            String source=manualRetry?"Manual saved retry":MONITOR_RECOVERY.equals(action)?"Recovery monitor":BOOT_RECOVERY.equals(action)?"BOOT_COMPLETED":action==null?"sticky restart":"Android VPN start";
             NativeBootAudit.record(this,manualRetry?"manual":"automatic",source+" · pid="+android.os.Process.myPid()+" · flags="+flags+" · startId="+id+" · lockdown at entry="+lockdownActive());
         }
         serviceRunning=true;
@@ -208,7 +210,7 @@ public final class NativeAppRoutingService extends VpnService {
         return restartPolicy();
     }
     private void requestStop(){stopping=true;NativeEndpointBootstrap b=bootstrap;if(b!=null)b.close();if(worker!=null)worker.interrupt();}
-    @Override public void onRevoke(){revoked=true;requestStop();super.onRevoke();}
+    @Override public void onRevoke(){NativeRecoveryMonitor.disarm(this,"Android revoked VPN");revoked=true;requestStop();super.onRevoke();}
     @Override public void onDestroy(){requestStop();super.onDestroy();}
     private ConnectivityManager cm(){return (ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);}
     boolean lockdownActive(){return Build.VERSION.SDK_INT>=29&&isAlwaysOn()&&isLockdownEnabled();}
@@ -1056,6 +1058,7 @@ public final class NativeAppRoutingService extends VpnService {
         Log.i(TAG,s);getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("status",s).apply();
         String state=s.startsWith("ACTIVE")?"ACTIVE":s.startsWith("BLOCKED")?"BLOCKED":s.startsWith("RECOVERING")?"RECOVERING":s.startsWith("CAPTURE LOST")?"CAPTURE_LOST":s.startsWith("STOPPED")?"STOPPED":s.startsWith("NOT STARTED")?"FAILED":"STARTING";
         publishMetrics(state);
+        if(state.equals("ACTIVE")&&persistentSession&&!stopping&&guardedSession()&&lockdownActive())NativeRecoveryMonitor.verifiedActive(this);
     }
     private void publishMetrics(String state){
         long now=SystemClock.elapsedRealtime(),out=0,in=0;

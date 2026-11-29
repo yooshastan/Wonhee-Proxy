@@ -13,6 +13,9 @@ public final class NativeGuardLifecycleTest {
             boolean started=(mask&1)!=0,persistent=(mask&2)!=0,stopping=(mask&4)!=0,explicitStop=(mask&8)!=0,revoked=(mask&16)!=0;
             check(NativeGuardLifecycle.keepSticky(started,persistent,stopping,explicitStop,revoked)==(mask==3));
         }
-        System.out.println("Guard reboot, live-state and restart-policy classification PASS");
+        for(int mask=0;mask<64;mask++)for(int attempts=-1;attempts<=4;attempts++){
+            check(NativeGuardLifecycle.monitorMayRequest((mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0,(mask&16)!=0,(mask&32)!=0,attempts)==(mask==31&&attempts>=0&&attempts<3));
+        }
+        System.out.println("Guard reboot, live-state, restart-policy and monitor gates PASS");
     }
 }
