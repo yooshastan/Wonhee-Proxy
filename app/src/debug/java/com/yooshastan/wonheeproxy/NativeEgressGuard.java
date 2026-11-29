@@ -84,7 +84,12 @@ final class NativeEgressGuard {
             runtime.requireNoRetainedFilterObjects();
             runtime.preflight(plan);
             if(plan.validationPlan()!=null)runtime.preflight(plan.validationPlan());
-            if(!prefs(context).edit().putString(KEY,plan.encode()).putInt(BOOT,bootCount(context)).commit())throw new IllegalStateException("EGRESS_JOURNAL_WRITE_FAILED");
+            String encoded=plan.encode();int boot=bootCount(context);
+            if(!prefs(context).edit().putString(KEY,encoded).putInt(BOOT,boot).commit())throw new IllegalStateException("EGRESS_JOURNAL_WRITE_FAILED");
+            // Verify the committed record before the first kernel mutation.
+            if(!encoded.equals(prefs(context).getString(KEY,null))||prefs(context).getInt(BOOT,-1)!=boot)
+                throw new IllegalStateException("EGRESS_JOURNAL_READBACK_FAILED");
+            android.util.Log.i("WonheeAppRouting","GUARD AUDIT — ownership journal committed; UID="+android.os.Process.myUid()+" boot="+boot);
             try{
                 if(strictIp)runtime.installStrict(plan);else runtime.install(plan);
                 if(plan.validationPlan()!=null)runtime.installValidation(plan.validationPlan());

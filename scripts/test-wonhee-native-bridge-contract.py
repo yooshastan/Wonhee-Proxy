@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(191)' in gradle
+assert 'versionCode.set(192)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.30.1-stable-update-path')" in gradle
+assert "versionName.set('0.30.2-guided-persistent-protection')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -530,3 +530,11 @@ assert 'MONITOR_RECOVERY.equals(action)' in app_routing
 assert 'NativeRecoveryMonitor.disarm(this,"Android revoked VPN")' in app_routing
 assert 'NativeRecoveryMonitor.disable(this);NativeLockdownSnapshot.forget(this)' in ui_activity
 assert 'attempts+1' in monitor and 'VpnService.prepare(context)' in monitor
+
+# Guided persistent protection reuses the validated strict snapshot and read-only preflight.
+assert 'this::guidePersistentProtection' in ui_activity and 'this::retryPersistentConnection' in ui_activity
+assert 'NativeEgressGuard.requireCleanFilterBeforeBootstrap(this)' in ui_activity
+assert 'guidedSelection=true' in ui_activity and 'if(guidedSelection)return' in ui_activity
+assert 'allApps.setChecked(true)' in ui_activity and 'protectionMode.setSelection(PROTECT_STRICT)' in ui_activity
+assert 'NativeLockdownSnapshot.save(this,config)' in ui_activity and 'NativeRecoveryMonitor.enable(this)' in ui_activity
+assert 'EGRESS_JOURNAL_READBACK_FAILED' in egress and egress.index('EGRESS_JOURNAL_READBACK_FAILED') < egress.index('runtime.installStrict(plan)')
