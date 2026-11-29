@@ -581,3 +581,11 @@ assert 'NativeProfileArchive.open(packet,pass)' in ui_activity and 'NativePeerPr
 assert ui_activity.index('clear=NativeProfileArchive.open(packet,pass)') < ui_activity.index('NativePeerProfiles.restoreArchive(this,clear')
 assert 'FLAG_SECURE' in ui_activity and 'IME_FLAG_NO_PERSONALIZED_LEARNING' in ui_activity
 assert 'replaceNamedProfiles(Arrays.asList(SLOTS),Arrays.asList(slots))' in profiles
+
+# User-initiated fixed-host protected HTTPS evidence, never Android validation or a bypass.
+assert 'WEB_TEST.equals(action)' in app_routing and 'NativeAppRoutingService.WEB_TEST' in ui_activity
+assert 'NativeProtectedWebProbe.tuple(key.remote,key.localPort,key.remotePort,key.proto,w.ip,w.port)' in protected_dns
+assert 'network.bindSocket(raw)' in protected_dns and 'registerWeb(raw,target,epoch)' in protected_dns
+assert 'NativeProtectedWebProbe.require204(tls.getInputStream())' in protected_dns
+assert 'if(Build.VERSION.SDK_INT<30)return "Unknown"' in app_routing
+assert 'relay.invalidateWeb()' in app_routing and 'webEpoch==epoch' not in protected_dns or 'epoch==webEpoch' in protected_dns

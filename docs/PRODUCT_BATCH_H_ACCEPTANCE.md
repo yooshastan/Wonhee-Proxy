@@ -45,3 +45,7 @@ Physical Wi-Fi loses VALIDATED with strict guard + native lockdown. Observed roo
 
 ## Delivery gate
 Latest commit CI (Android, native, archive/backup tests) green; install using existing dev identity with strict version check and exact-owned update preparation. Device acceptance is not inferred from CI. Batch I handles production signer, public distribution, long-duration recovery and independent leak validation. Do not call a debug preview a customer-ready release.
+
+### Protected HTTPS reachability (not physical validation)
+- Explicit user action, fixed host and path, configured encrypted DNS route only; exact own-UID TCP tuple inside VPN, no protect() or underlay fallback. Verify 204 with authenticated TLS; refusal on redirects, malformed responses, wrong tuple, held role and expired evidence.
+- Confirm a successful check while Android Wi-Fi is unvalidated and both public exits are usable; stop/hold/migrate and confirm old success is cleared. In Global DNS mode test only the configured DNS exit, not both. This is additional evidence, not an OS Wi-Fi warning fix.

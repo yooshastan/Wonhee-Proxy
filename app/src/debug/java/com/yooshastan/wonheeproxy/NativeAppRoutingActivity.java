@@ -42,7 +42,8 @@ public final class NativeAppRoutingActivity extends Activity {
     private volatile boolean rootRecoveryBusy;
     private boolean guidedSelection;
     private Button guidedProtectionHome,guidedProtectionButton,homeRetry,prepareUpdateHome,prepareUpdateProtection,everydayButton;
-    private TextView homeHealth,maintenanceStatus;
+    private TextView homeHealth,maintenanceStatus,webTestStatus;
+    private Button webTestButton;
     private final TextView[] profileReceipts=new TextView[3];
     private volatile boolean archiveBusy;
     private String maintenanceReceipt="No update preparation performed";
@@ -89,6 +90,8 @@ public final class NativeAppRoutingActivity extends Activity {
         guidedStatusHome=label(root,"Persistent protection · setup",14);
         homeHealth=label(root,"Connection health · awaiting evidence",14);
         homeHealth.setPadding(dp(12),dp(10),dp(12),dp(10));homeHealth.setBackground(round(SURFACE,14));
+        webTestStatus=label(root,"Protected internet check · not tested",13);
+        webTestButton=button(root,"Check protected internet",()->new android.app.AlertDialog.Builder(this).setTitle("Check protected internet?").setMessage("Sends a fixed DNS query and authenticated HTTPS request to connectivitycheck.gstatic.com through each configured active DNS exit, only with a verified root guard. Does not change Android Wi-Fi validation, routing, or lockdown. No direct fallback.").setPositiveButton("Check",(d,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.WEB_TEST))).setNegativeButton("Cancel",null).show());
         homeRetry=button(root,"Retry saved persistent connection",this::retryPersistentConnection);
         guidedProtectionHome=button(root,"Set up persistent protection",this::guidePersistentProtection);
         LinearLayout homeTools=fold(root,"Settings, backup & maintenance");
@@ -436,6 +439,8 @@ public final class NativeAppRoutingActivity extends Activity {
             +"\nRoot firewall · "+(freshGuard?"Verified in latest service report":active?"Not verified":"No current proof")
             +"\nPeer evidence · "+(active?prefs.getString("peerEvidence","Not reported"):"Not active")
             +"\nSaved startup · "+(NativeLockdownSnapshot.present(this)?"Present":"None"));
+        if(webTestStatus!=null){webTestStatus.setVisibility(active?View.VISIBLE:View.GONE);webTestStatus.setText("Protected internet · "+(active?prefs.getString("protectedWebTest","Not tested"):"Not active"));}
+        if(webTestButton!=null){webTestButton.setVisibility(active?View.VISIBLE:View.GONE);webTestButton.setEnabled(freshGuard);}
         if(homeRetry!=null){homeRetry.setVisibility(!busy&&NativeLockdownSnapshot.present(this)?View.VISIBLE:View.GONE);homeRetry.setEnabled(!rootRecoveryBusy);}
         if(prepareUpdateHome!=null)prepareUpdateHome.setEnabled(!rootRecoveryBusy);
         if(prepareUpdateProtection!=null)prepareUpdateProtection.setEnabled(!rootRecoveryBusy);
@@ -843,6 +848,7 @@ public final class NativeAppRoutingActivity extends Activity {
             .append("\nPhysical validation mismatch (fresh active only): ").append(live&&"ACTIVE".equals(state)&&p.getBoolean("wifiValidationMismatch",false))
             .append("\nAndroid VPN validation (fresh active only): ").append(live&&"ACTIVE".equals(state)?p.getString("vpnAndroidValidation","Unknown"):"Unknown")
             .append("\nValidation DNS bridge (fresh active only): ").append(live&&"ACTIVE".equals(state)?(p.getString("validationStatus","Off").equals("Off")?"Off":"Configured; see Protection"):"Unknown")
+            .append("\nProtected HTTPS check (fresh active only): ").append(live&&"ACTIVE".equals(state)?p.getString("protectedWebTest","Not tested"):"Not active")
             .append("\nValidation losses (last recorded): ").append(p.getLong("validationLosses",0))
             .append("\nDNS provider index: ").append(p.getInt("dnsActiveProvider",-1))
             .append("\nDNS transport index: ").append(p.getInt("dnsActiveMode",-1))

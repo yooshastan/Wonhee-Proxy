@@ -42,6 +42,11 @@ jobs:
           javac -d /tmp/wonhee-dns-codec app/src/debug/java/com/yooshastan/wonheeproxy/NativeEndpointDnsMessage.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeBootstrapHttp.java core-tests/NativeEndpointDnsMessageTest.java core-tests/NativeBootstrapHttpTest.java
           java -cp /tmp/wonhee-dns-codec com.yooshastan.wonheeproxy.NativeEndpointDnsMessageTest
           java -cp /tmp/wonhee-dns-codec com.yooshastan.wonheeproxy.NativeBootstrapHttpTest
+      - name: Verify protected web health framing and exact socket policy
+        run: |
+          mkdir -p /tmp/wonhee-web-probe
+          javac -d /tmp/wonhee-web-probe app/src/debug/java/com/yooshastan/wonheeproxy/NativeProtectedWebProbe.java core-tests/NativeProtectedWebProbeTest.java
+          java -cp /tmp/wonhee-web-probe com.yooshastan.wonheeproxy.NativeProtectedWebProbeTest
       - name: Verify portable encrypted profile archive authentication
         run: |
           mkdir -p /tmp/wonhee-profile-archive
