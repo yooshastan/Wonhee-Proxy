@@ -48,6 +48,8 @@ jobs:
           javac -d /tmp/wonhee-web-probe app/src/debug/java/com/yooshastan/wonheeproxy/NativeProtectedWebProbe.java core-tests/NativeProtectedWebProbeTest.java
           java -cp /tmp/wonhee-web-probe com.yooshastan.wonheeproxy.NativeProtectedWebProbeTest
           bash scripts/test-wonhee-validation-admission.sh
+      - name: Verify isolated validation kernel redirect boundary
+        run: bash scripts/test-wonhee-validation-kernel-origin.sh
       - name: Verify portable encrypted profile archive authentication
         run: |
           mkdir -p /tmp/wonhee-profile-archive
