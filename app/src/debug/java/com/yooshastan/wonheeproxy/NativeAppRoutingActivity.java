@@ -44,6 +44,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private Button dnsTestButton,functionalTestButton;
     private TextView functionalStatus;
     private android.content.SharedPreferences draft;
+    private static final String CONFIRMED_HOME="confirmedHomeCidr_v1";
     private static final class AppRow {
         final String pkg;final CheckBox selected;final Spinner category,role;final int suggested;
         AppRow(String p,CheckBox s,Spinner c,Spinner r,int suggestion){pkg=p;selected=s;category=c;role=r;suggested=suggestion;}
@@ -55,7 +56,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.29.2 PREVIEW",12);
+        label(header,"PROXY  /  0.29.3 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -72,7 +73,7 @@ public final class NativeAppRoutingActivity extends Activity {
         speed=label(root,"↓ 0 B/s   ↑ 0 B/s",20);speed.setPadding(dp(12),dp(12),dp(12),dp(8));
         blocked=label(root,"Blocked DNS · 0",17);blocked.setPadding(dp(12),dp(8),dp(12),dp(12));blocked.setBackground(round(PINK,14));
         startButton=button(root,"Start connection",()->{
-            try{makeIntent();save();Intent consent=VpnService.prepare(this);if(consent!=null)startActivityForResult(consent,VPN);else launch();}
+            try{makeIntent();confirmHomeSelection();save();Intent consent=VpnService.prepare(this);if(consent!=null)startActivityForResult(consent,VPN);else launch();}
             catch(Exception e){notice.setText("Start refused: "+preflightReason(e));}
         });startButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));startButton.setTextColor(0xffffffff);
         stopButton=button(root,"Stop connection",()->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP)));
@@ -102,10 +103,10 @@ public final class NativeAppRoutingActivity extends Activity {
             EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;root.addView(ip);
         }
         home=new CheckBox(this);home.setText("Include Home private route");home.setChecked(draft.getBoolean("home",true));root.addView(home);
-        homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setHint("Private Home IPv4 CIDR");homeCidr.setText(draft.getString("homeCidr",""));root.addView(homeCidr);
+        homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setSaveEnabled(false);homeCidr.setHint("Private Home IPv4 CIDR");homeCidr.setText(restoreHomeSelection());root.addView(homeCidr);
         button(root,"Choose authorized Home route",this::pickHomeRoute);
         label(root,"Default Internet exit",15);fallback=spinner(root,new String[]{"Exit A","Exit B"},draft.getInt("default",0));
-        button(root,"Save & return home",()->{save();showPage(0);});
+        button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[3];
         label(root,"Protection",23);
         label(root,"Local UDP and TCP DNS use the selected authenticated encrypted transport and DNS routing strategy. DoT and QUIC reuse authenticated connections. No transport fallback. Application-owned DoH is not intercepted. Captured IPv6 is blocked. The default guard is in-process only; the optional root trial below covers additional physical egress.",14);
@@ -194,7 +195,7 @@ public final class NativeAppRoutingActivity extends Activity {
             try{RootBlocklistStore.restorePrevious(getFilesDir());runOnUiThread(this::refresh);}
             catch(Exception e){runOnUiThread(()->hostsStatus.setText("Restore refused: no valid previous list"));}
         },"WonheeHostsRestore").start());
-        button(root,"Save & return home",()->{save();showPage(0);});
+        button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[2];
         label(root,"Routing",23);
         allApps=new CheckBox(this);allApps.setText("Capture all apps in this Android user (preview)");allApps.setChecked(draft.getBoolean("allApps",false));root.addView(allApps);
@@ -253,7 +254,7 @@ public final class NativeAppRoutingActivity extends Activity {
             public void afterTextChanged(android.text.Editable x){}
         });
         button(root,"Check configuration (offline)",()->{try{makeIntent();notice.setText("Offline configuration passed. Network/TLS/peer tests run at Start.");}catch(Exception e){notice.setText("Configuration refused: "+preflightReason(e));}showPage(0);});
-        button(root,"Save & return home",()->{save();notice.setText("Saved. Stop and Start to apply changes.");showPage(0);});
+        button(root,"Save & return home",()->{try{confirmHomeSelection();save();notice.setText("Saved. Stop and Start to apply changes.");showPage(0);}catch(Exception e){notice.setText("Home route not saved: "+preflightReason(e));showPage(0);}});
         root=pages[4];
         label(root,"Activity",23);
         label(root,"Routing evidence · open two browsers assigned to different exits, test their public IPs, and stream Moka. Per-port flow counts below show admitted connections, not verified remote identities.",13);
@@ -339,13 +340,33 @@ public final class NativeAppRoutingActivity extends Activity {
             .replace("\nDNS firewall drops=","\n\nProtection counters\nDNS firewall drops=")
             .replace("\nactive tuples=","\n\nFlow accounting\nactive tuples=");
     }
+    private String restoreHomeSelection(){
+        String current=draft.getString("homeCidr","");
+        try{
+            SecureTunnelProfileStore.Profile profile=NativePeerProfiles.load(this)[2];
+            if(profile==null)return current;
+            String selected=NativeHomeRoutes.restoreSelection(profile.configuration,draft.getString(CONFIRMED_HOME,""),current);
+            android.content.SharedPreferences.Editor e=draft.edit().putString("homeCidr",selected);
+            if(!selected.isEmpty())e.putString(CONFIRMED_HOME,selected);
+            else e.remove(CONFIRMED_HOME);
+            if(!e.commit())throw new java.io.IOException("Home route save failed");
+            return selected;
+        }catch(Exception e){return current;}
+    }
+    private void confirmHomeSelection()throws Exception{
+        if(!home.isChecked())return;
+        String selected=homeCidr.getText().toString().trim();
+        NativePeerProfiles.requireSavedHomeRoute(this,selected);
+        if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).commit())
+            throw new java.io.IOException("Home route save failed");
+    }
     private void pickHomeRoute(){
         try{
             SecureTunnelProfileStore.Profile profile=NativePeerProfiles.load(this)[2];
             if(profile==null){notice.setText("Import Home first.");showPage(0);return;}
             List<String> routes=NativeHomeRoutes.fromConfig(profile.configuration);
             if(routes.isEmpty()){new android.app.AlertDialog.Builder(this).setTitle("No private IPv4 route detected").setMessage("Enter a specific private CIDR covered by AllowedIPs. Broad Internet defaults are not suggested.").setPositiveButton("OK",null).show();return;}
-            new android.app.AlertDialog.Builder(this).setTitle("Authorized Home routes").setItems(routes.toArray(new String[0]),(d,i)->{homeCidr.setText(routes.get(i));home.setChecked(true);}).setNegativeButton("Cancel",null).show();
+            new android.app.AlertDialog.Builder(this).setTitle("Authorized Home routes").setItems(routes.toArray(new String[0]),(d,i)->{homeCidr.setText(routes.get(i));home.setChecked(true);try{confirmHomeSelection();}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Home route could not be saved. Try again.").setPositiveButton("OK",null).show();}}).setNegativeButton("Cancel",null).show();
         }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Home profile could not be read.").setPositiveButton("OK",null).show();}
     }
     private Spinner spinner(LinearLayout root,String[] options,int index){
@@ -446,6 +467,13 @@ public final class NativeAppRoutingActivity extends Activity {
         android.content.SharedPreferences.Editor e=draft.edit();
         for(String key:draft.getAll().keySet())if(routingKey(key))e.remove(key);
         for(Iterator<String> it=values.keys();it.hasNext();){String k=it.next();putRoutingValue(e,k,values.get(k));}
+        // A covered explicit backup selection is legitimate. An invalid
+        // legacy draft must not overwrite the confirmed route.
+        try{
+            SecureTunnelProfileStore.Profile profile=NativePeerProfiles.load(this)[2];
+            String imported=values.getString("homeCidr");
+            if(profile!=null&&NativeHomeRoutes.covers(profile.configuration,imported))e.putString(CONFIRMED_HOME,imported);
+        }catch(Exception ignored){}
         if(!e.commit())throw new java.io.IOException("Could not save routing backup");
         draftReady=false;recreate();
     }
@@ -530,7 +558,11 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         if(request>=IMPORT&&request<IMPORT+3&&data!=null&&data.getData()!=null){
             try(InputStream in=getContentResolver().openInputStream(data.getData())){
-                NativePeerProfiles.save(this,request-IMPORT,in);refresh();if(request==IMPORT+2){try{List<String> routes=NativeHomeRoutes.fromConfig(NativePeerProfiles.load(this)[2].configuration);if(routes.size()==1)homeCidr.setText(routes.get(0));else if(!routes.isEmpty())pickHomeRoute();}catch(Exception ignored){}}
+                NativePeerProfiles.save(this,request-IMPORT,in);refresh();
+                if(request==IMPORT+2){
+                    String restored=restoreHomeSelection();homeCidr.setText(restored);
+                    if(restored.isEmpty())pickHomeRoute();
+                }
             }catch(NativePeerProfiles.Rejected e){notice.setText("Import refused: "+e.code);showPage(0);}
             catch(Exception|LinkageError e){notice.setText("Import refused");showPage(0);}
         }

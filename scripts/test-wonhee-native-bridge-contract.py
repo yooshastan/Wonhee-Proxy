@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 2
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(183)' in gradle
+assert 'versionCode.set(184)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.29.2-lifecycle-safety')" in gradle
+assert "versionName.set('0.29.3-home-route-retention')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -468,3 +468,7 @@ assert " -w 3 --noflush" in egress_runtime and "EGRESS_REPAIR_FOREIGN_PREDECESSO
 assert "runtime.requireRebootAbsence(p)" in egress and "NativeGuardLifecycle.laterBoot(" in egress
 assert "Check previous guard after reboot" in ui_activity and "NativeEgressGuard.acknowledgeReboot(this)" in ui_activity
 assert "revoked=true;requestStop()" in app_routing and "CAPTURE LOST — Android revoked VPN" in app_routing
+
+assert "confirmedHomeCidr_v1" in ui_activity and "homeCidr.setSaveEnabled(false)" in ui_activity
+assert "NativeHomeRoutes.restoreSelection(" in ui_activity and "confirmHomeSelection()" in ui_activity
+assert "NativePeerProfiles.requireSavedHomeRoute(this,selected)" in ui_activity

@@ -27,6 +27,15 @@ final class NativeHomeRoutes {
         }
         return false;
     }
+    // Prefer a still-authorized confirmed route, then a valid legacy draft.
+    // Only a unique explicit host route may be recovered automatically.
+    static String restoreSelection(String config,String confirmed,String draft){
+        if(confirmed!=null&&covers(config,confirmed))return confirmed;
+        if(draft!=null&&covers(config,draft))return draft;
+        List<String> candidates=fromConfig(config);
+        if(candidates.size()==1&&candidates.get(0).endsWith("/32"))return candidates.get(0);
+        return "";
+    }
     static List<String> fromConfig(String config){
         Set<String> found=new LinkedHashSet<>();
         if(config==null||config.length()>65536)return Collections.emptyList();
