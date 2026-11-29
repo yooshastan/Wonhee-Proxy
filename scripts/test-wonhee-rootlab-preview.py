@@ -343,8 +343,8 @@ assert 'RootlabReadinessActivity' not in production_manifest, (
 )
 assert "versionCode 108" in gradle and "versionName '0.15.61-connection-setup'" in gradle
 assert "selector().withBuildType('debug')" in gradle
-assert "output.versionCode.set(190)" in gradle
-assert "output.versionName.set('0.30.0-background-recovery-monitor')" in gradle
+assert "output.versionCode.set(191)" in gradle
+assert "output.versionName.set('0.30.1-stable-update-path')" in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
 assert "new ToolsInstaller(getApplicationContext(), shell)" in source
 assert ".ensureToolsAvailable()" in source
