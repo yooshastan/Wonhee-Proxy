@@ -197,7 +197,7 @@ public final class NativeAppRoutingService extends VpnService {
                 try{
                     while(!stopping&&!lockdownActive()&&NativeLockdownSnapshot.present(this)&&SystemClock.elapsedRealtime()<until)
                         Thread.sleep(500);
-                    if(stopping)return;
+                    if(stopping)throw new InterruptedException();
                     persistentSession=lockdownActive();
                     if(!persistentSession)throw new IllegalStateException();
                 }catch(Exception failure){
