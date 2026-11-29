@@ -34,7 +34,17 @@ public final class NativeRoutingSafetyTest {
         check(!NativeRoutingSafety.peerTrafficAllowed(2,2,partial));
         check(!NativeRoutingSafety.internetReady(3,new long[]{-1,0,0}));
         check(!NativeRoutingSafety.peerTrafficAllowed(2,3,new long[]{0,-1,0}));
-        check(!NativeRoutingSafety.internetReady(1,new long[]{0,0,0}));
+        check(NativeRoutingSafety.internetReady(1,new long[]{0,0,0}));
+        check(NativeRoutingSafety.internetReady(1,new long[]{0}));
+        check(!NativeRoutingSafety.internetReady(1,new long[]{-1,0,0}));
+        check(!NativeRoutingSafety.verifiedRole(1,1,new long[]{0,0,0}));
+        check(!NativeRoutingSafety.peerTrafficAllowed(2,1,new long[]{0,0,0}));
+        check(NativeRoutingSafety.peerCount(true,false,false)==1);
+        check(NativeRoutingSafety.peerCount(false,false,true)==2);
+        check(NativeRoutingSafety.peerCount(false,true,true)==3);
+        for(int i=1;i<=3;i++)try{
+            NativeRoutingSafety.peerCount(true,(i&1)!=0,(i&2)!=0);throw new AssertionError("invalid single scope");
+        }catch(IllegalArgumentException expected){}
         check(!NativeRoutingSafety.internetReady(3,null));
         check(!NativeRoutingSafety.internetReady(3,new long[]{0,0}));
         partial[2]=0;

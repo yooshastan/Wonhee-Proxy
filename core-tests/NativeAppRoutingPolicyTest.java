@@ -30,6 +30,13 @@ public class NativeAppRoutingPolicyTest {
   eq(p.dnsExit(key("8.8.8.8",6,53),regional,false,2,0),-1);
   eq(p.dnsExit(key("1.1.1.1",17,53),regional,false,2,0),-1);
   eq(p.dnsExit(dns,regional,false,3,0),-1);
+  NativeAppRoutingPolicy single=new NativeAppRoutingPolicy(null,0,cat,pro,1);
+  eq(single.choose(key("8.8.8.8",6,80),regional,false),-1);
+  eq(single.choose(key("8.8.8.8",6,443),regional,false),0);
+  eq(single.dnsExit(dns,regional,false,0,0),-1);
+  eq(single.dnsExit(dns,direct,false,0,1),-1);
+  eq(single.dnsExit(dns,direct,false,0,0),0);
+  eq(single.choose(key("10.0.0.169",6,443),direct,false),-1);
   pro[3]=0;
   NativeAppRoutingPolicy dnsOverride=new NativeAppRoutingPolicy(null,0,cat,pro);
   eq(dnsOverride.dnsExit(dns,regional,false,2,1),0);

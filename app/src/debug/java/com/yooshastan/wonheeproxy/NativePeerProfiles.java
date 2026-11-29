@@ -151,10 +151,13 @@ final class NativePeerProfiles {
         return prepare(context,home,overrides,localAddresses,null,true);
     }
     static String[] prepare(Context context,boolean home,String[] overrides,String[] localAddresses,NativeEndpointBootstrap resolver,boolean offline) throws Exception {
+        return prepare(context,home,overrides,localAddresses,resolver,offline,false);
+    }
+    static String[] prepare(Context context,boolean home,String[] overrides,String[] localAddresses,NativeEndpointBootstrap resolver,boolean offline,boolean single) throws Exception {
         SecureTunnelProfileStore.Profile[] slots;
         try { slots=load(context); }
         catch(Exception failure) { throw new Rejected("ENCRYPTED_STORE_UNAVAILABLE"); }
-        int count=home?3:2;
+        int count=NativeRoutingSafety.peerCount(single,home,false);
         String[] configs=new String[count];
         java.util.Map<String,Integer> pairs=new java.util.HashMap<>();
         for(int i=0;i<count;i++) {

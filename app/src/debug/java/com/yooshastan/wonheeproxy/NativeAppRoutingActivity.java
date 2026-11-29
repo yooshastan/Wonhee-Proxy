@@ -31,7 +31,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private static final int BG=0xfffbf7ff, INK=0xff30233e, ACCENT=0xff68449b, SURFACE=0xffefe6fa, PINK=0xfff9e0ed, MUTED=0xff62546e, CARD=0xffffffff;
     private static final String[] SECTIONS={"Home","Tunnels","Routing","Protection","Activity"};
     private EditText homeCidr;
-    private CheckBox home,allApps;
+    private CheckBox home,allApps,singleExit;
     private Spinner fallback,dnsProvider,dnsRole,dnsMode,dnsAlternate,networkPreference,bootstrapOption,dnsStrategy;
     private CheckBox hostsEnabled,blockExternal853,autoRecovery,rootLocalDiscovery;
     private Spinner protectionMode;
@@ -109,7 +109,7 @@ public final class NativeAppRoutingActivity extends Activity {
         root=pages[1];
         label(root,"Tunnels",23);
         label(root,"Your encrypted WireGuard profiles",16);
-        label(root,"Exit A and B carry Internet traffic. Home is optional and only for authorized private destinations.",14);
+        label(root,"Choose one Internet exit in Standard, or two Internet exits with optional Home for authorized private destinations.",14);
         profiles=label(root,"",14);
         for(int i=0;i<3;i++){
             final int slot=i;
@@ -119,7 +119,9 @@ public final class NativeAppRoutingActivity extends Activity {
             button(tunnelCard,"Import or replace profile",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot));
             EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;LinearLayout endpointOptions=fold(tunnelCard,"Advanced endpoint override");endpointOptions.addView(ip);
         }
-        home=new CheckBox(this);home.setText("Include Home private route");home.setChecked(draft.getBoolean("home",true));root.addView(home);
+        singleExit=new CheckBox(this);singleExit.setText("Single tunnel · Exit A (Standard)");singleExit.setChecked(draft.getBoolean("singleExit",!draft.contains("home")));root.addView(singleExit);
+        label(root,"Exit B and Home remain saved but inactive in single mode. Rules assigned to inactive exits are blocked, never silently reassigned. Select Exit A for default Internet and DNS, turn off Home, and choose Standard protection.",13);
+        home=new CheckBox(this);home.setText("Include Home private route");home.setChecked(draft.getBoolean("home",false));root.addView(home);
         homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setSaveEnabled(false);homeCidr.setHint("Private Home IPv4 CIDR");homeCidr.setText(restoreHomeSelection());root.addView(homeCidr);
         button(root,"Choose authorized Home route",this::pickHomeRoute);
         label(root,"Default Internet exit",15);fallback=spinner(root,new String[]{"Exit A","Exit B"},draft.getInt("default",0));
@@ -132,7 +134,7 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"Wi-Fi or cellular preferences use the other eligible network if needed. With the root guard active, a candidate can be tried even without Android validation, but fresh authenticated peer handshakes are required. Prefer Wi-Fi returns to eligible Wi-Fi after a stable selection and cooldown. Alternate trials have a 15-second handshake budget; failures prefer the prior eligible link. Android best available does not guarantee return to Wi-Fi. Migration requires automatic recovery. Changes apply on next Start.",13);
         label(root,"Live peer evidence",18);
         peerDetailsStatus=label(root,"Not active",14);
-        label(root,"Both Internet exits must authenticate. If Home alone is unavailable after the handshake budget, its traffic stays blocked; the existing Home peer remains open for authentication. Peer handshake age and encrypted byte counters are transport evidence, not proof that every app can reach its destination. Use Prefer Wi-Fi for automatic Wi-Fi return. Controlled recovery tries the current eligible network first.",13);
+        label(root,"All enabled Internet exits must authenticate. If Home alone is unavailable after the handshake budget, its traffic stays blocked; the existing Home peer remains open for authentication. Peer handshake age and encrypted byte counters are transport evidence, not proof that every app can reach its destination. Use Prefer Wi-Fi for automatic Wi-Fi return. Controlled recovery tries the current eligible network first.",13);
         root=tunnelRoot;
         button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[3];
@@ -276,7 +278,7 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[2];
         label(root,"Routing",23);
-        allApps=new CheckBox(this);allApps.setText("Capture all apps in this Android user (preview)");allApps.setChecked(draft.getBoolean("allApps",false));root.addView(allApps);
+        allApps=new CheckBox(this);allApps.setText("Capture all apps in this Android user (preview)");allApps.setChecked(draft.getBoolean("allApps",!draft.contains("home")));root.addView(allApps);
         allApps.setOnCheckedChangeListener((v,on)->{if(guidedSelection)return;if(on)new android.app.AlertDialog.Builder(this).setTitle("All-app preview").setMessage("All app traffic in this Android user is captured after VPN startup. Unknown owners, conflicting shared UIDs, unsupported protocols and IPv6 are blocked. Some system or LAN services may stop working. Stop restores normal networking. Not an always-on kill switch.").setPositiveButton("Use all-app preview",(d,b)->autoSave()).setNegativeButton("Keep selected apps",(d,b)->allApps.setChecked(false)).setOnCancelListener(d->allApps.setChecked(false)).show();else autoSave();});
         label(root,"Default Internet exit · change in Tunnels",14);
         button(root,"Export routing rules (JSON)",()->{save();startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-routing-v1.json"),EXPORT_RULES);});
@@ -463,7 +465,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(functionalTestButton!=null)functionalTestButton.setEnabled(busy&&active);
         if(functionalStatus!=null)functionalStatus.setText("Functional DNS test · "+(active?prefs.getString("dnsFunctional","Not tested"):"Not active"));
         int selected=0;for(AppRow r:apps)if(r.selected.isChecked())selected++;
-        if(summary!=null)summary.setText("Next connection · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
+        if(summary!=null)summary.setText("Next connection · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(singleExit.isChecked()?"1 exit · Exit A":home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
         if(validationStatus!=null)validationStatus.setText("Validation bridge · "+(busy?prefs.getString("validationStatus","Pending"):"Off"));
         if(rootGuardStatus!=null)rootGuardStatus.setText("Root guard · "+(state.equals("STALE")?"Service heartbeat stale · protection unconfirmed":busy?prefs.getString("egressGuardStatus","Waiting for VPN") : NativeEgressGuard.staleStatus(this)));
         if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy);
@@ -532,7 +534,7 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     private int value(Spinner spinner){return VALUES[spinner.getSelectedItemPosition()];}
     private void save(){
-        android.content.SharedPreferences.Editor e=draft.edit().putBoolean("home",home.isChecked()).putString("homeCidr",homeCidr.getText().toString().trim()).putInt("default",fallback.getSelectedItemPosition());
+        android.content.SharedPreferences.Editor e=draft.edit().putBoolean("singleExit",singleExit.isChecked()).putBoolean("home",home.isChecked()).putString("homeCidr",homeCidr.getText().toString().trim()).putInt("default",fallback.getSelectedItemPosition());
         e.putInt("bootstrapOption",bootstrapOption.getSelectedItemPosition()).putBoolean("allApps",allApps.isChecked()).putBoolean("autoRecovery",autoRecovery.isChecked()).putInt("networkPreference",networkPreference.getSelectedItemPosition());
         e.putBoolean("rootEgressGuard",rootGuardSelected()).putBoolean("rootLocalDiscovery",discoverySelected()).putBoolean("validationCompat",bridgeSelected()).putBoolean("strictIpGuard",strictSelected());
         e.putInt("dnsStrategy",dnsStrategy.getSelectedItemPosition()).putInt("dnsMode",dnsMode.getSelectedItemPosition()).putInt("dnsProvider",dnsProvider.getSelectedItemPosition()).putInt("dnsRole",dnsRole.getSelectedItemPosition()).putInt("dnsAlternate",dnsAlternate.getSelectedItemPosition()).putBoolean("hostsEnabled",hostsEnabled.isChecked()).putBoolean("blockExternal853",blockExternal853.isChecked());
@@ -566,7 +568,7 @@ public final class NativeAppRoutingActivity extends Activity {
         for(Spinner v:categories)v.setOnItemSelectedListener(change);
         for(Spinner v:protocols)v.setOnItemSelectedListener(change);
         for(AppRow r:apps){r.category.setOnItemSelectedListener(change);r.role.setOnItemSelectedListener(change);}
-        for(CheckBox v:new CheckBox[]{home,hostsEnabled,blockExternal853,autoRecovery,rootLocalDiscovery})v.setOnCheckedChangeListener((b,on)->autoSave());
+        for(CheckBox v:new CheckBox[]{singleExit,home,hostsEnabled,blockExternal853,autoRecovery,rootLocalDiscovery})v.setOnCheckedChangeListener((b,on)->autoSave());
         android.text.TextWatcher edits=new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
             public void onTextChanged(CharSequence s,int st,int b,int c){autoSave();}
@@ -582,13 +584,13 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     private static boolean appKey(String key,String prefix){return key.startsWith(prefix)&&AppUseCategories.validPackageName(key.substring(prefix.length()));}
     private static boolean routingKey(String k){
-        return k.equals("dnsStrategy")||k.equals("dnsRole")||k.equals("default")||k.equals("allApps")||k.equals("home")||k.equals("homeCidr")
+        return k.equals("dnsStrategy")||k.equals("dnsRole")||k.equals("default")||k.equals("allApps")||k.equals("home")||k.equals("singleExit")||k.equals("homeCidr")
             ||indexedKey(k,"cat",AppUseCategories.LABELS.length)||indexedKey(k,"proto",NativeAppRoutingPolicy.SELECTORS.length)
             ||appKey(k,"selected:")||appKey(k,"category:")||appKey(k,"role:");
     }
     private static void putRoutingValue(android.content.SharedPreferences.Editor e,String k,Object v){
         if(!routingKey(k))throw new IllegalArgumentException("Unknown routing key");
-        if(k.equals("allApps")||k.equals("home")||appKey(k,"selected:")){
+        if(k.equals("allApps")||k.equals("home")||k.equals("singleExit")||appKey(k,"selected:")){
             if(!(v instanceof Boolean))throw new IllegalArgumentException("Invalid boolean");
             e.putBoolean(k,(Boolean)v);return;
         }
@@ -939,14 +941,17 @@ public final class NativeAppRoutingActivity extends Activity {
         if(NativeEgressGuard.pending(this)&&!NativeAppRoutingService.running())throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
         if(rootGuardSelected()&&!allApps.isChecked())throw new NativePeerProfiles.Rejected("EGRESS_REQUIRES_ALL_APP_CAPTURE");
         if(!NativeDnsTransportPolicy.supports(dnsProvider.getSelectedItemPosition(),dnsMode.getSelectedItemPosition()))throw new IllegalArgumentException("unsupported DNS combination");
-        boolean useHome=home.isChecked();String cidr=homeCidr.getText().toString().trim();
+        boolean useHome=home.isChecked(),single=singleExit.isChecked();String cidr=homeCidr.getText().toString().trim();
+        if(single&&(useHome||rootGuardSelected()||fallback.getSelectedItemPosition()!=0||dnsRole.getSelectedItemPosition()!=0))
+            throw new NativePeerProfiles.Rejected("SINGLE_REQUIRES_STANDARD_EXIT_A");
+        int requestedCount=NativeRoutingSafety.peerCount(single,useHome,rootGuardSelected());
         int[] cat=new int[categories.length],proto=new int[protocols.length];String[] ips=new String[3];
         for(int i=0;i<cat.length;i++)cat[i]=value(categories[i]);
         for(int i=0;i<proto.length;i++)proto[i]=value(protocols[i]);
         for(int i=0;i<3;i++)ips[i]=overrides[i].getText().toString().trim();
         int def=fallback.getSelectedItemPosition();
         if(useHome)NativePeerProfiles.requireSavedHomeRoute(this,cidr);
-        new NativeAppRoutingPolicy(useHome?new NativeAppRoutingPolicy.Prefix(cidr):null,def,cat,proto);
+        new NativeAppRoutingPolicy(useHome?new NativeAppRoutingPolicy.Prefix(cidr):null,def,cat,proto,requestedCount);
         List<AppRow> selected=new ArrayList<>();for(AppRow r:apps)if(allApps.isChecked()?(r.category.getSelectedItemPosition()!=r.suggested||value(r.role)!=NativeAppRoutingPolicy.INHERIT):r.selected.isChecked())selected.add(r);
         if(!allApps.isChecked()&&selected.isEmpty())throw new NativePeerProfiles.Rejected("SELECT_APPS_OR_ENABLE_ALL_APP_CAPTURE");
         if(selected.size()>512)throw new NativePeerProfiles.Rejected("TOO_MANY_EXPLICIT_APP_RULES");
@@ -961,10 +966,10 @@ public final class NativeAppRoutingActivity extends Activity {
                 for(String member:shared){int j=Arrays.asList(names).indexOf(member);if(!included.contains(member)||j<0||appCat[j]!=appCat[i]||appRole[j]!=appRole[i])throw new NativePeerProfiles.Rejected("SHARED_UID_REQUIRES_ALL_MEMBERS_SAME_RULE_OR_ALL_APP_MODE");}
             }
         }
-        String[] checked=NativePeerProfiles.prepare(this,useHome,ips,new String[3]);
+        String[] checked=NativePeerProfiles.prepare(this,useHome,ips,new String[3],null,true,single);
         try{if(useHome)NativePeerProfiles.requireHomeRoute(checked[2],cidr);}finally{Arrays.fill(checked,null);}
         return new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.START)
-            .putExtra("home",useHome).putExtra("homeCidr",cidr).putExtra("default",def).putExtra("categories",cat).putExtra("protocols",proto)
+            .putExtra("singleExit",single).putExtra("home",useHome).putExtra("homeCidr",cidr).putExtra("default",def).putExtra("categories",cat).putExtra("protocols",proto)
             .putExtra("autoRecovery",autoRecovery.isChecked()).putExtra("networkPreference",networkPreference.getSelectedItemPosition()).putExtra("rootEgressGuard",rootGuardSelected()).putExtra("rootLocalDiscovery",discoverySelected()).putExtra("validationCompat",bridgeSelected()).putExtra("strictIpGuard",strictSelected()).putExtra("dnsStrategy",dnsStrategy.getSelectedItemPosition()).putExtra("dnsMode",dnsMode.getSelectedItemPosition()).putExtra("dnsProvider",dnsProvider.getSelectedItemPosition()).putExtra("dnsRole",dnsRole.getSelectedItemPosition()).putExtra("dnsAlternate",dnsAlternate.getSelectedItemPosition()).putExtra("hostsEnabled",hostsEnabled.isChecked()).putExtra("blockExternal853",blockExternal853.isChecked())
             .putExtra("bootstrapOption",bootstrapOption.getSelectedItemPosition()).putExtra("allApps",allApps.isChecked()).putExtra("apps",names).putExtra("appCategories",appCat).putExtra("appRoles",appRole).putExtra("overrides",ips);
     }
@@ -976,6 +981,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 case "EGRESS_REQUIRES_ALL_APP_CAPTURE":return "Root protection requires all-app capture under Routing.";
                 case "EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE":return "Inspect or recover the retained guard under Protection before starting.";
                 case "STRICT_IP_REQUIRES_GUARD_NO_BRIDGE_NO_DISCOVERY":return "Strict IP cannot be combined with Wi-Fi recovery or local discovery.";
+                case "SINGLE_REQUIRES_STANDARD_EXIT_A":return "Single tunnel requires Standard protection, Home off, and Exit A for default Internet and DNS. Saved Exit B rules remain blocked until enabled again.";
                 case "INVALID_PROTECTION_MODE":return "Choose a protection mode.";
                 case "home/HOME_CIDR_NOT_COVERED":return "Home route missing or not covered by the imported profile. Open Tunnels → Choose authorized Home route, then Save & return home. No profile or route was changed.";
                 default:return code;

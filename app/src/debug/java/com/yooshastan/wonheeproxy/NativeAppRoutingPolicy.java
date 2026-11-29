@@ -40,16 +40,23 @@ final class NativeAppRoutingPolicy {
     }
     static boolean choice(int r){return r==DROP||r==A||r==B||r==INHERIT;}
     final Prefix home;
-    final int fallback;
+    final int fallback, count;
     final int[] categories,protocols;
     NativeAppRoutingPolicy(Prefix home,int fallback,int[] categories,int[] protocols){
-        if(fallback!=A&&fallback!=B||categories.length!=AppUseCategories.LABELS.length||protocols.length!=SELECTORS.length)throw new IllegalArgumentException();
-        this.home=home;this.fallback=fallback;this.categories=categories.clone();this.protocols=protocols.clone();
+        this(home,fallback,categories,protocols,home==null?2:3);
+    }
+    NativeAppRoutingPolicy(Prefix home,int fallback,int[] categories,int[] protocols,int count){
+        if(count<1||count>3||(home!=null)!=(count==3)||!NativeRoutingSafety.activeRole(fallback,count)||fallback==HOME||categories.length!=AppUseCategories.LABELS.length||protocols.length!=SELECTORS.length)throw new IllegalArgumentException();
+        this.home=home;this.fallback=fallback;this.count=count;this.categories=categories.clone();this.protocols=protocols.clone();
         for(int r:categories)if(!choice(r))throw new IllegalArgumentException();
         for(int r:protocols)if(!choice(r))throw new IllegalArgumentException();
     }
     static int selector(Key key){for(int i=0;i<SELECTORS.length;i++)if(SELECTORS[i][0]==key.proto&&SELECTORS[i][1]==key.remotePort)return i;return -1;}
     int choose(Key key,App app,boolean systemDns){
+        int role=assigned(key,app,systemDns);
+        return NativeRoutingSafety.activeRole(role,count)?role:DROP;
+    }
+    private int assigned(Key key,App app,boolean systemDns){
         // Only explicitly configured private Home ranges can reach Home.
         if(app==null&&(!systemDns||!key.fixedDns()))return DROP;
         if(app!=null&&(app.role==DROP||categories[app.category]==DROP))return DROP;
@@ -68,7 +75,8 @@ final class NativeAppRoutingPolicy {
         if(unattributed&&strategy==DNS_STRICT)return DROP;
         int eligible=choose(key,app,unattributed);
         if(eligible!=A&&eligible!=B)return DROP;
-        return strategy==DNS_GLOBAL||unattributed?configured:eligible;
+        int role=strategy==DNS_GLOBAL||unattributed?configured:eligible;
+        return NativeRoutingSafety.activeRole(role,count)?role:DROP;
     }
     static final class Key {
         final int remote,localPort,remotePort,proto;

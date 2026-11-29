@@ -597,3 +597,10 @@ assert 'if(persistentSession&&!standardPersistent&&NativeEgressGuard.pending(thi
 assert 'if(standardPersistent&&!standardLockdownProof())return;' in app_routing
 assert 'saveGuidedPersistentProtection(false);return;' in ui_activity
 assert 'standardMonitorAllowed(' in app_routing
+
+# Explicit single-peer scope. Unavailable assigned exits cannot be silently remapped, including managed DNS.
+assert 'NativeRoutingSafety.peerCount(single,home,rootGuard)' in app_routing
+assert 'Math.min(2,count)' in app_routing
+assert 'activeRole(role,count)?role:DROP' in app_policy
+assert 'schema==3' in lockdown and 'intent.putExtra("singleExit",single)' in lockdown
+assert 'protectedUnderlayTrials()' in app_routing
