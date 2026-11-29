@@ -39,6 +39,8 @@ final class NativeAppRoutingPolicy {
             &&(ip&0xffffff00)!=0xc0000000&&(ip&0xffffff00)!=0xc0000200&&(ip&0xfffe0000)!=0xc6120000&&(ip&0xffffff00)!=0xc6336400&&(ip&0xffffff00)!=0xcb007100;
     }
     static boolean choice(int r){return r==DROP||r==A||r==B||r==INHERIT;}
+    // Keep this pure policy independently compilable for the standalone routing tests.
+    private static boolean activeRole(int role,int count){return count>=1&&count<=3&&role>=0&&role<count;}
     final Prefix home;
     final int fallback, count;
     final int[] categories,protocols;
@@ -46,7 +48,7 @@ final class NativeAppRoutingPolicy {
         this(home,fallback,categories,protocols,home==null?2:3);
     }
     NativeAppRoutingPolicy(Prefix home,int fallback,int[] categories,int[] protocols,int count){
-        if(count<1||count>3||(home!=null)!=(count==3)||!NativeRoutingSafety.activeRole(fallback,count)||fallback==HOME||categories.length!=AppUseCategories.LABELS.length||protocols.length!=SELECTORS.length)throw new IllegalArgumentException();
+        if(count<1||count>3||(home!=null)!=(count==3)||!activeRole(fallback,count)||fallback==HOME||categories.length!=AppUseCategories.LABELS.length||protocols.length!=SELECTORS.length)throw new IllegalArgumentException();
         this.home=home;this.fallback=fallback;this.count=count;this.categories=categories.clone();this.protocols=protocols.clone();
         for(int r:categories)if(!choice(r))throw new IllegalArgumentException();
         for(int r:protocols)if(!choice(r))throw new IllegalArgumentException();
@@ -54,7 +56,7 @@ final class NativeAppRoutingPolicy {
     static int selector(Key key){for(int i=0;i<SELECTORS.length;i++)if(SELECTORS[i][0]==key.proto&&SELECTORS[i][1]==key.remotePort)return i;return -1;}
     int choose(Key key,App app,boolean systemDns){
         int role=assigned(key,app,systemDns);
-        return NativeRoutingSafety.activeRole(role,count)?role:DROP;
+        return activeRole(role,count)?role:DROP;
     }
     private int assigned(Key key,App app,boolean systemDns){
         // Only explicitly configured private Home ranges can reach Home.
@@ -76,7 +78,7 @@ final class NativeAppRoutingPolicy {
         int eligible=choose(key,app,unattributed);
         if(eligible!=A&&eligible!=B)return DROP;
         int role=strategy==DNS_GLOBAL||unattributed?configured:eligible;
-        return NativeRoutingSafety.activeRole(role,count)?role:DROP;
+        return activeRole(role,count)?role:DROP;
     }
     static final class Key {
         final int remote,localPort,remotePort,proto;
