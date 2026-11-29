@@ -37,6 +37,19 @@ public final class NativeGuardLifecycleTest {
             check(NativeGuardLifecycle.legacyPersistentAllowed(all,root,strict,recovery,bridge,discovery)
                 ==(all&&root&&strict&&recovery&&!bridge&&!discovery));
         }
+        for(NativeGuardLifecycle.PersistentMode mode:NativeGuardLifecycle.PersistentMode.values()){
+            for(int schema=-1;schema<=3;schema++){
+                check(NativeGuardLifecycle.schemaMatches(schema,mode)==
+                    (schema==1&&mode==NativeGuardLifecycle.PersistentMode.ENHANCED_STRICT||
+                     schema==2&&mode==NativeGuardLifecycle.PersistentMode.STANDARD_CANDIDATE));
+            }
+        }
+        for(int mask=0;mask<128;mask++){
+            check(NativeGuardLifecycle.standardLockdownProof((mask&1)!=0,(mask&2)!=0,(mask&4)!=0,
+                (mask&8)!=0,(mask&16)!=0,(mask&32)!=0,(mask&64)!=0)==(mask==31));
+        }
+        for(int mask=0;mask<8;mask++)
+            check(NativeGuardLifecycle.standardMonitorAllowed((mask&1)!=0,(mask&2)!=0,(mask&4)!=0)==(mask==7));
         System.out.println("Guard reboot, live-state, restart-policy and monitor gates PASS");
     }
 }

@@ -305,7 +305,7 @@ assert 'static boolean activationPaused() { return true; }' in (root / "app/src/
 
 # 0.26.1: validation loss alone is not a physical failure under the root guard.
 assert 'private Network preferredNetwork(){return pickNetwork(false,false);}' in app_routing
-assert 'NativeUnderlayPolicy.sessionCandidate(eligibleLink(n),usable(n),guardedSession())' in app_routing
+assert 'NativeUnderlayPolicy.sessionCandidate(eligibleLink(n),usable(n),guardedSession()||standardLockdownProof())' in app_routing
 assert 'NET_CAPABILITY_CAPTIVE_PORTAL' in app_routing
 assert 'if(!sessionUsable(underlay))reason="physical-underlay-lost"' in app_routing
 assert 'else if(!socketProof||(!internetReady()&&(!autoRecovery||!peerReady)))reason="peer-health"' in app_routing
@@ -589,3 +589,11 @@ assert 'network.bindSocket(raw)' in protected_dns and 'registerWeb(raw,target,ep
 assert 'NativeProtectedWebProbe.require204(tls.getInputStream())' in protected_dns
 assert 'if(Build.VERSION.SDK_INT<30)return "Unknown"' in app_routing
 assert 'relay.invalidateWeb()' in app_routing and 'webEpoch==epoch' not in protected_dns or 'epoch==webEpoch' in protected_dns
+
+# Issue #101: separate Standard snapshot, no root journal reconciliation or privileged setup.
+assert 'schemaMatches(schema,mode(intent))' in lockdown
+assert 'if(standardPersistent&&NativeEgressGuard.pending(this))throw' in app_routing
+assert 'if(persistentSession&&!standardPersistent&&NativeEgressGuard.pending(this))' in app_routing
+assert 'if(standardPersistent&&!standardLockdownProof())return;' in app_routing
+assert 'saveGuidedPersistentProtection(false);return;' in ui_activity
+assert 'standardMonitorAllowed(' in app_routing

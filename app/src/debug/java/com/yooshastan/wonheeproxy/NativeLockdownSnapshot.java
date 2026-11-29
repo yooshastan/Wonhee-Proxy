@@ -21,6 +21,15 @@ final class NativeLockdownSnapshot {
             intent.getBooleanExtra("strictIpGuard",false),intent.getBooleanExtra("autoRecovery",false),
             intent.getBooleanExtra("validationCompat",true),intent.getBooleanExtra("rootLocalDiscovery",true));
     }
+    private static NativeGuardLifecycle.PersistentMode mode(Intent intent){
+        if(intent==null)return NativeGuardLifecycle.PersistentMode.INVALID;
+        return NativeGuardLifecycle.persistentMode(intent.getBooleanExtra("allApps",false),
+            intent.getBooleanExtra("rootEgressGuard",false),intent.getBooleanExtra("strictIpGuard",false),
+            intent.getBooleanExtra("autoRecovery",false),intent.getBooleanExtra("validationCompat",true),
+            intent.getBooleanExtra("rootLocalDiscovery",true));
+    }
+    static boolean standard(Intent intent){return mode(intent)==NativeGuardLifecycle.PersistentMode.STANDARD_CANDIDATE;}
+    static boolean eligible(Intent intent){return strict(intent)||standard(intent);}
     static boolean present(Context c){return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).contains(KEY);}
     static void forget(Context c){c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().remove(KEY).commit();}
     private static String profileFingerprint(Context c,boolean home)throws Exception{
@@ -34,8 +43,8 @@ final class NativeLockdownSnapshot {
         return android.util.Base64.encodeToString(digest.digest(),android.util.Base64.NO_WRAP);
     }
     static void save(Context c,Intent intent)throws Exception{
-        if(!strict(intent))throw new IllegalArgumentException();
-        JSONObject j=new JSONObject().put("schema",1).put("profileFingerprint",profileFingerprint(c,intent.getBooleanExtra("home",false)));
+        if(!eligible(intent)||NativeEgressGuard.pending(c))throw new IllegalArgumentException();
+        JSONObject j=new JSONObject().put("schema",NativeGuardLifecycle.persistentSchema(mode(intent))).put("profileFingerprint",profileFingerprint(c,intent.getBooleanExtra("home",false)));
         for(String k:BOOLS)j.put(k,intent.getBooleanExtra(k,false));
         for(String k:INTS)j.put(k,intent.getIntExtra(k,-999));
         j.put("homeCidr",intent.getStringExtra("homeCidr"));
@@ -53,7 +62,9 @@ final class NativeLockdownSnapshot {
     private static Intent decode(Context c,String raw)throws Exception{
         if(raw==null||raw.length()>LIMIT)throw new IllegalArgumentException();
         JSONObject j=new JSONObject(raw);
-        if(j.length()!=3+BOOLS.length+INTS.length+ARRAYS.length+STRINGS.length||!(j.get("schema") instanceof Integer)||j.getInt("schema")!=1)throw new IllegalArgumentException();
+        if(j.length()!=3+BOOLS.length+INTS.length+ARRAYS.length+STRINGS.length||!(j.get("schema") instanceof Integer))throw new IllegalArgumentException();
+        int schema=j.getInt("schema");
+        if(schema!=1&&schema!=2)throw new IllegalArgumentException();
         Intent intent=new Intent(c,NativeAppRoutingService.class).setAction(NativeAppRoutingService.START);
         for(String k:BOOLS){Object v=j.get(k);if(!(v instanceof Boolean))throw new IllegalArgumentException();intent.putExtra(k,(Boolean)v);}
         for(String k:INTS){Object v=j.get(k);if(!(v instanceof Integer))throw new IllegalArgumentException();intent.putExtra(k,(Integer)v);}
@@ -66,7 +77,7 @@ final class NativeLockdownSnapshot {
             JSONArray a=j.getJSONArray(k);if(a.length()>512||(k.equals("overrides")&&a.length()!=3))throw new IllegalArgumentException();
             String[] v=new String[a.length()];for(int i=0;i<v.length;i++){Object x=a.get(i);if(!(x instanceof String)||((String)x).length()>256)throw new IllegalArgumentException();v[i]=(String)x;}intent.putExtra(k,v);
         }
-        if(!strict(intent))throw new IllegalArgumentException();
+        if(!NativeGuardLifecycle.schemaMatches(schema,mode(intent)))throw new IllegalArgumentException();
         if(!MessageDigest.isEqual(j.getString("profileFingerprint").getBytes(StandardCharsets.UTF_8),
             profileFingerprint(c,intent.getBooleanExtra("home",false)).getBytes(StandardCharsets.UTF_8)))throw new IllegalArgumentException();
         if(intent.getBooleanExtra("home",false))NativePeerProfiles.requireSavedHomeRoute(c,(String)cidr);

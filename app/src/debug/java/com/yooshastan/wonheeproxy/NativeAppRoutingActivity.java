@@ -36,7 +36,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private CheckBox hostsEnabled,blockExternal853,autoRecovery,rootLocalDiscovery;
     private Spinner protectionMode;
     private static final int PROTECT_OFF=0,PROTECT_DNS=1,PROTECT_WIFI=2,PROTECT_STRICT=3;
-    private static final String[] PROTECTION_MODES={"VPN only · no root guard","DNS / IPv6 guard","DNS / IPv6 + Wi-Fi recovery","Strict IP · crash-survival test"};
+    private static final String[] PROTECTION_MODES={"Standard · no root guard","Enhanced · DNS / IPv6 guard","Enhanced · DNS / IPv6 + Wi-Fi recovery","Enhanced · Strict IP"};
     private TextView rootGuardStatus,peerDetailsStatus,validationStatus,lockdownStatus,bootAuditStatus,recoveryMonitorStatus;
     private Button rootRecoverButton,rootInspectButton,rootRebootButton,lockdownSave,lockdownForget;
     private volatile boolean rootRecoveryBusy;
@@ -207,21 +207,22 @@ public final class NativeAppRoutingActivity extends Activity {
         });
         root=fold(protectionRoot,"Startup, recovery & Android lockdown");
         label(root,"Persistent protection · Android Always-on",18);
-        label(root,"Optional strict all-app configuration. Stop the connection, select Strict IP and enable automatic recovery, save below, then open Android VPN settings and enable both Always-on VPN and Block connections without VPN. Android may block all app networking until the phone is unlocked and the saved tunnels authenticate. The VPN provider, system exemptions and rooted traffic are outside a universal lockdown guarantee. To release networking, disable both Android settings, then Stop or recover retained rules. No root boot script is installed.",13);
+        label(root,"Optional persistent all-app configuration. Stop the connection, choose Standard (VPN only) or Enhanced (Strict IP), enable automatic recovery, save below, then open Android VPN settings and enable both Always-on VPN and Block connections without VPN. Android may block all app networking until the phone is unlocked and the saved tunnels authenticate. The VPN provider, system exemptions and rooted traffic are outside a universal lockdown guarantee. To release networking, disable both Android settings, then Stop or recover retained rules. No root boot script is installed.",13);
         lockdownStatus=label(root,"Saved startup configuration · none",14);
         bootAuditStatus=label(root,"Automatic startup receipt · none",13);
-        lockdownSave=button(root,"Save strict configuration for Android lockdown",()->{
+        lockdownSave=button(root,"Save configuration for Android lockdown",()->{
             if(NativeAppRoutingService.running())return;
             try{
                 Intent config=makeIntent();
-                if(!NativeLockdownSnapshot.strict(config))throw new IllegalArgumentException();
+                if(!NativeLockdownSnapshot.eligible(config))throw new IllegalArgumentException();
                 confirmHomeSelection();save();
                 NativeLockdownSnapshot.save(this,config);
-                new android.app.AlertDialog.Builder(this).setTitle("Strict startup configuration saved")
+                NativeRecoveryMonitor.disable(this);
+                new android.app.AlertDialog.Builder(this).setTitle(NativeLockdownSnapshot.standard(config)?"Standard startup configuration saved":"Enhanced startup configuration saved")
                     .setMessage("Open Android VPN settings and enable Always-on VPN plus Block connections without VPN for Wonhee. This app will not enable either automatically. Keep a way to reach Settings offline.")
                     .setPositiveButton("VPN settings",(d,b)->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS))).setNegativeButton("Later",null).show();
                 updateLive();
-            }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Save refused. Stop VPN, resolve any retained guard, select Strict IP, all apps and automatic recovery, and check all profiles.").setPositiveButton("OK",null).show();}
+            }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Save refused. Stop VPN, resolve any retained guard, select Standard or Enhanced Strict IP, all apps and automatic recovery, and check all profiles.").setPositiveButton("OK",null).show();}
         });
         lockdownForget=button(root,"Forget saved lockdown configuration",()->{
             if(NativeAppRoutingService.running())return;
@@ -231,10 +232,10 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Retry saved lockdown connection",this::retryPersistentConnection);
         button(root,"Open Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
         label(root,"Background recovery monitor · experimental",18);
-        label(root,"Optional: an inexact Android alarm checks for a missing VPN service after a verified strict lockdown session. Up to three unattended requests and two guarded transient-hold restarts per boot or explicit re-enable. Only a verified, journaled guard and actual Android lockdown allow a transient-hold restart. Other failures remain held for inspection. Android may delay or deny background starts. No recovery without a saved strict configuration and fresh lockdown verification; no force-stop bypass.",13);
+        label(root,"Optional: an inexact Android alarm checks for a missing VPN service after a verified Android lockdown session. Up to three unattended requests and two guarded transient-hold restarts per boot or explicit re-enable. Only a verified, journaled guard and actual Android lockdown allow a transient-hold restart. Other failures remain held for inspection. Android may delay or deny background starts. No recovery without a saved eligible configuration and fresh lockdown verification; no force-stop bypass.",13);
         recoveryMonitorStatus=label(root,NativeRecoveryMonitor.summary(this),13);
         button(root,"Enable / reset recovery monitor",()->{
-            if(!NativeLockdownSnapshot.present(this)){new android.app.AlertDialog.Builder(this).setMessage("Save a strict lockdown configuration first.").setPositiveButton("OK",null).show();return;}
+            if(!NativeLockdownSnapshot.present(this)){new android.app.AlertDialog.Builder(this).setMessage("Save an Android lockdown configuration first.").setPositiveButton("OK",null).show();return;}
             NativeRecoveryMonitor.enable(this);updateLive();
         });
         button(root,"Disable recovery monitor",()->{NativeRecoveryMonitor.disable(this);updateLive();});
@@ -431,7 +432,7 @@ public final class NativeAppRoutingActivity extends Activity {
         blocked.setText("Blocked DNS · "+prefs.getLong("blocked",0));
         boolean active=state.equals("ACTIVE");
         boolean freshGuard=active&&prefs.getString("egressGuardStatus","").startsWith("Verified");
-        if(homeHealth!=null)homeHealth.setText("Session · "+(active?(prefs.getBoolean("androidLockdown",false)&&freshGuard?"Persistent protection reported active":freshGuard?"Connected · root guard verified":"Connected · see Protection for guard status"):"No fresh active connection")
+        if(homeHealth!=null)homeHealth.setText("Session · "+(active?(prefs.getBoolean("standardLockdownProof",false)?"Standard · Android lockdown active":prefs.getBoolean("androidLockdown",false)&&freshGuard?"Enhanced · persistent protection reported active":freshGuard?"Enhanced · root guard verified":"Connected · see Protection for guard status"):"No fresh active connection")
             +"\nPhysical network · "+(active?prefs.getString("underlay","Unknown"):"Not active")
             +"\nAndroid VPN validation · "+(active?prefs.getString("vpnAndroidValidation","Unknown"):"Not active")
             +(active&&prefs.getBoolean("wifiValidationMismatch",false)?"\nAndroid Wi-Fi check failed while VPN is validated. This does not prove leak protection or full app reachability. See Protection.":"")
@@ -468,7 +469,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy);
         if(rootRecoverButton!=null)rootRecoverButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
         if(rootRebootButton!=null)rootRebootButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.rebootCheckAvailable(this));
-        String guidedMessage=busy?(state.equals("ACTIVE")&&prefs.getBoolean("androidLockdown",false)?"Persistent protection active · "+(prefs.getBoolean("persistentSession",false)?"saved startup session":"normal session; restart using saved configuration"):state.equals("BLOCKED")?(report.contains("EGRESS_RETAINED_FILTER_OBJECTS")?"Blocked · unjournaled firewall rules. Disable lockdown, Stop, inspect offline. Do not reset app data.":"Blocked · see Activity for exact reason"):"Connection "+state+" · stop before changing setup"):
+        String guidedMessage=busy?(state.equals("ACTIVE")&&prefs.getBoolean("androidLockdown",false)?"Android lockdown configured · "+(prefs.getBoolean("standardLockdownProof",false)?"Standard capture verified":freshGuard?"Enhanced root guard verified":"protection unconfirmed"):state.equals("BLOCKED")?(report.contains("EGRESS_RETAINED_FILTER_OBJECTS")?"Blocked · unjournaled firewall rules. Disable lockdown, Stop, inspect offline. Do not reset app data.":"Blocked · see Activity for exact reason"):"Connection "+state+" · stop before changing setup"):
             NativeEgressGuard.pending(this)?"Guard journal pending · inspect/recover offline":
             NativeLockdownSnapshot.present(this)?"Saved configuration ready · enable Android Always-on and Block connections without VPN, then Retry if needed":"Not configured · use Set up persistent protection";
         if(guidedStatus!=null)guidedStatus.setText(guidedMessage);
@@ -842,6 +843,7 @@ public final class NativeAppRoutingActivity extends Activity {
             .append("\nFresh heartbeat: ").append(live)
             .append("\nRecorded state: ").append(state)
             .append("\nLockdown reported (fresh only): ").append(live&&p.getBoolean("androidLockdown",false))
+            .append("\nStandard lockdown capture (fresh active only): ").append(live&&"ACTIVE".equals(state)&&p.getBoolean("standardLockdownProof",false))
             .append("\nSaved startup: ").append(NativeLockdownSnapshot.present(this))
             .append("\nGuard journal present: ").append(NativeEgressGuard.pending(this))
             .append("\nGuard verified (fresh only): ").append(live&&"ACTIVE".equals(state)&&p.getString("egressGuardStatus","").startsWith("Verified"))
@@ -862,13 +864,21 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     private void guidePersistentProtection(){
         if(NativeAppRoutingService.running()||rootRecoveryBusy)return;
-        new android.app.AlertDialog.Builder(this).setTitle("Set up persistent protection")
-            .setMessage("First turn off both Android VPN switches and stop Wonhee. This setup will check the firewall, select all-app capture, strict IP protection and automatic recovery, disable local discovery and the Wi-Fi validation bridge, and save your current tunnels and routing for Android lockdown. All apps may be blocked while connecting; some system and LAN services may stop working. After saving, enable Always-on VPN and Block connections without VPN in Android Settings. No VPN starts here.")
-            .setPositiveButton("Prepare",(d,b)->preparePersistentProtection())
+        final boolean enhanced=rootGuardSelected();
+        new android.app.AlertDialog.Builder(this).setTitle(enhanced?"Set up Enhanced persistent protection":"Set up Standard persistent protection")
+            .setMessage("First turn off both Android VPN switches and stop Wonhee. This replaces any saved startup configuration with "+(enhanced?"Enhanced Strict IP; the root firewall will be checked.":"Standard; no root access is requested. Android lockdown is not a root firewall.")+" All-app capture and automatic recovery will be selected. Local discovery and the Wi-Fi validation bridge will be disabled. Your tunnels and routing are preserved. All apps may be blocked while connecting. After saving, enable Always-on VPN and Block connections without VPN in Android Settings. No VPN starts here.")
+            .setPositiveButton("Prepare",(d,b)->preparePersistentProtection(enhanced))
             .setNegativeButton("Cancel",null).show();
     }
-    private void preparePersistentProtection(){
+    private void preparePersistentProtection(boolean enhanced){
         if(NativeAppRoutingService.running()||rootRecoveryBusy)return;
+        if(!enhanced){
+            if(NativeEgressGuard.pending(this)){
+                new android.app.AlertDialog.Builder(this).setTitle("Guard recovery required").setMessage("Resolve the retained Enhanced firewall journal offline before switching to Standard. No root access requested.").setPositiveButton("OK",null).show();
+                return;
+            }
+            saveGuidedPersistentProtection(false);return;
+        }
         rootRecoveryBusy=true;updateLive();
         new Thread(()->{
             String failure=null;
@@ -884,21 +894,21 @@ public final class NativeAppRoutingActivity extends Activity {
                     return;
                 }
                 if(NativeAppRoutingService.running()||NativeEgressGuard.pending(this))return;
-                saveGuidedPersistentProtection();
+                saveGuidedPersistentProtection(true);
             });
         },"WonheeGuidedPreflight").start();
     }
-    private void saveGuidedPersistentProtection(){
+    private void saveGuidedPersistentProtection(boolean enhanced){
         boolean oldReady=draftReady,oldAll=allApps.isChecked(),oldAuto=autoRecovery.isChecked(),oldDiscovery=rootLocalDiscovery.isChecked();
         int oldMode=protection();
         draftReady=false;guidedSelection=true;
         try{
             allApps.setChecked(true);
             autoRecovery.setChecked(true);
-            protectionMode.setSelection(PROTECT_STRICT);
+            if(enhanced)protectionMode.setSelection(PROTECT_STRICT);else protectionMode.setSelection(PROTECT_OFF);
             rootLocalDiscovery.setChecked(false);rootLocalDiscovery.setEnabled(false);
             Intent config=makeIntent();
-            if(!NativeLockdownSnapshot.strict(config))throw new IllegalArgumentException();
+            if(!NativeLockdownSnapshot.eligible(config))throw new IllegalArgumentException();
             confirmHomeSelection();
             NativeLockdownSnapshot.save(this,config);
             save();

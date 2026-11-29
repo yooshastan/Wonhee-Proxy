@@ -45,7 +45,7 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
     static synchronized void enable(Context c){
         disarm(c,"Monitor reset by user");
         prefs(c).edit().putBoolean("enabled",true).putInt("attempts",0).putInt("blockedRestarts",0).remove("lastServiceOutcome").remove("lastServiceStart").remove("lastTick").commit();
-        receipt(c,"Enabled · awaiting verified strict lockdown session");
+        receipt(c,"Enabled · awaiting verified Android lockdown session");
     }
     static synchronized void disable(Context c){
         prefs(c).edit().putBoolean("enabled",false).commit();
