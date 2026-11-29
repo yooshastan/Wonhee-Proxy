@@ -11,7 +11,7 @@ import java.io.InputStream;
 import java.util.*;
 
 public final class NativeAppRoutingActivity extends Activity {
-    private static final int VPN=8300,IMPORT=8310,HOSTS=8320,EXPORT_RULES=8340,IMPORT_RULES=8341,EXPORT_DIAGNOSTICS=8342,EXPORT_SETTINGS=8343,IMPORT_SETTINGS=8344,EXPORT_PROFILES=8345,IMPORT_PROFILES=8346;
+    private static final int VPN=8300,IMPORT=8310,HOSTS=8320,EXPORT_RULES=8340,IMPORT_RULES=8341,EXPORT_DIAGNOSTICS=8342,EXPORT_SETTINGS=8343,IMPORT_SETTINGS=8344,EXPORT_PROFILES=8345,IMPORT_PROFILES=8346,EXPORT_HOSTS=8347;
     private static final String[] CHOICES={"Inherit","Exit A","Exit B","Block"};
     private static final int[] VALUES={NativeAppRoutingPolicy.INHERIT,0,1,-1};
     private final List<AppRow> apps=new ArrayList<>();
@@ -39,11 +39,12 @@ public final class NativeAppRoutingActivity extends Activity {
     private static final String[] PROTECTION_MODES={"VPN only · no root guard","DNS / IPv6 guard","DNS / IPv6 + Wi-Fi recovery","Strict IP · crash-survival test"};
     private TextView rootGuardStatus,peerDetailsStatus,validationStatus,lockdownStatus,bootAuditStatus,recoveryMonitorStatus;
     private Button rootRecoverButton,rootInspectButton,rootRebootButton,lockdownSave,lockdownForget;
-    private boolean rootRecoveryBusy,guidedSelection;
+    private volatile boolean rootRecoveryBusy;
+    private boolean guidedSelection;
     private Button guidedProtectionHome,guidedProtectionButton,homeRetry,prepareUpdateHome,prepareUpdateProtection,everydayButton;
     private TextView homeHealth,maintenanceStatus;
     private final TextView[] profileReceipts=new TextView[3];
-    private boolean archiveBusy;
+    private volatile boolean archiveBusy;
     private String maintenanceReceipt="No update preparation performed";
     private TextView guidedStatusHome,guidedStatus;
     private TextView hostsStatus,dnsHealth,dnsPending;
@@ -96,6 +97,8 @@ public final class NativeAppRoutingActivity extends Activity {
         button(homeTools,"Restore settings",this::requestSettingsImport);
         button(homeTools,"Export encrypted tunnel profiles",()->requestProfileArchive(true));
         button(homeTools,"Restore encrypted tunnel profiles",()->requestProfileArchive(false));
+        button(homeTools,"Export tracker list",this::requestHostsExport);
+        button(homeTools,"Import tracker list",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),HOSTS));
         maintenanceStatus=label(homeTools,maintenanceReceipt,13);
         summary=label(root,"",15);
         label(homeTools,"Choose capture in Routing. Private DNS must remain OFF. Protection availability depends on selected mode.",13);
@@ -307,6 +310,7 @@ public final class NativeAppRoutingActivity extends Activity {
             selected.setChecked(draft.getBoolean("selected:"+pkg,false));
             LinearLayout appCard=panel(appList,CARD);appCard.addView(selected);searchRows.put(appCard,(selected.getText().toString()+" "+pkg).toLowerCase(Locale.ROOT));
             LinearLayout detail=new LinearLayout(this);detail.setOrientation(LinearLayout.VERTICAL);
+            label(detail,pkg,12);
             int suggested=NativeAppCategorySuggestions.suggest(pkg,r.activityInfo.applicationInfo.category,(r.activityInfo.applicationInfo.flags&android.content.pm.ApplicationInfo.FLAG_SYSTEM)!=0);
             label(detail,"Category (suggested: "+AppUseCategories.label(suggested)+")",13);Spinner category=spinner(detail,AppUseCategories.LABELS,draft.getInt("category:"+pkg,suggested));
             label(detail,"Individual exit override",13);Spinner role=spinner(detail,CHOICES,draft.getInt("role:"+pkg,0));
@@ -453,7 +457,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(functionalTestButton!=null)functionalTestButton.setEnabled(busy&&active);
         if(functionalStatus!=null)functionalStatus.setText("Functional DNS test · "+(active?prefs.getString("dnsFunctional","Not tested"):"Not active"));
         int selected=0;for(AppRow r:apps)if(r.selected.isChecked())selected++;
-        if(summary!=null)summary.setText("Configuration · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
+        if(summary!=null)summary.setText("Next connection · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
         if(validationStatus!=null)validationStatus.setText("Validation bridge · "+(busy?prefs.getString("validationStatus","Pending"):"Off"));
         if(rootGuardStatus!=null)rootGuardStatus.setText("Root guard · "+(state.equals("STALE")?"Service heartbeat stale · protection unconfirmed":busy?prefs.getString("egressGuardStatus","Waiting for VPN") : NativeEgressGuard.staleStatus(this)));
         if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy);
@@ -624,11 +628,25 @@ public final class NativeAppRoutingActivity extends Activity {
         if(!e.commit())throw new java.io.IOException("Could not save routing backup");
         draftReady=false;recreate();
     }
+    private void requestHostsExport(){
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-blocklist.txt"),EXPORT_HOSTS);
+    }
+    private void exportHosts(android.net.Uri uri){
+        new Thread(()->{
+            String receipt;
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                if(out==null)throw new java.io.IOException();
+                RootBlocklistStore.Snapshot snapshot=RootBlocklistStore.exportTo(getFilesDir(),out);
+                receipt="Tracker list exported · "+snapshot.summary();
+            }catch(Exception e){receipt="Tracker export refused · no valid list or destination unavailable";}
+            final String result=receipt;runOnUiThread(()->{if(!isDestroyed()){notice.setText(result);showPage(0);}});
+        },"WonheeHostsExport").start();
+    }
     private void requestProfileArchive(boolean exporting){
         if(archiveBusy)return;
         if(!exporting&&!settingsRestoreAllowed()){new android.app.AlertDialog.Builder(this).setMessage("Stop VPN, disable Android always-on and lockdown, and resolve any retained guard before restoring profiles.").setPositiveButton("OK",null).show();return;}
         new android.app.AlertDialog.Builder(this).setTitle(exporting?"Export encrypted profiles?":"Restore encrypted profiles?")
-            .setMessage(exporting?"Creates a password-encrypted file containing your WireGuard private keys for Exit A, Exit B and optional Home. Keep the file and passphrase safe. Lost passphrases cannot be recovered. No plaintext credential file is created.":"Replaces Exit A, Exit B and optional Home with the authenticated archive contents. If the archive has no Home profile, the old Home slot is removed. Other saved profiles remain unchanged. Review routing and resave persistent startup after restore.")
+            .setMessage(exporting?"Creates a password-encrypted file containing your WireGuard private keys for Exit A, Exit B and optional Home. Use a strong unique passphrase (for example five or more random words). Keep the file and passphrase separately. Lost passphrases cannot be recovered. No plaintext credential file is created.":"Replaces Exit A, Exit B and optional Home with the authenticated archive contents. If the archive has no Home profile, the old Home slot is removed. Other saved profiles remain unchanged. Review routing and resave persistent startup after restore.")
             .setPositiveButton("Continue",(d,b)->startActivityForResult(new Intent(exporting?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT).setType(exporting?"application/octet-stream":"*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-profiles.wnv"),exporting?EXPORT_PROFILES:IMPORT_PROFILES))
             .setNegativeButton("Cancel",null).show();
     }
@@ -701,7 +719,16 @@ public final class NativeAppRoutingActivity extends Activity {
             .setPositiveButton("Choose destination",(d,b)->{save();startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-settings-v2.json"),EXPORT_SETTINGS);})
             .setNegativeButton("Cancel",null).show();
     }
-    private boolean settingsRestoreAllowed(){return !NativeAppRoutingService.running()&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this)&&updateSwitchesOff();}
+    private boolean settingsRestoreAllowed(){
+        // Draft/profile restore does not remove kernel rules or grant any
+        // forwarding authority. Fresh installations may have no stored flags.
+        if(NativeAppRoutingService.running()||rootRecoveryBusy||NativeEgressGuard.pending(this))return false;
+        try{
+            String owner=android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_app");
+            String lock=android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_lockdown");
+            return owner==null&&(lock==null||"0".equals(lock));
+        }catch(RuntimeException e){return false;}
+    }
     private void requestSettingsImport(){
         if(!settingsRestoreAllowed()){new android.app.AlertDialog.Builder(this).setMessage("Use Prepare for update first. Restore requires stopped VPN, disabled Android lockdown and no pending guard journal.").setPositiveButton("OK",null).show();return;}
         new android.app.AlertDialog.Builder(this).setTitle("Restore settings?")
@@ -965,6 +992,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 notice.setText("Health report exported. Review before sharing.");showPage(0);
             }catch(Exception e){notice.setText("Health report export refused.");showPage(0);}return;
         }
+        if(request==EXPORT_HOSTS&&data!=null&&data.getData()!=null){exportHosts(data.getData());return;}
         if((request==EXPORT_PROFILES||request==IMPORT_PROFILES)&&data!=null&&data.getData()!=null){profilePassword(data.getData(),request==EXPORT_PROFILES);return;}
         if((request==EXPORT_SETTINGS||request==IMPORT_SETTINGS)&&data!=null&&data.getData()!=null){
             try{if(request==EXPORT_SETTINGS){exportSettings(data.getData());notice.setText("Settings backup exported. Keep it private.");showPage(0);}else importSettings(data.getData());}

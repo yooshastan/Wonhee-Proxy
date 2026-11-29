@@ -155,6 +155,16 @@ final class RootBlocklistStore {
         }
     }
 
+    // Export a fully validated canonical snapshot, without browsing history,
+    // DNS queries or other app state. Caller owns and closes the destination.
+    static synchronized Snapshot exportTo(File dir,java.io.OutputStream destination)throws IOException{
+        if(destination==null)throw new IOException("Missing export destination.");
+        Snapshot snapshot=current(dir);if(snapshot==null)throw new IOException("No current blocklist.");
+        BufferedWriter out=new BufferedWriter(new OutputStreamWriter(destination,StandardCharsets.US_ASCII));
+        for(String domain:snapshot.domains){out.write(domain);out.write('\n');}
+        out.flush();return snapshot;
+    }
+
     private static void writeSnapshot(File destination, Snapshot snapshot) throws IOException {
         try (FileOutputStream stream = new FileOutputStream(destination, false);
                 BufferedWriter out = new BufferedWriter(
