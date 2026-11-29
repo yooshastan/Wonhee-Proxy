@@ -2,6 +2,13 @@ package com.yooshastan.wonheeproxy;
 public final class NativeGuardLifecycleTest {
     private static void check(boolean b){if(!b)throw new AssertionError();}
     public static void main(String[] args){
+        for(int mask=0;mask<8;mask++)check(NativeGuardLifecycle.intentionalRelease((mask&1)!=0,(mask&2)!=0,(mask&4)!=0)==(mask==1));
+        for(String reason:new String[]{"EGRESS_COMMAND_FAILED","EGRESS_LIST_UNAVAILABLE","EGRESS_OUTPUT_UNAVAILABLE","InterruptedException"}){
+            check(NativeGuardLifecycle.retryOwnedCleanup(reason,0));check(!NativeGuardLifecycle.retryOwnedCleanup(reason,1));
+        }
+        for(String reason:new String[]{"EGRESS_JOURNAL_MISMATCH","EGRESS_FOREIGN_REFERENCE","EGRESS_UNOWNED_RULE","EGRESS_DUPLICATE_ANCHOR","EGRESS_JOURNAL_CLEAR_FAILED","EGRESS_RELEASE_NOT_AUTHORIZED","IllegalStateException"})
+            check(!NativeGuardLifecycle.retryOwnedCleanup(reason,0));
+        check(NativeGuardLifecycle.liveState("STOPPING"));
         check(NativeGuardLifecycle.laterBoot(4,5));
         check(!NativeGuardLifecycle.laterBoot(4,4));
         check(!NativeGuardLifecycle.laterBoot(5,4));

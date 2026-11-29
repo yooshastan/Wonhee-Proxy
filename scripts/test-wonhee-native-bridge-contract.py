@@ -290,7 +290,7 @@ egress_plan = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgres
 egress_runtime = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardRuntime.java").read_text()
 assert 'getBooleanExtra("rootEgressGuard",false)' in app_routing
 assert app_routing.index('if(!captured){tun=establishCapture(') < app_routing.index('egressGuard.install(') < app_routing.index('stage="dns-relay";')
-assert 'egressGuard.failed()' in app_routing and 'egressGuard.retain()' in app_routing and 'egressGuard.remove()' in app_routing
+assert 'egressGuard.failed()' in app_routing and 'egressGuard.retain()' in app_routing and 'egressGuard.remove(()->NativeGuardLifecycle.intentionalRelease' in app_routing
 assert 'EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE' in app_routing
 assert 'rootEgressGuard' in ui_activity and 'Recover owned root guard (offline)' in ui_activity
 assert 'putString(KEY,encoded).putInt(BOOT,boot).commit()' in egress and 'runtime.remove(plan)' in egress
@@ -391,7 +391,7 @@ assert 'void installStrict(NativeEgressGuardPlan p)' in egress_runtime
 assert 'p.mode!=NativeEgressGuardPlan.STRICT_IP||p.localDiscovery||p.validationPort!=0' in egress_runtime
 assert 'String offlineState(OwnedPlan p)' in egress_runtime and 'if(!any)return "Absent"' in egress_runtime
 assert 'static String inspectOffline(Context c)' in egress and 'Inspect owned guard (offline)' in ui_activity
-assert 'if(explicitStop){if(!egressGuard.remove())ok=false;}' in app_routing and 'else{egressGuard.retain();ok=false;}' in app_routing
+assert 'if(NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,lockdownActive()))' in app_routing and 'else{egressGuard.retain();ok=false;}' in app_routing
 
 # 0.27.1: exclusive protection modes, retained journal and boot evidence.
 assert 'protectionMode=spinner(root,PROTECTION_MODES,previousMode)' in ui_activity
@@ -621,3 +621,9 @@ assert 'Confirming networks does not enable Home' in ui_activity
 assert 'putInt("activePeerCount"' in app_routing and 'putInt("readyPeerMask",readyMask)' in app_routing
 assert 'prefs.getInt("readyPeerMask",0)' in ui_activity and 'homeCidr.setKeyListener(null)' in ui_activity
 assert 'if(!setupProblem().isEmpty()){guidedConnection();return;}' in ui_activity
+
+# Intentional stop wakes the worker without interrupting final cleanup; unexpected loss retains the guard.
+assert 'if(worker!=null&&!teardownStarted)worker.interrupt()' in app_routing
+assert 'synchronized(stopSignalLock){teardownStarted=true;Thread.interrupted();}' in app_routing
+assert 'retryOwnedCleanup(reason,attempt)' in egress and 'runtime.requireRebootAbsence(plan)' in egress
+assert 'this::finishDisconnect' in ui_activity and 'this::disconnectFromDashboard' in ui_activity

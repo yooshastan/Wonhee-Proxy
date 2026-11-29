@@ -19,7 +19,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private final Spinner[] protocols=new Spinner[NativeAppRoutingPolicy.SELECTORS.length];
     private final EditText[] overrides=new EditText[3];
     private TextView status,profiles,headline,speed,blocked,summary,sectionTitle,notice,underlayStatus;
-    private Button startButton,stopButton,setupButton,topologyButton;
+    private Button startButton,stopButton,setupButton,topologyButton,finishDisconnectButton;
     private TextView setupStatus,connectionHelp;
     private final boolean[] profilePresent=new boolean[3];
     private boolean profileInventoryReady;
@@ -88,7 +88,9 @@ public final class NativeAppRoutingActivity extends Activity {
         setupStatus=label(dashboard,"Checking setup…",15);
         setupButton=button(dashboard,"Set up connection",this::guidedConnection);
         startButton=button(dashboard,"Connect",this::connectFromDashboard);styleButton(startButton,ACCENT,0xffffffff);
-        stopButton=button(dashboard,"Disconnect",()->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP)));
+        stopButton=button(dashboard,"Disconnect",this::disconnectFromDashboard);
+        finishDisconnectButton=button(dashboard,"Finish disconnect",this::finishDisconnect);
+        finishDisconnectButton.setVisibility(View.GONE);
         notice=label(root,"",14);
         connectionHelp=label(root,"",15);connectionHelp.setBackground(round(PINK,14));connectionHelp.setPadding(dp(12),dp(8),dp(12),dp(8));connectionHelp.setVisibility(View.GONE);
         guidedStatusHome=label(root,"Persistent protection · setup",14);
@@ -436,7 +438,7 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean busy=NativeAppRoutingService.running();
         int heldRole=prefs.getInt("isolationRole",-1);
         long holdSeconds=Math.max(0,(prefs.getLong("isolationUntil",0)-android.os.SystemClock.elapsedRealtime()+999)/1000);
-        headline.setText(state.equals("ACTIVE")?(prefs.getBoolean("homeUnavailable",false)?"Partially connected · Home blocked":heldRole>=0&&heldRole<3&&holdSeconds>0?"Connected · "+NativePeerProfiles.SLOTS[heldRole]+" held · "+holdSeconds+" s":"Connected"):state.equals("BLOCKED")?"Traffic blocked":state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"Capture lost · protection unconfirmed":state.equals("STARTING")?"Connecting…":state.equals("STALE")?"Status stale":state.equals("FAILED")?"Connection refused":state.equals("INACTIVE")?"Service ended · protection unconfirmed":"Disconnected");
+        headline.setText(state.equals("ACTIVE")?(prefs.getBoolean("homeUnavailable",false)?"Partially connected · Home blocked":heldRole>=0&&heldRole<3&&holdSeconds>0?"Connected · "+NativePeerProfiles.SLOTS[heldRole]+" held · "+holdSeconds+" s":"Connected"):state.equals("BLOCKED")?"Traffic blocked":state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"Capture lost · protection unconfirmed":state.equals("STARTING")?"Connecting…":state.equals("STOPPING")?"Disconnecting · cleaning up":state.equals("STALE")?"Status stale":state.equals("FAILED")?"Connection refused":state.equals("INACTIVE")?"Service ended · protection unconfirmed":"Disconnected");
         if(!busy&&NativeEgressGuard.pending(this))headline.setText(NativeEgressGuard.rebootCheckAvailable(this)?"Reboot detected · protection unconfirmed":"Guard recovery required · protection unconfirmed");
         if(peerDetailsStatus!=null)peerDetailsStatus.setText(state.equals("ACTIVE")?prefs.getString("peerDetails","Awaiting peer evidence")+"\n"+prefs.getString("trialStatus","No recovery trial"):state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")?report:"Not active");
         if(underlayStatus!=null)underlayStatus.setText(busy?"Physical connection · "+prefs.getString("underlay","pending")+"\n"+prefs.getString("networkPreference","")+" · migrations "+prefs.getLong("networkMigrations",0)+"\nPeer evidence: "+prefs.getString("peerEvidence","Not verified")+" · validation losses "+prefs.getLong("validationLosses",0)+"\nLast recovery: "+prefs.getString("lastRecoveryReason","none")+" · "+prefs.getLong("lastRecoveryMs",0)+" ms":"Physical connection · disconnected");
@@ -517,8 +519,14 @@ public final class NativeAppRoutingActivity extends Activity {
         if(lockdownSave!=null)lockdownSave.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
         if(lockdownForget!=null)lockdownForget.setEnabled(!busy&&!rootRecoveryBusy&&NativeLockdownSnapshot.present(this));
         startButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!NativeEgressGuard.pending(this));
-        stopButton.setEnabled(busy&&!prefs.getBoolean("androidLockdown",false));
-        startButton.setVisibility(busy?View.GONE:View.VISIBLE);stopButton.setVisibility(busy?View.VISIBLE:View.GONE);status.setText(formatActivity(report));
+        stopButton.setEnabled(busy&&!state.equals("STOPPING")&&!rootRecoveryBusy);
+        stopButton.setText(state.equals("STOPPING")?"Disconnecting…":"Disconnect");
+        boolean needsCleanup=!busy&&NativeEgressGuard.pending(this);
+        if(finishDisconnectButton!=null){
+            finishDisconnectButton.setVisibility(needsCleanup?View.VISIBLE:View.GONE);
+            finishDisconnectButton.setEnabled(needsCleanup&&!rootRecoveryBusy&&!archiveBusy);
+        }
+        startButton.setVisibility(busy||needsCleanup?View.GONE:View.VISIBLE);stopButton.setVisibility(busy?View.VISIBLE:View.GONE);status.setText(formatActivity(report));
     }
     private static String formatActivity(String report){
         return report.replace("\nDNS provider=","\n\nDNS relay\nDNS provider=")
@@ -841,6 +849,38 @@ public final class NativeAppRoutingActivity extends Activity {
             String lock=android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_lockdown");
             return owner==null&&(lock==null||"0".equals(lock));
         }catch(RuntimeException e){return false;}
+    }
+    private void disconnectFromDashboard(){
+        if(rootRecoveryBusy)return;
+        if(!updateSwitchesOff()){
+            new android.app.AlertDialog.Builder(this).setTitle("Android persistent protection is enabled")
+                .setMessage("To intentionally disconnect, turn off Always-on VPN and Block connections without VPN in Android VPN settings. Return here and press Disconnect or Finish disconnect. Wonhee will not disable system protection for you.")
+                .setPositiveButton("VPN settings",(d,b)->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)))
+                .setNegativeButton("Keep protected",null).show();return;
+        }
+        startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.STOP));
+    }
+    private void finishDisconnect(){
+        if(rootRecoveryBusy||NativeAppRoutingService.running()||!NativeEgressGuard.pending(this))return;
+        if(!updateSwitchesOff()){
+            new android.app.AlertDialog.Builder(this).setTitle("Persistent protection remains enabled")
+                .setMessage("Do not remove the retained guard while Android persistent protection is configured. If you intend to disconnect, turn both Android VPN switches off first.")
+                .setPositiveButton("VPN settings",(d,b)->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS))).setNegativeButton("Cancel",null).show();return;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Finish disconnect?")
+            .setMessage("Wonhee will remove only its exact journaled firewall rules and verify their absence. Normal networking may resume without VPN protection. Other firewall rules are not changed.")
+            .setPositiveButton("Disconnect and clean up",(d,b)->{
+                rootRecoveryBusy=true;updateLive();
+                new Thread(()->{
+                    String result;
+                    try{
+                        if(!updateSwitchesOff()||NativeAppRoutingService.running())throw new IllegalStateException();
+                        result=NativeEgressGuard.recover(this);
+                    }catch(Exception e){result="Cleanup refused or unconfirmed. Guard journal retained. Inspect owned guard under Protection.";}
+                    final String message=result;
+                    runOnUiThread(()->{rootRecoveryBusy=false;if(isDestroyed()||isFinishing())return;notice.setText(message);updateLive();});
+                },"WonheeFinishDisconnect").start();
+            }).setNegativeButton("Cancel",null).show();
     }
     private void chooseEverydayVpn(){
         if(NativeAppRoutingService.running()||rootRecoveryBusy||!updateSwitchesOff()||NativeEgressGuard.pending(this)){

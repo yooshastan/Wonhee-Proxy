@@ -28,6 +28,15 @@ final class NativeGuardLifecycle {
     static boolean standardMonitorAllowed(boolean standardProof,boolean protectedSockets,boolean internetReady){
         return standardProof&&protectedSockets&&internetReady;
     }
+    static boolean intentionalRelease(boolean explicitStop,boolean revoked,boolean lockdown){
+        return explicitStop&&!revoked&&!lockdown;
+    }
+    static boolean retryOwnedCleanup(String reason,int attempt){
+        // One fresh inventory retry only for command/list availability or interruption,
+        // never for ownership, foreign references, mismatch or journal failures.
+        return attempt==0&&("EGRESS_COMMAND_FAILED".equals(reason)||"EGRESS_LIST_UNAVAILABLE".equals(reason)
+            ||"EGRESS_OUTPUT_UNAVAILABLE".equals(reason)||"InterruptedException".equals(reason));
+    }
     static boolean laterBoot(int installed,int current){return installed>=0&&current>installed;}
     static boolean keepSticky(boolean started,boolean persistent,boolean stopping,boolean explicitStop,boolean revoked){
         return started&&persistent&&!stopping&&!explicitStop&&!revoked;
@@ -45,5 +54,5 @@ final class NativeGuardLifecycle {
         return persistent&&recovery&&capture&&lockdown&&freshGuard&&journal&&cleanPeers&&!stopping
             &&heldMs>=60000&&transientBlockedStage(stage,why);
     }
-    static boolean liveState(String state){return "ACTIVE".equals(state)||"BLOCKED".equals(state)||"RECOVERING".equals(state)||"CAPTURE_LOST".equals(state)||"STARTING".equals(state);}
+    static boolean liveState(String state){return "ACTIVE".equals(state)||"BLOCKED".equals(state)||"RECOVERING".equals(state)||"CAPTURE_LOST".equals(state)||"STARTING".equals(state)||"STOPPING".equals(state);}
 }
