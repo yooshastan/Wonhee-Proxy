@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class NativeAppRoutingService extends VpnService {
     static final String START="com.yooshastan.wonheeproxy.APP_ROUTE_START",STOP="com.yooshastan.wonheeproxy.APP_ROUTE_STOP";
     static final String PREFS="native_app_route_status",TAG="WonheeAppRouting";
+    static final String BOOT_RECOVERY="com.yooshastan.wonheeproxy.APP_ROUTE_BOOT_RECOVERY";
+    private boolean automaticStart,automaticOutcomeRecorded;
     static final int UNKNOWN_DNS=-2, RELAY_UID=-3;
     static final String GUARD_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_GUARD_TEST";
     static final String RECOVERY_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_RECOVERY_TEST";
@@ -172,25 +174,37 @@ public final class NativeAppRoutingService extends VpnService {
             if(lockdownActive()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return started.get()&&persistentSession?START_STICKY:START_NOT_STICKY;}
             explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;
         }
-        boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action);
+        boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action)||BOOT_RECOVERY.equals(action);
         if(!START.equals(action)&&!systemStart){if(!started.get())stopSelf();return START_NOT_STICKY;}
         if(!started.compareAndSet(false,true))return persistentSession?START_STICKY:START_NOT_STICKY;
         persistentSession=lockdownActive();
-        if(!persistentSession&&systemStart){
-            // System may briefly start us while the user toggles Always-on.
-            // Never auto-connect without the separately enabled OS lockdown.
-            serviceRunning=true;
-            Notification n=notification();
-            if(Build.VERSION.SDK_INT>=34)startForeground(8402,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(8402,n);
-            report("NOT STARTED — Always-on requires Android lockdown and a saved strict configuration");
-            serviceRunning=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;
+        automaticStart=systemStart;
+        if(automaticStart){
+            String source=BOOT_RECOVERY.equals(action)?"BOOT_COMPLETED":action==null?"sticky restart":"Android VPN start";
+            NativeBootAudit.record(this,"automatic",source+" · service entry · lockdown="+persistentSession);
         }
         serviceRunning=true;
         Notification n=notification();
         if(Build.VERSION.SDK_INT>=34)startForeground(8402,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(8402,n);
-        report(persistentSession?"STARTING — Android lockdown requested; restoring saved strict configuration":"STARTING — apps are not captured until VPN establishment");
+        report(systemStart?"STARTING — checking Android lockdown before automatic restoration":persistentSession?"STARTING — Android lockdown requested; restoring saved strict configuration":"STARTING — apps are not captured until VPN establishment");
         worker=new Thread(()->{
             Intent chosen=intent;
+            if(automaticStart){
+                // Boot/unlock delivery can precede Android restoring the VPN
+                // settings. Wait only with a saved opt-in; never connect until
+                // the actual VpnService flags confirm both OS protections.
+                long until=SystemClock.elapsedRealtime()+20000;
+                try{
+                    while(!stopping&&!lockdownActive()&&NativeLockdownSnapshot.present(this)&&SystemClock.elapsedRealtime()<until)
+                        Thread.sleep(500);
+                    if(stopping)return;
+                    persistentSession=lockdownActive();
+                    if(!persistentSession)throw new IllegalStateException();
+                }catch(Exception failure){
+                    if(!stopping)report("NOT STARTED — automatic launch refused; Android Always-on and lockdown not confirmed");
+                    serviceRunning=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
+                }
+            }
             if(persistentSession){
                 try{chosen=NativeLockdownSnapshot.restore(this);}
                 catch(Exception|LinkageError failure){
@@ -200,7 +214,7 @@ public final class NativeAppRoutingService extends VpnService {
             }
             run(chosen);
         },"WonheeAppRoutingWorker");worker.start();
-        return persistentSession?START_STICKY:START_NOT_STICKY;
+        return (persistentSession||systemStart)?START_STICKY:START_NOT_STICKY;
     }
     private void requestStop(){stopping=true;NativeEndpointBootstrap b=bootstrap;if(b!=null)b.close();if(worker!=null)worker.interrupt();}
     @Override public void onRevoke(){revoked=true;requestStop();super.onRevoke();}
@@ -1013,6 +1027,12 @@ public final class NativeAppRoutingService extends VpnService {
     }
     private void report(String s){
         if(s.startsWith("ACTIVE")&&homeUnavailable())s="ACTIVE — PARTIAL; Home traffic blocked pending authenticated handshake\n"+s;
+        if(automaticStart&&!automaticOutcomeRecorded&&(s.startsWith("ACTIVE")||s.startsWith("NOT STARTED")||s.startsWith("BLOCKED")||s.startsWith("CAPTURE LOST")||s.startsWith("STOPPED"))){
+            automaticOutcomeRecorded=true;
+            // Existing status headlines are redacted; do not retain traffic,
+            // profiles or the multiline diagnostic payload.
+            NativeBootAudit.record(this,"outcome",s.split("\\n",2)[0]);
+        }
         Log.i(TAG,s);getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("status",s).apply();
         String state=s.startsWith("ACTIVE")?"ACTIVE":s.startsWith("BLOCKED")?"BLOCKED":s.startsWith("RECOVERING")?"RECOVERING":s.startsWith("CAPTURE LOST")?"CAPTURE_LOST":s.startsWith("STOPPED")?"STOPPED":s.startsWith("NOT STARTED")?"FAILED":"STARTING";
         publishMetrics(state);

@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(185)' in gradle
+assert 'versionCode.set(186)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.29.4-android-lockdown')" in gradle
+assert "versionName.set('0.29.5-lockdown-boot-recovery')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -484,3 +484,12 @@ assert "NativeLockdownSnapshot.save(this,config)" in ui_activity
 assert "profileFingerprint" in lockdown and "MessageDigest.isEqual" in lockdown
 assert "strict(intent)" in lockdown and "getSharedPreferences" in lockdown
 assert "p.mode!=NativeEgressGuardPlan.STRICT_IP" in egress and "runtime.remove(p)" in egress
+
+# F5 fallback: boot request is not permission to connect. Actual lockdown
+# flags and the saved strict snapshot are still checked in the VPN service.
+boot = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLockdownBootReceiver.java").read_text()
+assert 'android:name=".NativeLockdownBootReceiver" android:exported="false"' in manifest
+assert 'Intent.ACTION_BOOT_COMPLETED.equals' in boot and 'isUserUnlocked()' in boot
+assert 'NativeLockdownSnapshot.present(context)' in boot and 'NativeAppRoutingService.BOOT_RECOVERY' in boot
+assert 'BOOT_RECOVERY.equals(action)' in app_routing and 'if(!persistentSession)throw new IllegalStateException()' in app_routing
+assert 'NativeBootAudit.record(this,"outcome"' in app_routing and 'NativeBootAudit.summary(this)' in ui_activity

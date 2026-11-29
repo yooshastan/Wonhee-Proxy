@@ -37,7 +37,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private Spinner protectionMode;
     private static final int PROTECT_OFF=0,PROTECT_DNS=1,PROTECT_WIFI=2,PROTECT_STRICT=3;
     private static final String[] PROTECTION_MODES={"VPN only · no root guard","DNS / IPv6 guard","DNS / IPv6 + Wi-Fi recovery","Strict IP · crash-survival test"};
-    private TextView rootGuardStatus,peerDetailsStatus,validationStatus,lockdownStatus;
+    private TextView rootGuardStatus,peerDetailsStatus,validationStatus,lockdownStatus,bootAuditStatus;
     private Button rootRecoverButton,rootInspectButton,rootRebootButton,lockdownSave,lockdownForget;
     private boolean rootRecoveryBusy;
     private TextView hostsStatus,dnsHealth,dnsPending;
@@ -56,7 +56,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.29.4 PREVIEW",12);
+        label(header,"PROXY  /  0.29.5 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -170,6 +170,7 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"Persistent protection · Android Always-on",18);
         label(root,"Optional strict all-app configuration. Stop the connection, select Strict IP and enable automatic recovery, save below, then open Android VPN settings and enable both Always-on VPN and Block connections without VPN. Android may block all app networking until the phone is unlocked and the saved tunnels authenticate. The VPN provider, system exemptions and rooted traffic are outside a universal lockdown guarantee. To release networking, disable both Android settings, then Stop or recover retained rules. No root boot script is installed.",13);
         lockdownStatus=label(root,"Saved startup configuration · none",14);
+        bootAuditStatus=label(root,"Automatic startup receipt · none",13);
         lockdownSave=button(root,"Save strict configuration for Android lockdown",()->{
             if(NativeAppRoutingService.running())return;
             try{
@@ -349,6 +350,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(rootRecoverButton!=null)rootRecoverButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
         if(rootRebootButton!=null)rootRebootButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.rebootCheckAvailable(this));
         if(lockdownStatus!=null)lockdownStatus.setText("Saved startup configuration · "+(NativeLockdownSnapshot.present(this)?"present (revalidated on start)":"none")+(busy&&prefs.getBoolean("androidLockdown",false)?" · Android lockdown configured":" · check Android VPN settings"));
+        if(bootAuditStatus!=null)bootAuditStatus.setText(NativeBootAudit.summary(this));
         if(lockdownSave!=null)lockdownSave.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
         if(lockdownForget!=null)lockdownForget.setEnabled(!busy&&!rootRecoveryBusy&&NativeLockdownSnapshot.present(this));
         startButton.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
