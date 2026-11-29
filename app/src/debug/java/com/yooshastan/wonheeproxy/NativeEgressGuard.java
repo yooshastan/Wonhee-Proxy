@@ -199,6 +199,29 @@ final class NativeEgressGuard {
             return "Previous rules absent · VPN not active; start manually to establish new protection";
         }
     }
+    // System lockdown is the independent protection layer during restart.
+    // Reconcile only a retained strict plan belonging to this exact app UID.
+    // No automatic cleanup under normal/manual VPN operation.
+    static void reconcileUnderLockdown(NativeAppRoutingService service)throws Exception{
+        synchronized(LOCK){
+            if(!service.lockdownActive())throw new IllegalStateException("EGRESS_LOCKDOWN_REQUIRED");
+            String data=prefs(service).getString(KEY,null);
+            if(data==null)return;
+            NativeEgressGuardPlan p=NativeEgressGuardPlan.decode(data);
+            if(p.mode!=NativeEgressGuardPlan.STRICT_IP||p.validationPort!=0||p.localDiscovery||p.uid!=android.os.Process.myUid())
+                throw new IllegalStateException("EGRESS_LOCKDOWN_JOURNAL_REFUSED");
+            NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(new RootShell(service.getApplicationContext())::run);
+            // Exact-owned removal refuses duplicates, foreign references and
+            // altered rules before mutation. Do not flush or alter AFWall.
+            if(!service.lockdownActive())throw new IllegalStateException("EGRESS_LOCKDOWN_REQUIRED");
+            runtime.remove(p);
+            if(!service.lockdownActive()||!data.equals(prefs(service).getString(KEY,null)))
+                throw new IllegalStateException("EGRESS_LOCKDOWN_JOURNAL_UNCONFIRMED");
+            if(!clearJournal(service,"Android lockdown restart: previous exact owned strict rules absent"))
+                throw new IllegalStateException("EGRESS_JOURNAL_CLEAR_FAILED");
+            android.util.Log.i("WonheeAppRouting","LOCKDOWN — previous strict guard reconciled under Android lockdown");
+        }
+    }
     static String recover(Context c)throws Exception{
         synchronized(LOCK){
             if(NativeAppRoutingService.running())throw new IllegalStateException("STOP_VPN_FIRST");

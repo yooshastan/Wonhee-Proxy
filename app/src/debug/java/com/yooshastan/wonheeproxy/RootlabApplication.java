@@ -3,8 +3,8 @@ package com.yooshastan.wonheeproxy;
 import android.app.Application;
 
 /**
- * Debug package deliberately does not register Android VPN Always-on
- * callbacks, background recovery jobs or root traffic monitors. Only
+ * Debug package uses the native VpnService for explicitly configured Android
+ * Always-on lockdown; no legacy callback, background root job or traffic monitor. Only
  * explicit, user-initiated actions in RootlabTwoPeerActivity may operate
  * the kernel WireGuard links. The official application is unchanged.
  */

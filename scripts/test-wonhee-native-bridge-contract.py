@@ -33,11 +33,11 @@ assert 'PROPERTY_SPECIAL_USE_FGS_SUBTYPE' in manifest
 assert '.addRoute(' not in service
 assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
-assert manifest.count('<action android:name="android.net.VpnService" />') == 2
+assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(184)' in gradle
+assert 'versionCode.set(185)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.29.3-home-route-retention')" in gradle
+assert "versionName.set('0.29.4-android-lockdown')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -184,7 +184,7 @@ assert 'retireDns();if(!closePeers())cleanupFailed=true;ledger.entries.clear()' 
 assert 'if(!recover())throw new IllegalStateException' in app_routing
 assert 'CAPTURE LOST' in app_routing and 'controlled-recovery-test' in app_routing
 assert app_routing.count('builder.establish()')==1
-assert 'SUPPORTS_ALWAYS_ON" android:value="false"' in manifest
+assert 'SUPPORTS_ALWAYS_ON" android:value="true"' in manifest
 
 assert 'registerNetworkCallback(request,physicalCallback)' in app_routing
 assert 'registerBestMatchingNetworkCallback' in app_routing and 'unregisterNetworkCallback' in app_routing
@@ -472,3 +472,15 @@ assert "revoked=true;requestStop()" in app_routing and "CAPTURE LOST — Android
 assert "confirmedHomeCidr_v1" in ui_activity and "homeCidr.setSaveEnabled(false)" in ui_activity
 assert "NativeHomeRoutes.restoreSelection(" in ui_activity and "confirmHomeSelection()" in ui_activity
 assert "NativePeerProfiles.requireSavedHomeRoute(this,selected)" in ui_activity
+
+# F4/F5: only Android lockdown may restore a validated strict snapshot.
+lockdown = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLockdownSnapshot.java").read_text()
+assert "isAlwaysOn()&&isLockdownEnabled()" in app_routing
+assert "NativeLockdownSnapshot.restore(this)" in app_routing
+assert "persistentSession?START_STICKY:START_NOT_STICKY" in app_routing
+assert "NativeEgressGuard.reconcileUnderLockdown(this)" in app_routing
+assert "if(persistentSession&&!lockdownActive())return;" in app_routing
+assert "NativeLockdownSnapshot.save(this,config)" in ui_activity
+assert "profileFingerprint" in lockdown and "MessageDigest.isEqual" in lockdown
+assert "strict(intent)" in lockdown and "getSharedPreferences" in lockdown
+assert "p.mode!=NativeEgressGuardPlan.STRICT_IP" in egress and "runtime.remove(p)" in egress

@@ -37,8 +37,8 @@ public final class NativeAppRoutingActivity extends Activity {
     private Spinner protectionMode;
     private static final int PROTECT_OFF=0,PROTECT_DNS=1,PROTECT_WIFI=2,PROTECT_STRICT=3;
     private static final String[] PROTECTION_MODES={"VPN only · no root guard","DNS / IPv6 guard","DNS / IPv6 + Wi-Fi recovery","Strict IP · crash-survival test"};
-    private TextView rootGuardStatus,peerDetailsStatus,validationStatus;
-    private Button rootRecoverButton,rootInspectButton,rootRebootButton;
+    private TextView rootGuardStatus,peerDetailsStatus,validationStatus,lockdownStatus;
+    private Button rootRecoverButton,rootInspectButton,rootRebootButton,lockdownSave,lockdownForget;
     private boolean rootRecoveryBusy;
     private TextView hostsStatus,dnsHealth,dnsPending;
     private Button dnsTestButton,functionalTestButton;
@@ -56,7 +56,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.29.3 PREVIEW",12);
+        label(header,"PROXY  /  0.29.4 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -121,7 +121,7 @@ public final class NativeAppRoutingActivity extends Activity {
         protectionMode=spinner(root,PROTECTION_MODES,previousMode);
         label(root,"VPN only: no root firewall. DNS / IPv6: block direct DNS and IPv6; other direct IPv4 is unchanged. Wi-Fi recovery: same guard plus the narrow encrypted validation bridge (requires Strict DNS). Strict IP: also deny other direct IPv4; intended for cellular crash-survival tests, not Wi-Fi compatibility. All root modes require all-app capture. Changes apply on next Start.",13);
         rootLocalDiscovery=new CheckBox(this);rootLocalDiscovery.setText("Allow direct mDNS and SSDP discovery");rootLocalDiscovery.setChecked(discoveryAllowed()&&draft.getBoolean("rootLocalDiscovery",false));rootLocalDiscovery.setEnabled(discoveryAllowed());root.addView(rootLocalDiscovery);
-        label(root,"Strict mode excludes discovery and the validation bridge. Wi-Fi validation, LAN access and carrier calling may fail. Root rules install after VPN establishment; a crash, reboot or firewall reload may leave protection missing or incomplete. No boot-persistent kill switch. Stale firewall proof pauses forwarding until a fresh audit; an audit failure or timeout holds captured apps until Stop. Stop or use exact-owned offline recovery to restore networking. AFWall+ rules are not modified.",13);
+        label(root,"Strict mode excludes discovery and the validation bridge. Wi-Fi validation, LAN access and carrier calling may fail. Root rules install after VPN establishment; a crash, reboot or firewall reload may leave protection missing or incomplete. For persistent app blocking, separately opt into Android lockdown below. Stale firewall proof pauses forwarding until a fresh audit; an audit failure or timeout holds captured apps until Stop. Stop or use exact-owned offline recovery to restore networking. AFWall+ rules are not modified.",13);
         label(root,"Wi-Fi recovery uses the three known validation names through verified encrypted Exit A, including while on cellular. Android still performs genuine connectivity checks. No direct DNS fallback. IPv6 NAT is not available on every kernel; the bridge then handles IPv4 only and Wi-Fi validation may still fail. Android validation and authenticated tunnel health are separate; a warning does not prove that VPN traffic stopped.",13);
         label(root,"DNS ownership audit: root guard counts blocked port 53 packets by IPv4/IPv6 and Wi-Fi socket UID (1051 DNS resolver, 1073 NetworkStack, root, system, other/unmatched); non-Wi-Fi drops are separate. NAT counters describe matching new connections, not DNS query counts. No new DNS exceptions. IPv4 NAT is required; IPv6 NAT is capability-checked before capture. Missing IPv6 NAT retains IPv6 DNS blocking. The bridge can use verified Exit A on cellular while Wi-Fi reconnects; it pauses during peer recovery or an Exit A hold.",13);
         validationStatus=label(root,"Validation bridge · off",14);
@@ -167,6 +167,28 @@ public final class NativeAppRoutingActivity extends Activity {
                     }).start();
                 }).setNegativeButton("Cancel",null).show();
         });
+        label(root,"Persistent protection · Android Always-on",18);
+        label(root,"Optional strict all-app configuration. Stop the connection, select Strict IP and enable automatic recovery, save below, then open Android VPN settings and enable both Always-on VPN and Block connections without VPN. Android may block all app networking until the phone is unlocked and the saved tunnels authenticate. The VPN provider, system exemptions and rooted traffic are outside a universal lockdown guarantee. To release networking, disable both Android settings, then Stop or recover retained rules. No root boot script is installed.",13);
+        lockdownStatus=label(root,"Saved startup configuration · none",14);
+        lockdownSave=button(root,"Save strict configuration for Android lockdown",()->{
+            if(NativeAppRoutingService.running())return;
+            try{
+                Intent config=makeIntent();
+                if(!NativeLockdownSnapshot.strict(config))throw new IllegalArgumentException();
+                confirmHomeSelection();save();
+                NativeLockdownSnapshot.save(this,config);
+                new android.app.AlertDialog.Builder(this).setTitle("Strict startup configuration saved")
+                    .setMessage("Open Android VPN settings and enable Always-on VPN plus Block connections without VPN for Wonhee. This app will not enable either automatically. Keep a way to reach Settings offline.")
+                    .setPositiveButton("VPN settings",(d,b)->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS))).setNegativeButton("Later",null).show();
+                updateLive();
+            }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Save refused. Stop VPN, resolve any retained guard, select Strict IP, all apps and automatic recovery, and check all profiles.").setPositiveButton("OK",null).show();}
+        });
+        lockdownForget=button(root,"Forget saved lockdown configuration",()->{
+            if(NativeAppRoutingService.running())return;
+            new android.app.AlertDialog.Builder(this).setTitle("Forget startup configuration?").setMessage("Disable Android Always-on and Block connections without VPN first. Forgetting a configuration does not change Android settings; networking can remain blocked.")
+                .setPositiveButton("Forget",(d,b)->{NativeLockdownSnapshot.forget(this);updateLive();}).setNegativeButton("Cancel",null).show();
+        });
+        button(root,"Open Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
         label(root,"Encrypted DNS protocol",14);
         dnsMode=spinner(root,NativeDnsTransportPolicy.LABELS,draft.getInt("dnsMode",0));
         label(root,"DoT: all four providers. DoQ: Quad9 or AdGuard. DoH3: Cloudflare, Quad9 or AdGuard (experimental). Unsupported combinations are refused; select a supported provider before Start. Endpoint bootstrap is configured separately in Tunnels. No plaintext fallback.",13);
@@ -326,7 +348,11 @@ public final class NativeAppRoutingActivity extends Activity {
         if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
         if(rootRecoverButton!=null)rootRecoverButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.pending(this));
         if(rootRebootButton!=null)rootRebootButton.setEnabled(!busy&&!rootRecoveryBusy&&NativeEgressGuard.rebootCheckAvailable(this));
-        startButton.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));stopButton.setEnabled(busy);status.setText(formatActivity(report));
+        if(lockdownStatus!=null)lockdownStatus.setText("Saved startup configuration · "+(NativeLockdownSnapshot.present(this)?"present (revalidated on start)":"none")+(busy&&prefs.getBoolean("androidLockdown",false)?" · Android lockdown configured":" · check Android VPN settings"));
+        if(lockdownSave!=null)lockdownSave.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
+        if(lockdownForget!=null)lockdownForget.setEnabled(!busy&&!rootRecoveryBusy&&NativeLockdownSnapshot.present(this));
+        startButton.setEnabled(!busy&&!rootRecoveryBusy&&!NativeEgressGuard.pending(this));
+        stopButton.setEnabled(busy&&!prefs.getBoolean("androidLockdown",false));status.setText(formatActivity(report));
     }
     private static String formatActivity(String report){
         return report.replace("\nDNS provider=","\n\nDNS relay\nDNS provider=")
