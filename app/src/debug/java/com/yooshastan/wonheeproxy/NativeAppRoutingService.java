@@ -363,6 +363,19 @@ public final class NativeAppRoutingService extends VpnService {
         String type=c==null?"unavailable":c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?"Cellular":"other";
         return type+" #"+n.toString()+" ("+(usable(n)?"Android validated":eligibleLink(n)?"Android not validated · link eligible":"link unavailable/restricted")+")";
     }
+    // Android's VPN and physical-network validation are separate observations.
+    // These values are diagnostic only: they grant no forwarding authority.
+    private String vpnValidation(){
+        Network vpn=vpnNetwork();
+        NetworkCapabilities c=vpn==null?null:cm().getNetworkCapabilities(vpn);
+        if(c==null||c.getOwnerUid()!=android.os.Process.myUid())return "Unknown";
+        return c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)?"Validated":"Not validated";
+    }
+    private boolean wifiValidationMismatch(String vpnValidation){
+        NetworkCapabilities c=underlay==null?null:cm().getNetworkCapabilities(underlay);
+        return c!=null&&c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            &&eligibleLink(underlay)&&!usable(underlay)&&"Validated".equals(vpnValidation);
+    }
     private String underlaySummary(){
         return "underlay="+physicalLabel(underlay)+" preference="+NativeUnderlayPolicy.LABELS[networkPreference]
             +" network migrations="+networkMigrations+" last recovery reason="+lastRecoveryReason+" last recovery ms="+lastRecoveryMs
@@ -370,7 +383,7 @@ public final class NativeAppRoutingService extends VpnService {
             +" last verified underlay="+lastVerifiedUnderlay
             +" Android validation losses="+validationLosses+" peer evidence="+peerEvidence
             +" health classification="+NativeUnderlayPolicy.healthLabel(eligibleLink(underlay),usable(underlay),NativeRoutingSafety.anyInternetReady(count,peerAge)&&protectedSockets(),guardedSession())
-            +" candidate cooldowns="+underlayCooldown.size()+" trial="+trialStatus;
+            +" VPN Android validation="+vpnValidation()+" candidate cooldowns="+underlayCooldown.size()+" trial="+trialStatus;
     }
     private boolean captureIntact(){return tun!=null&&ownNetwork()&&VpnService.prepare(this)==null;}
     private void discardCaptured(){
@@ -1083,12 +1096,14 @@ public final class NativeAppRoutingService extends VpnService {
         if(state.equals("ACTIVE")&&lastSample>0){upRate=NativeRoutingMetrics.perSecond(lastOut,out,now-lastSample);downRate=NativeRoutingMetrics.perSecond(lastIn,in,now-lastSample);}else{upRate=0;downRate=0;}
         lastSample=now;lastOut=out;lastIn=in;
         long blocked=priorBlocked+activeBlocked();
+        String vpnValidation=state.equals("ACTIVE")?vpnValidation():"Not active";
+        boolean wifiValidationMismatch=state.equals("ACTIVE")&&wifiValidationMismatch(vpnValidation);
         getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("state",state).putBoolean("homeUnavailable",state.equals("ACTIVE")&&homeUnavailable()).putLong("heartbeat",now).putLong("upRate",upRate).putLong("downRate",downRate).putLong("blocked",blocked)
             .putString("dnsHealth",state.equals("ACTIVE")?dnsStatus(0):"Not active").putString("dnsProbe",state.equals("ACTIVE")?dnsStatus(1):"Not active").putString("dnsFunctional",state.equals("ACTIVE")?dnsStatus(2):"Not active").putString("dnsActiveConfig",state.equals("ACTIVE")?NativeProtectedDnsRelay.NAMES[dnsProvider]+" · "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel():"None")
             .putInt("dnsActiveStrategy",dnsStrategy).putInt("dnsActiveProvider",dnsProvider).putInt("dnsActiveMode",dnsMode).putInt("dnsActiveRole",dnsRole).putInt("dnsActiveAlternate",dnsAlternate)
-            .putBoolean("androidLockdown",lockdownActive()).putBoolean("persistentSession",persistentSession).putString("egressGuardStatus",egressStatus()).putString("validationStatus",validationStatus()).putString("peerEvidence",peerEvidence).putString("peerDetails",state.equals("ACTIVE")?peerDetails(now):"Not active").putString("trialStatus",trialStatus).putLong("validationLosses",validationLosses).putString("underlay",physicalLabel(underlay)).putString("networkPreference",NativeUnderlayPolicy.LABELS[networkPreference])
+            .putBoolean("androidLockdown",lockdownActive()).putBoolean("persistentSession",persistentSession).putString("egressGuardStatus",egressStatus()).putString("validationStatus",validationStatus()).putString("peerEvidence",peerEvidence).putString("peerDetails",state.equals("ACTIVE")?peerDetails(now):"Not active").putString("trialStatus",trialStatus).putLong("validationLosses",validationLosses).putString("underlay",physicalLabel(underlay)).putString("vpnAndroidValidation",vpnValidation).putBoolean("wifiValidationMismatch",wifiValidationMismatch).putString("networkPreference",NativeUnderlayPolicy.LABELS[networkPreference])
             .putLong("isolationUntil",isolationUntil).putInt("isolationRole",isolationRole).putLong("networkMigrations",networkMigrations).putLong("lastRecoveryMs",lastRecoveryMs).putString("lastRecoveryReason",lastRecoveryReason).apply();
-        notificationLine=state.equals("ACTIVE")?(homeUnavailable()?"Home blocked · ":"")+"↓ "+NativeRoutingMetrics.rate(downRate)+"  ↑ "+NativeRoutingMetrics.rate(upRate)+"  ·  blocked "+blocked:state.equals("BLOCKED")?(lockdownActive()?"Traffic blocked · Android lockdown configured":"Traffic blocked · Stop to release"):state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"VPN capture lost · protection unconfirmed":state.equals("STARTING")?(persistentSession?"Connecting · lockdown verification pending":"Connecting · apps not yet protected"):state;
+        notificationLine=state.equals("ACTIVE")?(homeUnavailable()?"Home blocked · ":"")+(wifiValidationMismatch?"Wi-Fi unvalidated · VPN validated · ":"")+"↓ "+NativeRoutingMetrics.rate(downRate)+"  ↑ "+NativeRoutingMetrics.rate(upRate)+"  ·  blocked "+blocked:state.equals("BLOCKED")?(lockdownActive()?"Traffic blocked · Android lockdown configured":"Traffic blocked · Stop to release"):state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"VPN capture lost · protection unconfirmed":state.equals("STARTING")?(persistentSession?"Connecting · lockdown verification pending":"Connecting · apps not yet protected"):state;
         if(state.equals("ACTIVE")||state.equals("BLOCKED")||state.equals("RECOVERING")||state.equals("CAPTURE_LOST")||state.equals("STARTING")){
             NotificationManager manager=getSystemService(NotificationManager.class);
             if(manager!=null)try{manager.notify(8402,notification());}catch(SecurityException ignored){}

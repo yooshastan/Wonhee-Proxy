@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(194)' in gradle
+assert 'versionCode.set(195)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.31.0-maintenance')" in gradle
+assert "versionName.set('0.31.1-wifi-evidence')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -558,3 +558,12 @@ assert 'static void verifyUpdateFirewallClean' in egress and 'new String[]{"ipta
 assert 'EXPORT_DIAGNOSTICS' in ui_activity and 'out.write(healthReport().getBytes' in ui_activity
 assert 'No tunnel keys, endpoints, raw packet data, app inventory or raw status included.' in ui_activity
 assert 'this::chooseEverydayVpn' in ui_activity and 'protectionMode.setSelection(PROTECT_OFF)' in ui_activity
+
+# Wi-Fi validation evidence is diagnostic, not a firewall exception.
+assert 'c.getOwnerUid()!=android.os.Process.myUid()' in app_routing
+assert 'c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)?"Validated":"Not validated"' in app_routing
+assert 'eligibleLink(underlay)&&!usable(underlay)&&"Validated".equals(vpnValidation)' in app_routing
+assert '.putBoolean("wifiValidationMismatch",wifiValidationMismatch)' in app_routing
+assert 'active&&prefs.getBoolean("wifiValidationMismatch",false)' in ui_activity
+assert 'live&&"ACTIVE".equals(state)&&p.getBoolean("wifiValidationMismatch",false)' in ui_activity
+assert 'strictIp&&(!rootGuard||validationCompat||intent.getBooleanExtra("rootLocalDiscovery",false))' in app_routing
