@@ -191,6 +191,7 @@ public final class NativeAppRoutingService extends VpnService {
         if(automaticStart||manualRetry){
             String source=manualRetry?"Manual saved retry":MONITOR_RECOVERY.equals(action)?"Recovery monitor":BOOT_RECOVERY.equals(action)?"BOOT_COMPLETED":action==null?"sticky restart":"Android VPN start";
             NativeBootAudit.record(this,manualRetry?"manual":"automatic",source+" · pid="+android.os.Process.myPid()+" · flags="+flags+" · startId="+id+" · lockdown at entry="+lockdownActive());
+            NativeRecoveryMonitor.serviceEvent(this,"lastServiceStart",source+" · pid="+android.os.Process.myPid());
         }
         serviceRunning=true;
         Notification n=notification();
@@ -840,7 +841,8 @@ public final class NativeAppRoutingService extends VpnService {
                     report(stats(captureIntact()?blockedReason:"CAPTURE LOST — VPN visibility lost; blocking cannot be guaranteed; press Stop"));
                     // Keep the default routes in the established VPN; discard rather
                     // than silently release selected applications to direct Internet.
-                    long nextBlockedReport=0;
+                    long nextBlockedReport=0,heldSince=SystemClock.elapsedRealtime();
+                    boolean restartConsidered=false;
                     while(!stopping){
                         long now=SystemClock.elapsedRealtime();if(now>=nextBlockedReport){
                             if(captureIntact())report(stats(blockedReason));
@@ -848,6 +850,16 @@ public final class NativeAppRoutingService extends VpnService {
                             nextBlockedReport=now+2000;
                         }
                         discardCaptured();
+                        if(!restartConsidered&&NativeGuardLifecycle.blockedRestartAllowed(persistentSession,autoRecovery,captureIntact(),lockdownActive(),guardedSession(),NativeEgressGuard.pending(this),!cleanupFailed,stopping,now-heldSince,stage,why)){
+                            restartConsidered=true;
+                            if(NativeRecoveryMonitor.reserveBlockedRestart(this)&&captureIntact()&&lockdownActive()&&guardedSession()&&!stopping){
+                                // Do not remove the guard. The next monitor tick or
+                                // Android start must establish held capture and
+                                // reconcile exact owned rules before bootstrap.
+                                NativeRecoveryMonitor.serviceEvent(this,"lastServiceOutcome","Transient hold · restarting under verified Android lockdown");
+                                break;
+                            }
+                        }
                         try{Thread.sleep(10);}catch(InterruptedException ignored){}
                     }
                 }else report("NOT STARTED — "+stage+"/"+why+"; apps were not captured"+
@@ -1054,6 +1066,7 @@ public final class NativeAppRoutingService extends VpnService {
             // Existing status headlines are redacted; do not retain traffic,
             // profiles or the multiline diagnostic payload.
             NativeBootAudit.record(this,manualRetry?"manualOutcome":"outcome",s.split("\\n",2)[0]);
+            NativeRecoveryMonitor.serviceEvent(this,"lastServiceOutcome",s.split("\\n",2)[0]);
         }
         Log.i(TAG,s);getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("status",s).apply();
         String state=s.startsWith("ACTIVE")?"ACTIVE":s.startsWith("BLOCKED")?"BLOCKED":s.startsWith("RECOVERING")?"RECOVERING":s.startsWith("CAPTURE LOST")?"CAPTURE_LOST":s.startsWith("STOPPED")?"STOPPED":s.startsWith("NOT STARTED")?"FAILED":"STARTING";

@@ -58,7 +58,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PROXY  /  0.30.2 PREVIEW",12);
+        label(header,"PROXY  /  0.30.3 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -203,7 +203,7 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Retry saved lockdown connection",this::retryPersistentConnection);
         button(root,"Open Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
         label(root,"Background recovery monitor · experimental",18);
-        label(root,"Optional: an inexact Android alarm checks for a missing VPN service after a verified strict lockdown session. Up to three unattended requests per boot or explicit re-enable. Android may delay or deny background starts. No recovery without a saved strict configuration and fresh lockdown verification; no force-stop bypass.",13);
+        label(root,"Optional: an inexact Android alarm checks for a missing VPN service after a verified strict lockdown session. Up to three unattended requests and two guarded transient-hold restarts per boot or explicit re-enable. Only a verified, journaled guard and actual Android lockdown allow a transient-hold restart. Other failures remain held for inspection. Android may delay or deny background starts. No recovery without a saved strict configuration and fresh lockdown verification; no force-stop bypass.",13);
         recoveryMonitorStatus=label(root,NativeRecoveryMonitor.summary(this),13);
         button(root,"Enable / reset recovery monitor",()->{
             if(!NativeLockdownSnapshot.present(this)){new android.app.AlertDialog.Builder(this).setMessage("Save a strict lockdown configuration first.").setPositiveButton("OK",null).show();return;}

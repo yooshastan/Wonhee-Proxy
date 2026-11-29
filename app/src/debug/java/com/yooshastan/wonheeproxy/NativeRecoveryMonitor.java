@@ -24,24 +24,27 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
         catch(RuntimeException e){return -1;}
     }
     private static boolean hint(Context c){
-        try{return Settings.Secure.getInt(c.getContentResolver(),"always_on_vpn_lockdown",0)==1;}
+        try{return c.getPackageName().equals(Settings.Secure.getString(c.getContentResolver(),"always_on_vpn_app"))
+                &&Settings.Secure.getInt(c.getContentResolver(),"always_on_vpn_lockdown",0)==1;}
         catch(RuntimeException e){return false;}
     }
     private static PendingIntent ticket(Context c,int flags){
         return PendingIntent.getBroadcast(c,8403,new Intent(c,NativeRecoveryMonitor.class).setAction(ACTION),flags|PendingIntent.FLAG_IMMUTABLE);
     }
     private static void receipt(Context c,String s){
-        prefs(c).edit().putString("receipt",new java.util.Date()+" · "+s).apply();
+        prefs(c).edit().putString("receipt",new java.util.Date()+" · "+s).commit();
         Log.i("WonheeAppRouting","RECOVERY MONITOR — "+s);
     }
     private static void schedule(Context c){
         AlarmManager alarm=c.getSystemService(AlarmManager.class);
         if(alarm==null)throw new IllegalStateException();
-        alarm.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,SystemClock.elapsedRealtime()+INTERVAL,ticket(c,PendingIntent.FLAG_UPDATE_CURRENT));
+        long due=SystemClock.elapsedRealtime()+INTERVAL;
+        alarm.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,due,ticket(c,PendingIntent.FLAG_UPDATE_CURRENT));
+        prefs(c).edit().putLong("nextTickElapsed",due).commit();
     }
     static synchronized void enable(Context c){
         disarm(c,"Monitor reset by user");
-        prefs(c).edit().putBoolean("enabled",true).putInt("attempts",0).commit();
+        prefs(c).edit().putBoolean("enabled",true).putInt("attempts",0).putInt("blockedRestarts",0).remove("lastServiceOutcome").remove("lastServiceStart").remove("lastTick").commit();
         receipt(c,"Enabled · awaiting verified strict lockdown session");
     }
     static synchronized void disable(Context c){
@@ -50,7 +53,7 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
     }
     static synchronized void disarm(Context c,String why){
         try{
-            prefs(c).edit().putBoolean("armed",false).commit();
+            prefs(c).edit().putBoolean("armed",false).remove("nextTickElapsed").commit();
             PendingIntent p=ticket(c,PendingIntent.FLAG_NO_CREATE);
             AlarmManager a=c.getSystemService(AlarmManager.class);
             if(p!=null){if(a!=null)a.cancel(p);p.cancel();}
@@ -65,7 +68,7 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
             if(p.getBoolean("armed",false)&&p.getInt("boot",-1)==b)return;
             int attempts=p.getInt("boot",-1)==b?p.getInt("attempts",0):0;
             if(attempts>=3)return;
-            if(!p.edit().putInt("boot",b).putInt("attempts",attempts).putBoolean("armed",true).commit())return;
+            if(!p.edit().putInt("boot",b).putInt("attempts",attempts).putInt("blockedRestarts",p.getInt("boot",-1)==b?p.getInt("blockedRestarts",0):0).putBoolean("armed",true).commit())return;
             schedule(c);receipt(c,"Armed after verified active lockdown · inexact 60 s check");
         }catch(RuntimeException e){disarm(c,"Alarm unavailable: "+e.getClass().getSimpleName());}
     }
@@ -81,6 +84,8 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
                 if(!opted||!armed||!same||!saved||!lock||user==null||!user.isUserUnlocked()){
                     disarm(context,"Monitor suspended · opt-in, boot, unlock, snapshot or lockdown hint missing");return;
                 }
+                p.edit().putString("lastTick",new java.util.Date()+" · "+(NativeAppRoutingService.running()?"service present":"service absent"))
+                    .putLong("lastTickElapsed",SystemClock.elapsedRealtime()).commit();
                 if(NativeAppRoutingService.running()){schedule(context);return;}
                 if(!NativeGuardLifecycle.monitorMayRequest(opted,armed,same,saved,lock,false,attempts)){
                     disarm(context,"Recovery budget exhausted · use manual retry or reset monitor");return;
@@ -94,6 +99,24 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
             }catch(RuntimeException failure){disarm(context,"Monitor check failed: "+failure.getClass().getSimpleName());}
         }
     }
+    static synchronized void serviceEvent(Context c,String key,String value){
+        // Receipts only, no profile/packet contents. Separate from alarm receipt.
+        if(!"lastServiceStart".equals(key)&&!"lastServiceOutcome".equals(key))return;
+        try{prefs(c).edit().putString(key,new java.util.Date()+" · "+value).commit();}
+        catch(RuntimeException ignored){}
+    }
+    static synchronized boolean reserveBlockedRestart(Context c){
+        try{
+            SharedPreferences p=prefs(c);
+            int b=boot(c),n=p.getInt("blockedRestarts",0);
+            if(!p.getBoolean("enabled",false)||!p.getBoolean("armed",false)||b<0||p.getInt("boot",-1)!=b
+                ||!NativeLockdownSnapshot.present(c)||!hint(c)||n<0||n>=2||p.getInt("attempts",0)>=3)return false;
+            if(!p.edit().putInt("blockedRestarts",n+1).commit())return false;
+            schedule(c);
+            receipt(c,"Guarded transient hold: reserved restart "+(n+1)+"/2; retained guard stays installed");
+            return true;
+        }catch(RuntimeException e){return false;}
+    }
     static synchronized String summary(Context c){
         try{
             SharedPreferences p=prefs(c);
@@ -101,7 +124,11 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
             boolean exempt=power!=null&&power.isIgnoringBatteryOptimizations(c.getPackageName());
             return "Monitor: "+(!p.getBoolean("enabled",false)?"Off":p.getBoolean("armed",false)?"Armed (inexact)":"Enabled · not armed")
                 +" · attempts "+p.getInt("attempts",0)+"/3\nBattery optimization exemption: "+(exempt?"Yes":"No")
-                +"\nLast monitor receipt: "+p.getString("receipt","None");
+                +" · blocked restarts "+p.getInt("blockedRestarts",0)+"/2"
+                +"\nLast alarm delivery: "+p.getString("lastTick","None")
+                +"\nLast recovery request: "+p.getString("receipt","None")
+                +"\nLast service start: "+p.getString("lastServiceStart","None")
+                +"\nLast service outcome: "+p.getString("lastServiceOutcome","None");
         }catch(RuntimeException e){return "Monitor status unavailable";}
     }
 }

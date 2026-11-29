@@ -16,6 +16,16 @@ public final class NativeGuardLifecycleTest {
         for(int mask=0;mask<64;mask++)for(int attempts=-1;attempts<=4;attempts++){
             check(NativeGuardLifecycle.monitorMayRequest((mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0,(mask&16)!=0,(mask&32)!=0,attempts)==(mask==31&&attempts>=0&&attempts<3));
         }
+        for(int mask=0;mask<256;mask++){
+            check(NativeGuardLifecycle.blockedRestartAllowed((mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0,(mask&16)!=0,(mask&32)!=0,(mask&64)!=0,(mask&128)!=0,60000,"peer-health","IllegalStateException")== (mask==127));
+        }
+        check(!NativeGuardLifecycle.blockedRestartAllowed(true,true,true,true,true,true,true,false,59999,"peer-health","IllegalStateException"));
+        check(NativeGuardLifecycle.transientBlockedStage("physical-underlay-lost","IllegalStateException"));
+        check(NativeGuardLifecycle.transientBlockedStage("preferred-network-migration","IllegalStateException"));
+        check(NativeGuardLifecycle.transientBlockedStage("handshakes","PEER_HANDSHAKE_TIMEOUT"));
+        for(String stage:new String[]{"retained-filter-preflight","lockdown-owned-guard-reconcile","root-egress-verification","root-egress-proof-timeout","controlled-guard-test","controlled-recovery-test","vpn-capture-lost","private-dns-changed","android-lockdown-changed","bootstrap","app-config"})
+            check(!NativeGuardLifecycle.transientBlockedStage(stage,"IllegalStateException"));
+        check(!NativeGuardLifecycle.transientBlockedStage("handshakes","LOCKDOWN_CHANGED"));
         System.out.println("Guard reboot, live-state, restart-policy and monitor gates PASS");
     }
 }

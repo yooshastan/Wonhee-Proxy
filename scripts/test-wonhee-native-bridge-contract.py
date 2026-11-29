@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(192)' in gradle
+assert 'versionCode.set(193)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.30.2-guided-persistent-protection')" in gradle
+assert "versionName.set('0.30.3-guarded-recovery')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -540,3 +540,11 @@ assert 'guidedSelection=true' in ui_activity and 'if(guidedSelection)return' in 
 assert 'allApps.setChecked(true)' in ui_activity and 'protectionMode.setSelection(PROTECT_STRICT)' in ui_activity
 assert 'NativeLockdownSnapshot.save(this,config)' in ui_activity and 'NativeRecoveryMonitor.enable(this)' in ui_activity
 assert 'EGRESS_JOURNAL_READBACK_FAILED' in egress and egress.index('EGRESS_JOURNAL_READBACK_FAILED') < egress.index('runtime.installStrict(plan)')
+
+# G3/G4: bounded restart only for verified guarded transient holds.
+assert 'always_on_vpn_app' in monitor and 'c.getPackageName().equals' in monitor
+assert 'lastTickElapsed' in monitor and 'lastServiceOutcome' in monitor and 'nextTickElapsed' in monitor
+assert 'reserveBlockedRestart' in monitor and 'n>=2' in monitor
+assert 'NativeGuardLifecycle.blockedRestartAllowed(persistentSession,autoRecovery,captureIntact(),lockdownActive(),guardedSession(),NativeEgressGuard.pending(this),!cleanupFailed,stopping' in app_routing
+assert 'NativeRecoveryMonitor.reserveBlockedRestart(this)&&captureIntact()&&lockdownActive()&&guardedSession()&&!stopping' in app_routing
+assert 'else{egressGuard.retain();ok=false;}' in app_routing
