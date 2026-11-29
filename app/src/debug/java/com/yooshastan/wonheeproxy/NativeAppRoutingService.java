@@ -184,11 +184,16 @@ public final class NativeAppRoutingService extends VpnService {
         if(GUARD_TEST.equals(action)){if(started.get())guardTest=true;else stopSelf();return restartPolicy();}
         if(STOP.equals(action)){
             if(lockdownActive()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return restartPolicy();}
-            NativeRecoveryMonitor.disarm(this,"Explicit Stop");
+            if(!NativeRecoveryMonitor.pauseForDisconnect(this)){Log.w(TAG,"STOP — recovery pause not persisted");return restartPolicy();}
             explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;
         }
         boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action)||BOOT_RECOVERY.equals(action)||MONITOR_RECOVERY.equals(action);
         boolean userRetry=MANUAL_LOCKDOWN_RETRY.equals(action);
+        // App-requested recovery cannot race an intentional disconnect.
+        // Do not suppress an OS-mandated lockdown start; it must still prove capture.
+        if((BOOT_RECOVERY.equals(action)||MONITOR_RECOVERY.equals(action))&&NativeRecoveryMonitor.pausedForDisconnect(this)){
+            if(!started.get())stopSelf();return restartPolicy();
+        }
         if(!START.equals(action)&&!systemStart&&!userRetry){if(!started.get())stopSelf();return restartPolicy();}
         if(!started.compareAndSet(false,true))return restartPolicy();
         persistentSession=systemStart||userRetry||lockdownActive();

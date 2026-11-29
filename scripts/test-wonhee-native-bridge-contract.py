@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(199)' in gradle
+assert 'versionCode.set(200)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.2-cleanup-home-dns-preview')" in gradle
+assert "versionName.set('0.33.3-disconnect-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -632,3 +632,9 @@ assert 'key.remotePort==53&&key.fixedDns()' in app_routing
 assert 'policy.homeDnsExit(key,owners.get(owner),homeDnsHosts)' in app_routing
 assert 'NativePeerProfiles.requireSavedHomeDns(this,homeCidr,homeDns)' in app_routing
 assert 'homeDnsHosts' in lockdown and 'confirmedHomeDnsHosts_v1' in ui_activity
+
+assert 'NativeGuardLifecycle.switchesOff(owner,lock)' in ui_activity
+assert 'NativeRecoveryMonitor.pauseForDisconnect(this)' in ui_activity
+assert 'continueDisconnect(false)' in ui_activity and 'recoverForDisconnect(this,' in ui_activity
+assert 'pausedForDisconnect(context)' in monitor and 'pausedForDisconnect(this)' in app_routing
+assert 'resumeAfterExplicitConnect(this)' in ui_activity

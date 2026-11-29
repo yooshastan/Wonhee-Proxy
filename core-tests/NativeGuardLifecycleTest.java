@@ -8,6 +8,13 @@ public final class NativeGuardLifecycleTest {
         }
         for(String reason:new String[]{"EGRESS_JOURNAL_MISMATCH","EGRESS_FOREIGN_REFERENCE","EGRESS_UNOWNED_RULE","EGRESS_DUPLICATE_ANCHOR","EGRESS_JOURNAL_CLEAR_FAILED","EGRESS_RELEASE_NOT_AUTHORIZED","IllegalStateException"})
             check(!NativeGuardLifecycle.retryOwnedCleanup(reason,0));
+        check(NativeGuardLifecycle.switchesOff(null,null));
+        check(NativeGuardLifecycle.switchesOff("", "0"));
+        check(!NativeGuardLifecycle.switchesOff("", "1"));
+        check(!NativeGuardLifecycle.switchesOff(null,"unknown"));
+        check(!NativeGuardLifecycle.switchesOff("another.vpn","0"));
+        check(!NativeGuardLifecycle.switchesOff("wonhee","0"));
+        check(NativeGuardLifecycle.switchState("wonhee","1","wonhee").equals("Always-on: Wonhee · Block connections without VPN: on"));
         check(NativeGuardLifecycle.liveState("STOPPING"));
         check(NativeGuardLifecycle.laterBoot(4,5));
         check(!NativeGuardLifecycle.laterBoot(4,4));

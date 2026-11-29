@@ -42,9 +42,19 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
         alarm.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,due,ticket(c,PendingIntent.FLAG_UPDATE_CURRENT));
         prefs(c).edit().putLong("nextTickElapsed",due).commit();
     }
+    static boolean pausedForDisconnect(Context c){return prefs(c).getBoolean("intentionalDisconnect",false);}
+    static synchronized boolean pauseForDisconnect(Context c){
+        // Durable suspension before opening Android settings. Retain the
+        // user's monitor opt-in, snapshot and recovery budgets.
+        if(!prefs(c).edit().putBoolean("intentionalDisconnect",true).commit())return false;
+        disarm(c,"Paused for intentional disconnect");return true;
+    }
+    static synchronized boolean resumeAfterExplicitConnect(Context c){
+        return prefs(c).edit().remove("intentionalDisconnect").commit();
+    }
     static synchronized void enable(Context c){
         disarm(c,"Monitor reset by user");
-        prefs(c).edit().putBoolean("enabled",true).putInt("attempts",0).putInt("blockedRestarts",0).remove("lastServiceOutcome").remove("lastServiceStart").remove("lastTick").commit();
+        prefs(c).edit().remove("intentionalDisconnect").putBoolean("enabled",true).putInt("attempts",0).putInt("blockedRestarts",0).remove("lastServiceOutcome").remove("lastServiceStart").remove("lastTick").commit();
         receipt(c,"Enabled · awaiting verified Android lockdown session");
     }
     static synchronized void disable(Context c){
@@ -63,7 +73,7 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
     static synchronized void verifiedActive(Context c){
         try{
             SharedPreferences p=prefs(c);
-            if(!p.getBoolean("enabled",false)||!NativeLockdownSnapshot.present(c)||!hint(c))return;
+            if(pausedForDisconnect(c)||!p.getBoolean("enabled",false)||!NativeLockdownSnapshot.present(c)||!hint(c))return;
             int b=boot(c);if(b<0)return;
             if(p.getBoolean("armed",false)&&p.getInt("boot",-1)==b)return;
             int attempts=p.getInt("boot",-1)==b?p.getInt("attempts",0):0;
@@ -81,7 +91,7 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
                 boolean opted=p.getBoolean("enabled",false),armed=p.getBoolean("armed",false);
                 boolean same=b>=0&&p.getInt("boot",-1)==b,saved=NativeLockdownSnapshot.present(context),lock=hint(context);
                 UserManager user=context.getSystemService(UserManager.class);
-                if(!opted||!armed||!same||!saved||!lock||user==null||!user.isUserUnlocked()){
+                if(pausedForDisconnect(context)||!opted||!armed||!same||!saved||!lock||user==null||!user.isUserUnlocked()){
                     disarm(context,"Monitor suspended · opt-in, boot, unlock, snapshot or lockdown hint missing");return;
                 }
                 p.edit().putString("lastTick",new java.util.Date()+" · "+(NativeAppRoutingService.running()?"service present":"service absent"))
@@ -109,7 +119,7 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
         try{
             SharedPreferences p=prefs(c);
             int b=boot(c),n=p.getInt("blockedRestarts",0);
-            if(!p.getBoolean("enabled",false)||!p.getBoolean("armed",false)||b<0||p.getInt("boot",-1)!=b
+            if(pausedForDisconnect(c)||!p.getBoolean("enabled",false)||!p.getBoolean("armed",false)||b<0||p.getInt("boot",-1)!=b
                 ||!NativeLockdownSnapshot.present(c)||!hint(c)||n<0||n>=2||p.getInt("attempts",0)>=3)return false;
             if(!p.edit().putInt("blockedRestarts",n+1).commit())return false;
             schedule(c);
@@ -122,7 +132,7 @@ public final class NativeRecoveryMonitor extends BroadcastReceiver {
             SharedPreferences p=prefs(c);
             PowerManager power=c.getSystemService(PowerManager.class);
             boolean exempt=power!=null&&power.isIgnoringBatteryOptimizations(c.getPackageName());
-            return "Monitor: "+(!p.getBoolean("enabled",false)?"Off":p.getBoolean("armed",false)?"Armed (inexact)":"Enabled · not armed")
+            return "Monitor: "+(pausedForDisconnect(c)?"Paused for disconnect":!p.getBoolean("enabled",false)?"Off":p.getBoolean("armed",false)?"Armed (inexact)":"Enabled · not armed")
                 +" · attempts "+p.getInt("attempts",0)+"/3\nBattery optimization exemption: "+(exempt?"Yes":"No")
                 +" · blocked restarts "+p.getInt("blockedRestarts",0)+"/2"
                 +"\nLast alarm delivery: "+p.getString("lastTick","None")

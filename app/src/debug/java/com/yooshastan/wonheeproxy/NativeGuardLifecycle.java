@@ -28,6 +28,16 @@ final class NativeGuardLifecycle {
     static boolean standardMonitorAllowed(boolean standardProof,boolean protectedSockets,boolean internetReady){
         return standardProof&&protectedSockets&&internetReady;
     }
+    // Settings.Secure can represent cleared owner as null or empty.
+    // Do not interpret an unknown lockdown value or another owner as off.
+    static boolean switchesOff(String owner,String lock){
+        return (owner==null||owner.isEmpty())&&(lock==null||"0".equals(lock));
+    }
+    static String switchState(String owner,String lock,String ownPackage){
+        String who=owner==null||owner.isEmpty()?"off":owner.equals(ownPackage)?"Wonhee":"another VPN";
+        String blocked=lock==null||"0".equals(lock)?"off":"1".equals(lock)?"on":"unknown";
+        return "Always-on: "+who+" · Block connections without VPN: "+blocked;
+    }
     static boolean intentionalRelease(boolean explicitStop,boolean revoked,boolean lockdown){
         return explicitStop&&!revoked&&!lockdown;
     }

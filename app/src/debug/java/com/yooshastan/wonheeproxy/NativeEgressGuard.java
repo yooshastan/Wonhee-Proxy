@@ -277,6 +277,23 @@ final class NativeEgressGuard {
             android.util.Log.i("WonheeAppRouting","LOCKDOWN — previous strict guard reconciled under Android lockdown");
         }
     }
+    static String recoverForDisconnect(Context c,java.util.function.BooleanSupplier authorized)throws Exception{
+        synchronized(LOCK){
+            if(!authorized.getAsBoolean()||NativeAppRoutingService.running())throw new IllegalStateException("EGRESS_RELEASE_NOT_AUTHORIZED");
+            String data=prefs(c).getString(KEY,null);
+            if(data==null)return "No owned guard journal";
+            NativeEgressGuardPlan p=NativeEgressGuardPlan.decode(data);
+            if(p.uid!=android.os.Process.myUid())throw new IllegalStateException("EGRESS_JOURNAL_MISMATCH");
+            NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(new RootShell(c.getApplicationContext())::run);
+            if(!authorized.getAsBoolean())throw new IllegalStateException("EGRESS_RELEASE_NOT_AUTHORIZED");
+            if(p.validationPlan()!=null)runtime.remove(p.validationPlan());
+            runtime.remove(p);
+            runtime.requireRebootAbsence(p);
+            if(!authorized.getAsBoolean()||!data.equals(prefs(c).getString(KEY,null)))throw new IllegalStateException("EGRESS_JOURNAL_MISMATCH");
+            if(!clearJournal(c,"Intentional disconnect: retained owned rules absent"))throw new IllegalStateException("EGRESS_JOURNAL_CLEAR_FAILED");
+            return "Owned guard removed and verified";
+        }
+    }
     static String recover(Context c)throws Exception{
         synchronized(LOCK){
             if(NativeAppRoutingService.running())throw new IllegalStateException("STOP_VPN_FIRST");
