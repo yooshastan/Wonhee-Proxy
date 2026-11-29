@@ -601,7 +601,9 @@ public final class NativeAppRoutingService extends VpnService {
             // Capture the service UID as well for VPN Network visibility; no
             // ordinary service-owned flows are admitted by the UID ledger.
             if(!allApps)builder.addAllowedApplication(getPackageName());
-            if(home){String[] parts=homeCidr.split("/",-1);builder.addRoute(parts[0],Integer.parseInt(parts[1]));}
+            if(home)for(String range:NativeHomeRoutes.normalize(homeCidr).split(",")){
+                String[] parts=range.split("/",-1);builder.addRoute(parts[0],Integer.parseInt(parts[1]));
+            }
             if(!allApps)for(String app:apps)builder.addAllowedApplication(app);
             ParcelFileDescriptor fd=builder.establish();if(fd==null)throw new IllegalStateException();return fd;
 
@@ -644,7 +646,7 @@ public final class NativeAppRoutingService extends VpnService {
             String homeCidr=home?intent.getStringExtra("homeCidr"):"";sessionHomeCidr=homeCidr;
             stage="preflight/home-route";
             if(home)NativePeerProfiles.requireSavedHomeRoute(this,homeCidr);
-            policy=new NativeAppRoutingPolicy(home?new NativeAppRoutingPolicy.Prefix(homeCidr):null,intent.getIntExtra("default",0),intent.getIntArrayExtra("categories"),intent.getIntArrayExtra("protocols"),requestedCount);
+            policy=NativeAppRoutingPolicy.forHomeRanges(home?homeCidr:null,intent.getIntExtra("default",0),intent.getIntArrayExtra("categories"),intent.getIntArrayExtra("protocols"),requestedCount);
             stage="protection-config/DNS_SELECTION";
             dnsStrategy=intent.getIntExtra("dnsStrategy",0);
             dnsProvider=intent.getIntExtra("dnsProvider",0);dnsRole=intent.getIntExtra("dnsRole",0);dnsMode=intent.getIntExtra("dnsMode",0);dnsAlternate=intent.getIntExtra("dnsAlternate",0);

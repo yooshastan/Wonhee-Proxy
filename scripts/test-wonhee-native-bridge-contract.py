@@ -604,3 +604,9 @@ assert 'Math.min(2,count)' in app_routing
 assert 'activeRole(role,count)?role:DROP' in app_policy
 assert 'schema==3' in lockdown and 'intent.putExtra("singleExit",single)' in lockdown
 assert 'protectedUnderlayTrials()' in app_routing
+
+# Home scope is separate from imported peer permissions, enforced in both languages.
+assert 'NativeAppRoutingPolicy.forHomeRanges(home?homeCidr:null' in app_routing
+assert 'NativeHomeRoutes.normalize(homeCidr).split(",")' in app_routing
+assert 'Configure your home network' in ui_activity and 'NativeHomeRoutes.dnsHostSuggestions' in ui_activity
+assert 'homeCovered[i]' in native_route and 'for _,p:=range s.home' in native_route

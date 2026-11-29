@@ -15,13 +15,13 @@ type RouteTuple struct {
 }
 type RouteScope struct {
  local netip.Addr
- home netip.Prefix
+ home []netip.Prefix
  isHome bool
  flows map[RouteTuple]time.Time
  nextSweep time.Time
 }
 func privatePrefix(p netip.Prefix) bool{
- if !p.IsValid()||!p.Addr().Is4()||p!=p.Masked(){return false}
+ if !p.IsValid()||!p.Addr().Is4()||p!=p.Masked()||p.Contains(netip.MustParseAddr("10.253.0.1")){return false}
  for _,v:=range []string{"10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"}{
   block:=netip.MustParsePrefix(v)
   if p.Bits()>=block.Bits()&&block.Contains(p.Addr()){return true}
@@ -36,29 +36,43 @@ func routePublic(a netip.Addr)bool{
  return true
 }
 // Do not expand the provider's AllowedIPs. Internet exits must explicitly
-// cover IPv4 default (or both halves); Home is narrowed to one user CIDR.
+// cover IPv4 default (or both halves); Home is narrowed to confirmed private CIDRs.
 func NewRouteScope(role,input,local,home string)(*RouteScope,string,error){
  l,e:=netip.ParseAddr(local);if e!=nil||!l.Is4()||!l.IsGlobalUnicast()||l.IsLinkLocalUnicast(){return nil,"",ErrBadArgument}
  ipc,e:=PeerHandshakeConfig(input);if e!=nil{return nil,"",e}
  s:=&RouteScope{local:l,isHome:role=="home",flows:make(map[RouteTuple]time.Time)}
  if s.isHome{
-  s.home,e=netip.ParsePrefix(home);if e!=nil||!privatePrefix(s.home){return nil,"",ErrBadArgument}
+  if len(home)==0||len(home)>512{return nil,"",ErrBadArgument}
+  ranges:=strings.Split(home,",");if len(ranges)>16{return nil,"",ErrBadArgument}
+  for _,raw:=range ranges{
+   p,e:=netip.ParsePrefix(strings.TrimSpace(raw));if e!=nil||!privatePrefix(p){return nil,"",ErrBadArgument}
+   for _,prior:=range s.home{if prior.Contains(p.Addr())||p.Contains(prior.Addr()){return nil,"",ErrBadArgument}}
+   s.home=append(s.home,p)
+  }
  }else if role!="exit-a"&&role!="exit-b"{return nil,"",ErrBadArgument}
  covered,left,right:=false,false,false
+ homeCovered:=make([]bool,len(s.home))
  for _,line:=range strings.Split(input,"\n"){
   k,v,ok:=strings.Cut(line,"=");if !ok||strings.TrimSpace(k)!="AllowedIPs"{continue}
   for _,raw:=range strings.Split(v,","){
    p,e:=netip.ParsePrefix(strings.TrimSpace(raw));if e!=nil||!p.Addr().Is4(){continue}
    p=p.Masked()
-   if s.isHome {covered=covered||(p.Bits()<=s.home.Bits()&&p.Contains(s.home.Addr()))}else{
+   if s.isHome {
+    for i,target:=range s.home{homeCovered[i]=homeCovered[i]||(p.Bits()<=target.Bits()&&p.Contains(target.Addr()))}
+   }else{
     covered=covered||p.Bits()==0
     left=left||p.String()=="0.0.0.0/1";right=right||p.String()=="128.0.0.0/1"
    }
   }
  }
- if !covered&&!(left&&right&&!s.isHome){return nil,"",ErrBadArgument}
- route:="0.0.0.0/0";if s.isHome{route=s.home.String()}
- return s,ipc+"replace_allowed_ips=true\nallowed_ip="+route+"\n",nil
+ if s.isHome{
+  for _,ok:=range homeCovered{if !ok{return nil,"",ErrBadArgument}}
+  ipc+="replace_allowed_ips=true\n"
+  for _,p:=range s.home{ipc+="allowed_ip="+p.String()+"\n"}
+  return s,ipc,nil
+ }
+ if !covered&&!(left&&right){return nil,"",ErrBadArgument}
+ return s,ipc+"replace_allowed_ips=true\nallowed_ip=0.0.0.0/0\n",nil
 }
 func (s *RouteScope) tuple(p []byte,reply bool)(RouteTuple,bool,bool){
  var key RouteTuple
@@ -74,7 +88,10 @@ func (s *RouteScope) tuple(p []byte,reply bool)(RouteTuple,bool,bool){
  lp,rp:=binary.BigEndian.Uint16(p[20:22]),binary.BigEndian.Uint16(p[22:24])
  if reply{local,remote=remote,local;lp,rp=rp,lp}
  if local!=s.local||lp==0||rp==0||remote==local{return key,false,false}
- if s.isHome {if !s.home.Contains(remote)||!remote.IsGlobalUnicast(){return key,false,false}}else if !routePublic(remote){return key,false,false}
+ if s.isHome {
+  allowed:=false;for _,p:=range s.home{allowed=allowed||p.Contains(remote)}
+  if !allowed||!remote.IsGlobalUnicast(){return key,false,false}
+ }else if !routePublic(remote){return key,false,false}
  return RouteTuple{remote,lp,rp,proto},syn,true
 }
 func (s *RouteScope) sweep(now time.Time){

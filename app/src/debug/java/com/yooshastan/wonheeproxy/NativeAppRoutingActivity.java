@@ -123,8 +123,9 @@ public final class NativeAppRoutingActivity extends Activity {
         singleExit=new CheckBox(this);singleExit.setText("Single tunnel · Exit A (Standard)");singleExit.setChecked(draft.getBoolean("singleExit",!draft.contains("home")));root.addView(singleExit);
         label(root,"Exit B and Home remain saved but inactive in single mode. Rules assigned to inactive exits are blocked, never silently reassigned. Select Exit A for default Internet and DNS, turn off Home, and choose Standard protection.",13);
         home=new CheckBox(this);home.setText("Include Home private route");home.setChecked(draft.getBoolean("home",false));root.addView(home);
-        homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setSaveEnabled(false);homeCidr.setHint("Private Home IPv4 CIDR");homeCidr.setText(restoreHomeSelection());root.addView(homeCidr);
-        button(root,"Choose authorized Home route",this::pickHomeRoute);
+        homeCidr=new EditText(this);homeCidr.setSingleLine(true);homeCidr.setSaveEnabled(false);homeCidr.setHint("Home networks, e.g. 192.168.1.0/24");homeCidr.setText(restoreHomeSelection());root.addView(homeCidr);
+        button(root,"Configure your home network",this::pickHomeRoute);
+        label(root,"Effective Home networks only · separate multiple ranges with commas. The imported profile is unchanged. IPv6 remains blocked in this preview.",13);
         label(root,"Default Internet exit",15);fallback=spinner(root,new String[]{"Exit A","Exit B"},draft.getInt("default",0));
         LinearLayout tunnelRoot=root;root=fold(tunnelRoot,"Advanced connection & peer health");
         label(root,"Secure endpoint bootstrap (before VPN)",15);
@@ -515,7 +516,7 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     private void confirmHomeSelection()throws Exception{
         if(!home.isChecked())return;
-        String selected=homeCidr.getText().toString().trim();
+        String selected=NativeHomeRoutes.normalize(homeCidr.getText().toString().trim());
         NativePeerProfiles.requireSavedHomeRoute(this,selected);
         if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).commit())
             throw new java.io.IOException("Home route save failed");
@@ -525,8 +526,29 @@ public final class NativeAppRoutingActivity extends Activity {
             SecureTunnelProfileStore.Profile profile=NativePeerProfiles.load(this)[2];
             if(profile==null){notice.setText("Import Home first.");showPage(0);return;}
             List<String> routes=NativeHomeRoutes.fromConfig(profile.configuration);
-            if(routes.isEmpty()){new android.app.AlertDialog.Builder(this).setTitle("No private IPv4 route detected").setMessage("Enter a specific private CIDR covered by AllowedIPs. Broad Internet defaults are not suggested.").setPositiveButton("OK",null).show();return;}
-            new android.app.AlertDialog.Builder(this).setTitle("Authorized Home routes").setItems(routes.toArray(new String[0]),(d,i)->{homeCidr.setText(routes.get(i));home.setChecked(true);try{confirmHomeSelection();}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Home route could not be saved. Try again.").setPositiveButton("OK",null).show();}}).setNegativeButton("Cancel",null).show();
+            List<String> dnsHosts=NativeHomeRoutes.dnsHostSuggestions(profile.configuration);
+            LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(8));
+            label(form,NativeHomeRoutes.broadInternet(profile.configuration)?"Your imported VPN configuration supports Internet traffic. Wonhee can restrict this connection to your home network while keeping regular Internet traffic on Exit A or B.":"Confirm the networks you want to reach through Home. Only destinations authorized by your imported profile are permitted.",14);
+            label(form,"Use your router's LAN network address and prefix length. You can enter more than one, separated by commas. Example: 192.168.1.0/24. The VPN interface address alone does not identify your LAN.",13);
+            EditText input=new EditText(this);input.setSingleLine(false);input.setSaveEnabled(false);input.setHint("Home networks");
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(NativeAppRoutingPolicy.MAX_HOME_SCOPE_LENGTH)});
+            input.setText(homeCidr.getText().toString());form.addView(input);
+            for(String route:routes)button(form,"Add suggested network: "+route,()->{
+                String current=input.getText().toString().trim();input.setText(current.isEmpty()?route:current+","+route);
+            });
+            if(!dnsHosts.isEmpty())label(form,"Imported private DNS host(s): "+String.join(", ",dnsHosts)+". These are exact host addresses, not LAN suggestions. Home DNS forwarding is not available yet; managed encrypted DNS stays active.",13);
+            label(form,"Confirming Home enables the two Internet exits + Home configuration. Both Internet profiles must be configured. IPv6 forwarding is not supported in this preview.",13);
+            android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Configure your home network").setView(form)
+                .setPositiveButton("Confirm networks",null).setNegativeButton("Cancel",null).create();
+            dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try{
+                    String selected=NativeHomeRoutes.normalize(input.getText().toString().trim());
+                    NativePeerProfiles.requireSavedHomeRoute(this,selected);
+                    if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).commit())throw new java.io.IOException();
+                    homeCidr.setText(selected);singleExit.setChecked(false);home.setChecked(true);save();dialog.dismiss();
+                }catch(Exception e){input.setError("Enter distinct private IPv4 network ranges covered by this profile. Check your router LAN settings; Internet defaults and IPv6 are not accepted yet.");}
+            }));
+            dialog.show();
         }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Home profile could not be read.").setPositiveButton("OK",null).show();}
     }
     private Spinner spinner(LinearLayout root,String[] options,int index){
@@ -596,8 +618,8 @@ public final class NativeAppRoutingActivity extends Activity {
             e.putBoolean(k,(Boolean)v);return;
         }
         if(k.equals("homeCidr")){
-            if(!(v instanceof String)||((String)v).length()>64)throw new IllegalArgumentException("Invalid Home CIDR");
-            if(!((String)v).isEmpty())new NativeAppRoutingPolicy.Prefix((String)v);
+            if(!(v instanceof String)||((String)v).length()>NativeAppRoutingPolicy.MAX_HOME_SCOPE_LENGTH)throw new IllegalArgumentException("Invalid Home CIDR");
+            if(!((String)v).isEmpty())NativeHomeRoutes.normalize((String)v);
             e.putString(k,(String)v);return;
         }
         int limit=k.equals("dnsStrategy")?3:(k.equals("default")||k.equals("dnsRole"))?2:appKey(k,"category:")?AppUseCategories.LABELS.length:CHOICES.length;
@@ -969,7 +991,7 @@ public final class NativeAppRoutingActivity extends Activity {
         for(int i=0;i<3;i++)ips[i]=overrides[i].getText().toString().trim();
         int def=fallback.getSelectedItemPosition();
         if(useHome)NativePeerProfiles.requireSavedHomeRoute(this,cidr);
-        new NativeAppRoutingPolicy(useHome?new NativeAppRoutingPolicy.Prefix(cidr):null,def,cat,proto,requestedCount);
+        NativeAppRoutingPolicy.forHomeRanges(useHome?cidr:null,def,cat,proto,requestedCount);
         List<AppRow> selected=new ArrayList<>();for(AppRow r:apps)if(allApps.isChecked()?(r.category.getSelectedItemPosition()!=r.suggested||value(r.role)!=NativeAppRoutingPolicy.INHERIT):r.selected.isChecked())selected.add(r);
         if(!allApps.isChecked()&&selected.isEmpty())throw new NativePeerProfiles.Rejected("SELECT_APPS_OR_ENABLE_ALL_APP_CAPTURE");
         if(selected.size()>512)throw new NativePeerProfiles.Rejected("TOO_MANY_EXPLICIT_APP_RULES");
@@ -1001,7 +1023,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 case "STRICT_IP_REQUIRES_GUARD_NO_BRIDGE_NO_DISCOVERY":return "Strict IP cannot be combined with Wi-Fi recovery or local discovery.";
                 case "SINGLE_REQUIRES_STANDARD_EXIT_A":return "Single tunnel requires Standard protection, Home off, and Exit A for default Internet and DNS. Saved Exit B rules remain blocked until enabled again.";
                 case "INVALID_PROTECTION_MODE":return "Choose a protection mode.";
-                case "home/HOME_CIDR_NOT_COVERED":return "Home route missing or not covered by the imported profile. Open Tunnels → Choose authorized Home route, then Save & return home. No profile or route was changed.";
+                case "home/HOME_CIDR_NOT_COVERED":return "Home networks missing or not covered by the imported profile. Open Tunnels → Configure your home network, confirm the private ranges, then Save & return home. The imported profile is unchanged.";
                 default:return code;
             }
         }
@@ -1054,7 +1076,9 @@ public final class NativeAppRoutingActivity extends Activity {
                 NativePeerProfiles.save(this,request-IMPORT,in);refresh();
                 if(request==IMPORT+2){
                     String restored=restoreHomeSelection();homeCidr.setText(restored);
-                    if(restored.isEmpty())pickHomeRoute();
+                    // Replacing a profile requires explicit reconfirmation. The
+                    // active session remains untouched; saved lockdown fingerprints invalidate on profile changes.
+                    home.setChecked(false);save();pickHomeRoute();
                 }
             }catch(NativePeerProfiles.Rejected e){notice.setText("Import refused: "+e.code);showPage(0);}
             catch(Exception|LinkageError e){notice.setText("Import refused");showPage(0);}

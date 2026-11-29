@@ -70,7 +70,7 @@ final class NativeLockdownSnapshot {
         Intent intent=new Intent(c,NativeAppRoutingService.class).setAction(NativeAppRoutingService.START);
         for(String k:BOOLS){Object v=j.get(k);if(!(v instanceof Boolean))throw new IllegalArgumentException();intent.putExtra(k,(Boolean)v);}
         for(String k:INTS){Object v=j.get(k);if(!(v instanceof Integer))throw new IllegalArgumentException();intent.putExtra(k,(Integer)v);}
-        Object cidr=j.get("homeCidr");if(!(cidr instanceof String)||((String)cidr).length()>64)throw new IllegalArgumentException();intent.putExtra("homeCidr",(String)cidr);
+        Object cidr=j.get("homeCidr");if(!(cidr instanceof String)||((String)cidr).length()>NativeAppRoutingPolicy.MAX_HOME_SCOPE_LENGTH)throw new IllegalArgumentException();intent.putExtra("homeCidr",(String)cidr);
         for(String k:ARRAYS){
             JSONArray a=j.getJSONArray(k);if(a.length()>512)throw new IllegalArgumentException();
             int[] v=new int[a.length()];for(int i=0;i<v.length;i++){Object x=a.get(i);if(!(x instanceof Integer))throw new IllegalArgumentException();v[i]=(Integer)x;}intent.putExtra(k,v);
