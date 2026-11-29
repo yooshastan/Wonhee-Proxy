@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(201)' in gradle
+assert 'versionCode.set(202)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.4-shutdown-audit-preview')" in gradle
+assert "versionName.set('0.33.4.1-mode-selection-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -657,3 +657,14 @@ assert 'return pending(c)&&rootMaintenanceSwitchesOff(c)' in egress
 assert 'Recovery suspension not persisted' in ui_activity
 assert 'this::finishDisconnect' in ui_activity
 assert 'no running service or guard journal. Android switches and stock device state must be checked by workstation installer.' in ui_activity
+
+# Draft-only Standard selection does not infer Android VPN state or remove guard rules.
+standard_draft=ui_activity.split("private boolean canStageStandard(){",1)[1].split("private void prepareStockUpdate(){",1)[0]
+assert '!NativeAppRoutingService.running()&&!rootRecoveryBusy&&!disconnectInProgress' in standard_draft
+assert '!archiveBusy&&!NativeEgressGuard.pending(this)' in standard_draft
+assert standard_draft.count('if(!canStageStandard())')==2
+assert 'NativeRecoveryMonitor.pauseForDisconnect(this)' in standard_draft
+assert 'protectionMode.setSelection(PROTECT_OFF)' in standard_draft
+assert 'updateSwitchesOff' not in standard_draft and 'Settings.Secure' not in standard_draft
+assert 'NativeEgressGuard.recover' not in standard_draft and 'startService(' not in standard_draft
+assert 'NativeLockdownSnapshot.forget' not in standard_draft and 'NativeLockdownSnapshot.save' not in standard_draft

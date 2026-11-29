@@ -68,7 +68,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.33.4",12);
+        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.33.4.1",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
@@ -454,7 +454,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(homeRetry!=null){homeRetry.setVisibility(!busy&&NativeLockdownSnapshot.present(this)&&!NativeEgressGuard.pending(this)?View.VISIBLE:View.GONE);homeRetry.setEnabled(!rootRecoveryBusy&&!disconnectInProgress);}
         if(prepareUpdateHome!=null)prepareUpdateHome.setEnabled(!rootRecoveryBusy);
         if(prepareUpdateProtection!=null)prepareUpdateProtection.setEnabled(!rootRecoveryBusy);
-        if(everydayButton!=null)everydayButton.setEnabled(!busy&&!rootRecoveryBusy);
+        if(everydayButton!=null)everydayButton.setEnabled(canStageStandard());
         if(maintenanceStatus!=null)maintenanceStatus.setText(busy?"Connection running · not ready for update":maintenanceReceipt);
         if(dnsPending!=null){
             int provider=dnsProvider.getSelectedItemPosition(),mode=dnsMode.getSelectedItemPosition(),role=dnsRole.getSelectedItemPosition(),alternate=dnsAlternate.getSelectedItemPosition();
@@ -851,13 +851,6 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     // Guided setup is explicit; it never changes Android secure settings,
     // starts a VPN automatically, removes firewall rules or edits tunnel profiles.
-    private boolean updateSwitchesOff(){
-        try{
-            String owner=android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_app");
-            String lock=android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_lockdown");
-            return NativeGuardLifecycle.switchesOff(owner,lock);
-        }catch(RuntimeException e){return false;}
-    }
     private String vpnSwitchStatus(){
         try{return NativeGuardLifecycle.switchState(
             android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_app"),
@@ -927,14 +920,27 @@ public final class NativeAppRoutingActivity extends Activity {
             });
         },"WonheeIntentionalDisconnect").start();
     }
+    private boolean canStageStandard(){
+        return !NativeAppRoutingService.running()&&!rootRecoveryBusy&&!disconnectInProgress
+            &&!archiveBusy&&!NativeEgressGuard.pending(this);
+    }
     private void chooseEverydayVpn(){
-        if(NativeAppRoutingService.running()||rootRecoveryBusy||!updateSwitchesOff()||NativeEgressGuard.pending(this)){
-            new android.app.AlertDialog.Builder(this).setMessage("Disable both Android VPN switches and stop/recover any existing guard first.").setPositiveButton("OK",null).show();return;
+        if(!canStageStandard()){
+            String reason=NativeEgressGuard.pending(this)?"A retained firewall journal must be resolved with Finish disconnect.":"Stop the current connection and finish any maintenance first.";
+            new android.app.AlertDialog.Builder(this).setMessage(reason).setPositiveButton("OK",null).show();return;
         }
-        new android.app.AlertDialog.Builder(this).setTitle("Use Everyday VPN?")
-            .setMessage("This selects VPN-only mode and disables the recovery monitor. Unlike persistent protection, there is no root firewall or Android lockdown; traffic may use ordinary networking if VPN stops. Tunnel profiles, routing, DNS and the saved strict startup configuration are kept.")
-            .setPositiveButton("Select VPN only",(d,b)->{NativeRecoveryMonitor.disable(this);protectionMode.setSelection(PROTECT_OFF);save();updateLive();showPage(0);})
-            .setNegativeButton("Cancel",null).show();
+        // Draft-only, just like the mode dropdown. The hidden Android owner
+        // setting cannot gate editing a draft. No kernel cleanup or start.
+        new android.app.AlertDialog.Builder(this).setTitle("Select Standard for next connection?")
+            .setMessage("Standard does not install a root firewall. Turn off both Android VPN switches before an ordinary manual connection. This only changes the next-connection draft; your saved persistent startup configuration is preserved and may still be used by Android Always-on. To use Standard with Android lockdown, select Standard here, then explicitly set up persistent protection again. Normal networking may resume if VPN protection stops.")
+            .setPositiveButton("Select Standard",(d,b)->{
+                if(!canStageStandard()){notice.setText("Mode selection refused · service or cleanup state changed");return;}
+                if(!NativeRecoveryMonitor.pauseForDisconnect(this)){notice.setText("Mode selection refused · recovery suspension not saved");return;}
+                protectionMode.setSelection(PROTECT_OFF);
+                rootLocalDiscovery.setChecked(false);
+                save();updateLive();showPage(0);
+                notice.setText("Standard selected for next manual Connect. Saved persistent configuration unchanged; check Android VPN switches.");
+            }).setNegativeButton("Cancel",null).show();
     }
     private void prepareStockUpdate(){
         if(rootRecoveryBusy||disconnectInProgress)return;
@@ -994,7 +1000,7 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean live=NativeAppRoutingService.running()&&age>=0&&age<=8000;
         String state=p.getString("state","IDLE");
         if(!NativeGuardLifecycle.liveState(state)&&!"STOPPED".equals(state)&&!"FAILED".equals(state)&&!"IDLE".equals(state))state="UNKNOWN";
-        StringBuilder out=new StringBuilder("Wonhee VPN 0.33.4 · local health report\n").append(new java.util.Date())
+        StringBuilder out=new StringBuilder("Wonhee VPN 0.33.4.1 · local health report\n").append(new java.util.Date())
             .append("\nAndroid SDK: ").append(android.os.Build.VERSION.SDK_INT)
             .append("\nUID: ").append(android.os.Process.myUid())
             .append("\nService running: ").append(NativeAppRoutingService.running())
