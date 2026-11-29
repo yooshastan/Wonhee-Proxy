@@ -60,7 +60,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"MULTI-TUNNEL VPN  /  0.31.0 PREVIEW",12);
+        label(header,"MULTI-TUNNEL VPN  /  0.31.1 PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(6),0,dp(6),0);shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);
@@ -360,6 +360,9 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean active=state.equals("ACTIVE");
         boolean freshGuard=active&&prefs.getString("egressGuardStatus","").startsWith("Verified");
         if(homeHealth!=null)homeHealth.setText("Session · "+(active?(prefs.getBoolean("androidLockdown",false)&&freshGuard?"Persistent protection reported active":freshGuard?"Connected · root guard verified":"Connected · see Protection for guard status"):"No fresh active connection")
+            +"\nPhysical network · "+(active?prefs.getString("underlay","Unknown"):"Not active")
+            +"\nAndroid VPN validation · "+(active?prefs.getString("vpnAndroidValidation","Unknown"):"Not active")
+            +(active&&prefs.getBoolean("wifiValidationMismatch",false)?"\nAndroid Wi-Fi check failed while VPN is validated. This does not prove leak protection or full app reachability. See Protection.":"")
             +"\nEncrypted DNS · "+(active?prefs.getString("dnsActiveConfig","Not reported"):"Not active")
             +"\nRoot firewall · "+(freshGuard?"Verified in latest service report":active?"Not verified":"No current proof")
             +"\nPeer evidence · "+(active?prefs.getString("peerEvidence","Not reported"):"Not active")
@@ -618,7 +621,7 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean live=NativeAppRoutingService.running()&&age>=0&&age<=8000;
         String state=p.getString("state","IDLE");
         if(!NativeGuardLifecycle.liveState(state)&&!"STOPPED".equals(state)&&!"FAILED".equals(state)&&!"IDLE".equals(state))state="UNKNOWN";
-        StringBuilder out=new StringBuilder("Wonhee VPN 0.31.0 · local health report\n").append(new java.util.Date())
+        StringBuilder out=new StringBuilder("Wonhee VPN 0.31.1 · local health report\n").append(new java.util.Date())
             .append("\nAndroid SDK: ").append(android.os.Build.VERSION.SDK_INT)
             .append("\nUID: ").append(android.os.Process.myUid())
             .append("\nService running: ").append(NativeAppRoutingService.running())
@@ -628,6 +631,10 @@ public final class NativeAppRoutingActivity extends Activity {
             .append("\nSaved startup: ").append(NativeLockdownSnapshot.present(this))
             .append("\nGuard journal present: ").append(NativeEgressGuard.pending(this))
             .append("\nGuard verified (fresh only): ").append(live&&"ACTIVE".equals(state)&&p.getString("egressGuardStatus","").startsWith("Verified"))
+            .append("\nPhysical validation mismatch (fresh active only): ").append(live&&"ACTIVE".equals(state)&&p.getBoolean("wifiValidationMismatch",false))
+            .append("\nAndroid VPN validation (fresh active only): ").append(live&&"ACTIVE".equals(state)?p.getString("vpnAndroidValidation","Unknown"):"Unknown")
+            .append("\nValidation DNS bridge (fresh active only): ").append(live&&"ACTIVE".equals(state)?(p.getString("validationStatus","Off").equals("Off")?"Off":"Configured; see Protection"):"Unknown")
+            .append("\nValidation losses (last recorded): ").append(p.getLong("validationLosses",0))
             .append("\nDNS provider index: ").append(p.getInt("dnsActiveProvider",-1))
             .append("\nDNS transport index: ").append(p.getInt("dnsActiveMode",-1))
             .append("\nDNS strategy index: ").append(p.getInt("dnsActiveStrategy",-1))
