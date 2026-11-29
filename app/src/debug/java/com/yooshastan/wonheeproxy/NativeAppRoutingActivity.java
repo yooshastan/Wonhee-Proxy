@@ -23,7 +23,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private TextView setupStatus,connectionHelp;
     private final boolean[] profilePresent=new boolean[3];
     private boolean profileInventoryReady;
-    private static final String HOME_RECONFIRM="homeNeedsConfirmation_v2";
+    private static final String HOME_RECONFIRM="homeNeedsConfirmation_v2", HOME_DNS="confirmedHomeDnsHosts_v1";
     private final LinearLayout[] pages=new LinearLayout[5];
     private final Button[] tabs=new Button[5];
     private ScrollView scroll;
@@ -68,7 +68,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.33.1",12);
+        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.33.2",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
@@ -577,7 +577,14 @@ public final class NativeAppRoutingActivity extends Activity {
             for(String route:routes)button(form,"Add suggested network: "+route,()->{
                 String current=input.getText().toString().trim();input.setText(current.isEmpty()?route:current+","+route);
             });
-            if(!dnsHosts.isEmpty())label(form,"Imported private DNS host(s): "+String.join(", ",dnsHosts)+". These are exact host addresses, not LAN suggestions. Home DNS forwarding is not available yet; managed encrypted DNS stays active.",13);
+            List<CheckBox> dnsChoices=new ArrayList<>();
+            List<String> offered=dnsHosts.subList(0,Math.min(4,dnsHosts.size()));
+            if(!offered.isEmpty())label(form,"Optional direct Home DNS · off by default. Only explicitly addressed queries to checked private servers inside confirmed networks go through Home. These queries use WireGuard encryption, not Wonhee's DNS filtering or encrypted DNS relay. Ordinary Android DNS stays with Wonhee. No fallback.",13);
+            Set<String> previously=new HashSet<>(Arrays.asList(draft.getString(HOME_DNS,"").split(",")));
+            for(String host:offered){
+                CheckBox choice=new CheckBox(this);choice.setText("Allow direct DNS to "+host.substring(0,host.length()-3));
+                choice.setChecked(!draft.getBoolean(HOME_RECONFIRM,false)&&previously.contains(host));form.addView(choice);dnsChoices.add(choice);
+            }
             label(form,"Confirming networks does not enable Home. Choose A + B + Home as your connection type when ready. IPv6 forwarding is not supported in this preview.",13);
             android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Configure your home network").setView(form)
                 .setPositiveButton("Confirm networks",null).setNegativeButton("Cancel",null).create();
@@ -585,9 +592,13 @@ public final class NativeAppRoutingActivity extends Activity {
                 try{
                     String selected=NativeHomeRoutes.normalize(input.getText().toString().trim());
                     NativePeerProfiles.requireSavedHomeRoute(this,selected);
-                    if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).putBoolean(HOME_RECONFIRM,false).commit())throw new java.io.IOException();
+                    List<String> selectedDns=new ArrayList<>();
+                    for(int i=0;i<offered.size();i++)if(dnsChoices.get(i).isChecked())selectedDns.add(offered.get(i));
+                    String dnsSelection=String.join(",",selectedDns);
+                    NativePeerProfiles.requireSavedHomeDns(this,selected,dnsSelection);
+                    if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).putBoolean(HOME_RECONFIRM,false).putString(HOME_DNS,dnsSelection).commit())throw new java.io.IOException();
                     homeCidr.setText(selected);save();dialog.dismiss();updateLive();
-                }catch(Exception e){input.setError("Enter distinct private IPv4 network ranges covered by this profile. Check your router LAN settings; Internet defaults and IPv6 are not accepted yet.");}
+                }catch(Exception e){input.setError("Confirm distinct private IPv4 ranges covered by this profile. Checked DNS hosts must be inside them. Internet defaults and IPv6 are not accepted yet.");}
             }));
             dialog.show();
         }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Home profile could not be read.").setPositiveButton("OK",null).show();}
@@ -689,6 +700,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(values.getBoolean("home")&&values.getString("homeCidr").isEmpty())throw new IllegalArgumentException("Missing Home CIDR");
         android.content.SharedPreferences.Editor e=draft.edit();
         for(String key:draft.getAll().keySet())if(routingKey(key))e.remove(key);
+        e.remove(HOME_DNS);
         for(Iterator<String> it=values.keys();it.hasNext();){String k=it.next();putRoutingValue(e,k,values.get(k));}
         // A covered explicit backup selection is legitimate. An invalid
         // legacy draft must not overwrite the confirmed route.
@@ -772,7 +784,7 @@ public final class NativeAppRoutingActivity extends Activity {
             finally{Arrays.fill(pass,'\0');if(clear!=null)Arrays.fill(clear,(byte)0);if(packet!=null)Arrays.fill(packet,(byte)0);}
             final boolean ok=success;runOnUiThread(()->{
                 archiveBusy=false;if(isDestroyed()||isFinishing())return;progress.dismiss();
-                if(ok&&!exporting)draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).commit();
+                if(ok&&!exporting)draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).remove(HOME_DNS).commit();
                 refresh();
                 new android.app.AlertDialog.Builder(this).setTitle(ok?"Complete":"Archive operation refused").setMessage(ok?(exporting?"Encrypted profile archive saved. Keep its passphrase safe.":"Profiles restored. Review enabled tunnels, default exit, DNS, Home route and resave persistent startup before enabling lockdown."):"Check passphrase, archive integrity, profile compatibility and stopped VPN state. No plaintext backup is produced.").setPositiveButton("OK",null).show();
             });
@@ -833,6 +845,7 @@ public final class NativeAppRoutingActivity extends Activity {
         for(int i=0;i<protocols.length;i++)if(!values.has("proto"+i))throw new IllegalArgumentException();
         android.content.SharedPreferences.Editor e=draft.edit();
         for(String k:draft.getAll().keySet())if(settingsKey(k))e.remove(k);
+        e.remove(HOME_DNS);
         for(Iterator<String> it=values.keys();it.hasNext();){String k=it.next();putSettingsValue(e,k,values.get(k));}
         if(!NativeDnsTransportPolicy.supports(values.getInt("dnsProvider"),values.getInt("dnsMode")))throw new IllegalArgumentException();
         boolean guard=values.getBoolean("rootEgressGuard"),strict=values.getBoolean("strictIpGuard"),bridge=values.getBoolean("validationCompat"),discovery=values.getBoolean("rootLocalDiscovery");
@@ -953,7 +966,7 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean live=NativeAppRoutingService.running()&&age>=0&&age<=8000;
         String state=p.getString("state","IDLE");
         if(!NativeGuardLifecycle.liveState(state)&&!"STOPPED".equals(state)&&!"FAILED".equals(state)&&!"IDLE".equals(state))state="UNKNOWN";
-        StringBuilder out=new StringBuilder("Wonhee VPN 0.33.1 · local health report\n").append(new java.util.Date())
+        StringBuilder out=new StringBuilder("Wonhee VPN 0.33.2 · local health report\n").append(new java.util.Date())
             .append("\nAndroid SDK: ").append(android.os.Build.VERSION.SDK_INT)
             .append("\nUID: ").append(android.os.Process.myUid())
             .append("\nService running: ").append(NativeAppRoutingService.running())
@@ -1143,7 +1156,8 @@ public final class NativeAppRoutingActivity extends Activity {
         for(int i=0;i<proto.length;i++)proto[i]=value(protocols[i]);
         for(int i=0;i<3;i++)ips[i]=overrides[i].getText().toString().trim();
         int def=fallback.getSelectedItemPosition();
-        if(useHome)NativePeerProfiles.requireSavedHomeRoute(this,cidr);
+        String homeDns=useHome?draft.getString(HOME_DNS,""):"";
+        if(useHome){NativePeerProfiles.requireSavedHomeRoute(this,cidr);NativePeerProfiles.requireSavedHomeDns(this,cidr,homeDns);}
         NativeAppRoutingPolicy.forHomeRanges(useHome?cidr:null,def,cat,proto,requestedCount);
         List<AppRow> selected=new ArrayList<>();for(AppRow r:apps)if(allApps.isChecked()?(r.category.getSelectedItemPosition()!=r.suggested||value(r.role)!=NativeAppRoutingPolicy.INHERIT):r.selected.isChecked())selected.add(r);
         if(!allApps.isChecked()&&selected.isEmpty())throw new NativePeerProfiles.Rejected("SELECT_APPS_OR_ENABLE_ALL_APP_CAPTURE");
@@ -1162,7 +1176,7 @@ public final class NativeAppRoutingActivity extends Activity {
         String[] checked=NativePeerProfiles.prepare(this,useHome,ips,new String[3],null,true,single);
         try{if(useHome)NativePeerProfiles.requireHomeRoute(checked[2],cidr);}finally{Arrays.fill(checked,null);}
         return new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.START)
-            .putExtra("singleExit",single).putExtra("home",useHome).putExtra("homeCidr",cidr).putExtra("default",def).putExtra("categories",cat).putExtra("protocols",proto)
+            .putExtra("singleExit",single).putExtra("home",useHome).putExtra("homeCidr",cidr).putExtra("homeDnsHosts",homeDns).putExtra("default",def).putExtra("categories",cat).putExtra("protocols",proto)
             .putExtra("autoRecovery",autoRecovery.isChecked()).putExtra("networkPreference",networkPreference.getSelectedItemPosition()).putExtra("rootEgressGuard",rootGuardSelected()).putExtra("rootLocalDiscovery",discoverySelected()).putExtra("validationCompat",bridgeSelected()).putExtra("strictIpGuard",strictSelected()).putExtra("dnsStrategy",dnsStrategy.getSelectedItemPosition()).putExtra("dnsMode",dnsMode.getSelectedItemPosition()).putExtra("dnsProvider",dnsProvider.getSelectedItemPosition()).putExtra("dnsRole",dnsRole.getSelectedItemPosition()).putExtra("dnsAlternate",dnsAlternate.getSelectedItemPosition()).putExtra("hostsEnabled",hostsEnabled.isChecked()).putExtra("blockExternal853",blockExternal853.isChecked())
             .putExtra("bootstrapOption",bootstrapOption.getSelectedItemPosition()).putExtra("allApps",allApps.isChecked()).putExtra("apps",names).putExtra("appCategories",appCat).putExtra("appRoles",appRole).putExtra("overrides",ips);
     }
@@ -1181,6 +1195,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 case "exit-a/PROFILE_MISSING":return "Import an Exit A WireGuard profile in Tunnels.";
                 case "exit-b/PROFILE_MISSING":return "This connection requires Exit B. Import its profile or explicitly choose Exit A only.";
                 case "home/PROFILE_MISSING":return "This connection includes Home. Import a Home profile or choose a connection type without Home.";
+                case "home/HOME_DNS_NOT_AUTHORIZED":case "HOME_DNS_NOT_AUTHORIZED":return "Review Home DNS under Configure your home network. Only imported private DNS servers inside confirmed networks may be selected.";
                 case "HOME_CONFIRMATION_REQUIRED":return "Open Tunnels → Configure your home network and confirm the private network ranges. Importing a profile alone does not configure Home.";
                 case "ENCRYPTED_STORE_UNAVAILABLE":return "The encrypted profile store could not be read. Do not clear app data; review local diagnostics.";
                 case "PRIVATE_DNS_NOT_OFF":return "Turn off Android Private DNS in system network settings for this preview. Wonhee provides its own encrypted DNS.";
@@ -1242,7 +1257,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 if(request==IMPORT+2){
                     // Imported credentials are saved, not activated; leave
                     // chosen topology intact and require Home confirmation.
-                    if(!draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).commit())throw new java.io.IOException("Home confirmation state not saved");
+                    if(!draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).remove(HOME_DNS).commit())throw new java.io.IOException("Home confirmation state not saved");
                     refresh();pickHomeRoute();
                 }else{
                     refresh();notice.setText(NativePeerProfiles.SLOTS[request-IMPORT]+" profile saved. Connection type unchanged.");

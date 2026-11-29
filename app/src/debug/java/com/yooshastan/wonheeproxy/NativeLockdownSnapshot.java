@@ -50,6 +50,8 @@ final class NativeLockdownSnapshot {
         for(String k:BOOLS)j.put(k,intent.getBooleanExtra(k,false));
         for(String k:INTS)j.put(k,intent.getIntExtra(k,-999));
         j.put("homeCidr",intent.getStringExtra("homeCidr"));
+        String homeDns=intent.getStringExtra("homeDnsHosts");
+        if(homeDns!=null&&!homeDns.isEmpty())j.put("homeDnsHosts",homeDns);
         for(String k:ARRAYS){JSONArray a=new JSONArray();for(int x:intent.getIntArrayExtra(k))a.put(x);j.put(k,a);}
         for(String k:STRINGS){JSONArray a=new JSONArray();for(String x:intent.getStringArrayExtra(k))a.put(x);j.put(k,a);}
         String raw=j.toString();
@@ -64,7 +66,7 @@ final class NativeLockdownSnapshot {
     private static Intent decode(Context c,String raw)throws Exception{
         if(raw==null||raw.length()>LIMIT)throw new IllegalArgumentException();
         JSONObject j=new JSONObject(raw);
-        if(j.length()!=3+BOOLS.length+INTS.length+ARRAYS.length+STRINGS.length||!(j.get("schema") instanceof Integer))throw new IllegalArgumentException();
+        if(j.length()!=3+BOOLS.length+INTS.length+ARRAYS.length+STRINGS.length+(j.has("homeDnsHosts")?1:0)||!(j.get("schema") instanceof Integer))throw new IllegalArgumentException();
         int schema=j.getInt("schema");
         if(schema!=1&&schema!=2&&schema!=3)throw new IllegalArgumentException();
         Intent intent=new Intent(c,NativeAppRoutingService.class).setAction(NativeAppRoutingService.START);
@@ -87,6 +89,12 @@ final class NativeLockdownSnapshot {
         if(!MessageDigest.isEqual(j.getString("profileFingerprint").getBytes(StandardCharsets.UTF_8),
             profileFingerprint(c,intent.getBooleanExtra("home",false),single).getBytes(StandardCharsets.UTF_8)))throw new IllegalArgumentException();
         if(intent.getBooleanExtra("home",false))NativePeerProfiles.requireSavedHomeRoute(c,(String)cidr);
+        if(j.has("homeDnsHosts")){
+            Object hosts=j.get("homeDnsHosts");
+            if(!(hosts instanceof String)||((String)hosts).isEmpty()||!intent.getBooleanExtra("home",false))throw new IllegalArgumentException();
+            NativePeerProfiles.requireSavedHomeDns(c,(String)cidr,(String)hosts);
+            intent.putExtra("homeDnsHosts",(String)hosts);
+        }
         return intent;
     }
 }

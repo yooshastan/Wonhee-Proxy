@@ -9,3 +9,6 @@ Import is storage only; Home network confirmation is separate from topology sele
 
 ## 0.33.1 acceptance increment
 Profile cards distinguish next-connection settings from active-session authenticated peer evidence; Home range review is read-only except explicit Configure dialog. Incomplete setup directs Connect to the relevant guided step. Existing strict DNS and IPv6 denial unchanged. Test both modes on real devices; no requirement to re-import existing valid profiles. For Home replacement, reconfirm ranges. Verify refusal reason and no unintentional topology changes.
+
+## 0.33.2 direct Home DNS
+Opt-in per exact imported private IPv4 DNS host inside confirmed ranges, maximum four. Default off. No system DNS change or scope expansion. No fallback; unauthorized hosts, unknown owners and explicit blocked apps/protocols denied. Direct queries use WireGuard encryption but not managed filtering. Reconfirm after profile replacement/restore. Test TCP/UDP, denied hosts, Home down, restart and lockdown. Full IPv6 captured and blocked; split DNS not implemented.

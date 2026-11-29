@@ -65,6 +65,7 @@ public final class NativeAppRoutingService extends VpnService {
     private String retiredDnsStats="";
     private String[] sessionConfigs,sessionAddresses;
     private String sessionHomeCidr="";
+    private Set<Integer> homeDnsHosts=Collections.emptySet();
     private static final int MAX_RECOVERY_ATTEMPTS=5;
     private static volatile boolean serviceRunning;
     static boolean running(){return serviceRunning;}
@@ -651,6 +652,9 @@ public final class NativeAppRoutingService extends VpnService {
             String homeCidr=home?intent.getStringExtra("homeCidr"):"";sessionHomeCidr=homeCidr;
             stage="preflight/home-route";
             if(home)NativePeerProfiles.requireSavedHomeRoute(this,homeCidr);
+            String homeDns=intent.getStringExtra("homeDnsHosts");if(homeDns==null)homeDns="";
+            if(!home&&!homeDns.isEmpty())throw new NativePeerProfiles.Rejected("HOME_DNS_NOT_AUTHORIZED");
+            homeDnsHosts=NativePeerProfiles.requireSavedHomeDns(this,homeCidr,homeDns);
             policy=NativeAppRoutingPolicy.forHomeRanges(home?homeCidr:null,intent.getIntExtra("default",0),intent.getIntArrayExtra("categories"),intent.getIntArrayExtra("protocols"),requestedCount);
             stage="protection-config/DNS_SELECTION";
             dnsStrategy=intent.getIntExtra("dnsStrategy",0);
@@ -719,7 +723,7 @@ public final class NativeAppRoutingService extends VpnService {
             String[] addresses=new String[3],configs=null;
             NativeEndpointBootstrap resolver=new NativeEndpointBootstrap(this,underlay,intent.getIntExtra("bootstrapOption",0));bootstrap=resolver;
             try{
-                configs=NativePeerProfiles.prepare(this,home,intent.getStringArrayExtra("overrides"),addresses,resolver,false,single);
+                configs=NativePeerProfiles.prepare(this,home,intent.getStringArrayExtra("overrides"),addresses,resolver,false,single,homeCidr,homeDns);
                 if(home)NativePeerProfiles.requireHomeRoute(configs[2],homeCidr);
                 report(resolver.summary());
                 if(stopping||!dnsOff()||!startupLinkUsable(underlay)||!startupCaptureIntact())throw new IllegalStateException();
@@ -1014,8 +1018,8 @@ public final class NativeAppRoutingService extends VpnService {
             boolean syn=NativeAppRoutingPolicy.syn(p);
             int owner=prior!=null&&key.proto==6&&!syn?prior.uid:uid(key);
             if(owner==-1){unknown++;if(key.proto==6)unknownTcp++;else if(key.proto==17)unknownUdp++;if(key.fixedDns())unknownDns++;continue;}
-            if(key.remotePort==53){
-                if(!key.fixedDns()){dnsFirewallDrops++;continue;}
+            if(key.remotePort==53&&!key.fixedDns()&&policy.homeDnsExit(key,owners.get(owner),homeDnsHosts)!=NativeAppRoutingPolicy.HOME){dnsFirewallDrops++;continue;}
+            if(key.remotePort==53&&key.fixedDns()){
                 if(owner==UNKNOWN_DNS)dnsUnattributed++;
                 int route=owner==FUNCTIONAL_A?0:owner==FUNCTIONAL_B?1:policy.dnsExit(key,owners.get(owner),owner==UNKNOWN_DNS,dnsStrategy,dnsRole);
                 if(route<0||route>1||dnsRelays[route]==null){
@@ -1032,7 +1036,7 @@ public final class NativeAppRoutingService extends VpnService {
             }
             if(owner!=RELAY_UID&&key.remotePort==853&&blockExternal853){dnsFirewallDrops++;continue;}
             NativeProtectedDnsRelay dnsRelay=owner==RELAY_UID?relayForSocket(key):null;
-            int role=owner==RELAY_UID?(dnsRelay==null?-1:dnsRelay.role):policy.choose(key,owners.get(owner),false);
+            int role=key.remotePort==53?policy.homeDnsExit(key,owners.get(owner),homeDnsHosts):owner==RELAY_UID?(dnsRelay==null?-1:dnsRelay.role):policy.choose(key,owners.get(owner),false);
             if(role<0||role>=count){policyDrop++;if(owner==RELAY_UID)relayEnded++;else deniedRoute++;continue;}
             if(!roleReady(role)){unavailableOut++;continue;}
             if(NativeRoutingSafety.held(role,isolationRole,now,isolationUntil)){isolationOut[role]++;continue;}
@@ -1104,6 +1108,7 @@ public final class NativeAppRoutingService extends VpnService {
         b.append("\n").append(underlaySummary());
         b.append("\nPeer transport evidence: ").append(peerDetails(SystemClock.elapsedRealtime()).replace("\n"," | "));
         b.append("\nrecovery attempts=").append(recoveryAttempts).append(" successes=").append(recoverySuccess).append(" discarded packets=").append(recoveryDiscard).append(" DNS generation=").append(dnsGeneration).append(" session blocked=").append(priorBlocked+activeBlocked());
+        b.append("\nExplicit Home DNS hosts enabled=").append(homeDnsHosts.size());
         b.append("\nDNS firewall drops=").append(dnsFirewallDrops).append(" IPv6 drops=").append(ipv6Drops).append(" other unsupported=").append(otherUnsupported).append(" unsupported IPv4 TCP/UDP=").append(unsupportedIpv4TcpUdp).append(" unsupported IPv4 other protocol=").append(unsupportedIpv4Other).append(" unsupported version/header=").append(unsupportedVersion);
         b.append("\npolicy classification route=").append(deniedRoute).append(" ledger=").append(deniedLedger).append(" native=").append(deniedNative).append(" relay port no longer registered=").append(relayEnded);
         return b.append("\nactive tuples=").append(ledger.entries.size()).append(" unknown UID drops=").append(unknown).append(" unknown TCP=").append(unknownTcp).append(" unknown UDP=").append(unknownUdp).append(" unknown fixed DNS=").append(unknownDns).append(" policy drops=").append(policyDrop).append(" unsupported drops=").append(unsupported).append(" foreign reply drops=").append(foreignReply).append(" queue drops=").append(queueDrop).toString();

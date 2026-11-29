@@ -146,6 +146,14 @@ final class NativePeerProfiles {
         if(profile==null)throw reject(2,"PROFILE_MISSING");
         requireHomeRoute(profile.configuration,cidr);
     }
+    static java.util.Set<Integer> requireSavedHomeDns(Context context,String scope,String selected)throws Exception{
+        if(selected==null||selected.isEmpty())return java.util.Collections.emptySet();
+        SecureTunnelProfileStore.Profile profile;
+        try{profile=load(context)[2];}catch(Exception e){throw new Rejected("ENCRYPTED_STORE_UNAVAILABLE");}
+        if(profile==null)throw reject(2,"PROFILE_MISSING");
+        try{return NativeHomeRoutes.authorizedDns(profile.configuration,scope,selected);}
+        catch(IllegalArgumentException e){throw reject(2,"HOME_DNS_NOT_AUTHORIZED");}
+    }
     static String[] prepare(Context context,boolean home,String[] overrides) throws Exception {
         return prepare(context,home,overrides,null);
     }
@@ -156,9 +164,13 @@ final class NativePeerProfiles {
         return prepare(context,home,overrides,localAddresses,resolver,offline,false);
     }
     static String[] prepare(Context context,boolean home,String[] overrides,String[] localAddresses,NativeEndpointBootstrap resolver,boolean offline,boolean single) throws Exception {
+        return prepare(context,home,overrides,localAddresses,resolver,offline,single,"","");
+    }
+    static String[] prepare(Context context,boolean home,String[] overrides,String[] localAddresses,NativeEndpointBootstrap resolver,boolean offline,boolean single,String homeScope,String homeDns) throws Exception {
         SecureTunnelProfileStore.Profile[] slots;
         try { slots=load(context); }
         catch(Exception failure) { throw new Rejected("ENCRYPTED_STORE_UNAVAILABLE"); }
+        if(!home&&!homeDns.isEmpty())throw new Rejected("HOME_DNS_NOT_AUTHORIZED");
         int count=NativeRoutingSafety.peerCount(single,home,false);
         String[] configs=new String[count];
         java.util.Map<String,Integer> pairs=new java.util.HashMap<>();
@@ -182,6 +194,10 @@ final class NativePeerProfiles {
                 }
                 if(address==null) throw reject(i,"IPV4_ADDRESS_MISSING");
                 localAddresses[i]=address;
+            }
+            if(i==2&&!homeDns.isEmpty()){
+                try{NativeHomeRoutes.authorizedDns(c.toWgQuickString(),homeScope,homeDns);}
+                catch(IllegalArgumentException e){throw reject(i,"HOME_DNS_NOT_AUTHORIZED");}
             }
             String canonical=checkedCanonical(c,i,true);
             String override=overrides!=null&&i<overrides.length?overrides[i]:null;

@@ -78,6 +78,20 @@ final class NativeHomeRoutes {
         }
         return new ArrayList<>(found);
     }
+    static Set<Integer> authorizedDns(String config,String scope,String selected){
+        if(selected==null||selected.isEmpty())return Collections.emptySet();
+        if(selected.length()>80)throw new IllegalArgumentException("Invalid Home DNS selection");
+        List<NativeAppRoutingPolicy.Prefix> networks=NativeAppRoutingPolicy.homeRanges(scope);
+        List<String> imported=dnsHostSuggestions(config);
+        Set<Integer> result=new LinkedHashSet<>();
+        for(String item:selected.split(",",-1)){
+            if(result.size()>=4||!imported.contains(item))throw new IllegalArgumentException("Home DNS not imported");
+            NativeAppRoutingPolicy.Prefix host=new NativeAppRoutingPolicy.Prefix(item);
+            if(host.bits!=32||networks.stream().noneMatch(n->n.contains(host.network))||!result.add(host.network))
+                throw new IllegalArgumentException("Home DNS not in confirmed networks");
+        }
+        return Collections.unmodifiableSet(result);
+    }
     static List<String> fromConfig(String config){
         Set<String> found=new LinkedHashSet<>();
         if(config==null||config.length()>65536)return Collections.emptyList();

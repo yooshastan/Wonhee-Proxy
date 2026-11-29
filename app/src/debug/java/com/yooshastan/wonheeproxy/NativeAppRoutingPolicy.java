@@ -92,6 +92,12 @@ final class NativeAppRoutingPolicy {
         if(app.role!=INHERIT)return app.role;
         int role=categories[app.category];return role==INHERIT?fallback:role;
     }
+    int homeDnsExit(Key key,App app,Set<Integer> authorized){
+        if(key==null||app==null||key.remotePort!=53||(key.proto!=6&&key.proto!=17)||key.fixedDns()
+            ||!authorized.contains(key.remote)||choose(key,app,false)!=HOME)return DROP;
+        int selector=selector(key);
+        return selector>=0&&protocols[selector]!=DROP?HOME:DROP;
+    }
     // Global preserves the previous setting. Follow mode has an explicitly
     // configured resolver for unattributed system queries; strict denies them.
     static final int DNS_GLOBAL=0,DNS_FOLLOW=1,DNS_STRICT=2;

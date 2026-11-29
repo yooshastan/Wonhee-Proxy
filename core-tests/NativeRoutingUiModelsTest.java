@@ -21,6 +21,9 @@ public class NativeRoutingUiModelsTest {
   String scope="10.0.0.0/24,10.6.0.0/24";
   if(!NativeHomeRoutes.broadInternet(asus)||!NativeHomeRoutes.covers(asus,scope)||!NativeHomeRoutes.fromConfig(asus).isEmpty())throw new AssertionError("router defaults");
   if(!NativeHomeRoutes.dnsHostSuggestions(asus).equals(Arrays.asList("10.6.0.1/32")))throw new AssertionError("DNS host evidence");
+  if(!NativeHomeRoutes.authorizedDns(asus,scope,"").isEmpty()||!NativeHomeRoutes.authorizedDns(asus,scope,"10.6.0.1/32").contains(MultiTunnelIpv4Rewriter.parseIpv4("10.6.0.1")))throw new AssertionError("Home DNS opt-in");
+  for(String bad:new String[]{"10.6.0.2/32","8.8.8.8/32","10.6.0.1/32,10.6.0.1/32","10.6.0.0/24"})try{NativeHomeRoutes.authorizedDns(asus,scope,bad);throw new AssertionError("unauthorized DNS");}catch(IllegalArgumentException expected){}
+  try{NativeHomeRoutes.authorizedDns(asus,"10.0.0.0/24","10.6.0.1/32");throw new AssertionError("DNS outside scope");}catch(IllegalArgumentException expected){}
   if(!NativeHomeRoutes.normalize("10.0.0.0/24, 10.6.0.0/24").equals(scope))throw new AssertionError("normalization");
   if(!NativeHomeRoutes.restoreSelection(asus,scope,"").equals(scope))throw new AssertionError("multi-range restore");
   for(String bad:new String[]{"0.0.0.0/0","::/0","10.0.0.0/24,fd00::/64","10.0.0.0/24,10.0.0.1/32","10.253.0.0/24","10.0.0.0/24,","10.0.0.0/24,8.8.8.8/32"})

@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(198)' in gradle
+assert 'versionCode.set(199)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.1-guided-preview')" in gradle
+assert "versionName.set('0.33.2-cleanup-home-dns-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -627,3 +627,8 @@ assert 'if(worker!=null&&!teardownStarted)worker.interrupt()' in app_routing
 assert 'synchronized(stopSignalLock){teardownStarted=true;Thread.interrupted();}' in app_routing
 assert 'retryOwnedCleanup(reason,attempt)' in egress and 'runtime.requireRebootAbsence(plan)' in egress
 assert 'this::finishDisconnect' in ui_activity and 'this::disconnectFromDashboard' in ui_activity
+
+assert 'key.remotePort==53&&key.fixedDns()' in app_routing
+assert 'policy.homeDnsExit(key,owners.get(owner),homeDnsHosts)' in app_routing
+assert 'NativePeerProfiles.requireSavedHomeDns(this,homeCidr,homeDns)' in app_routing
+assert 'homeDnsHosts' in lockdown and 'confirmedHomeDnsHosts_v1' in ui_activity
