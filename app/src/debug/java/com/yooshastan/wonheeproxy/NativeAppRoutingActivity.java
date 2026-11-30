@@ -579,8 +579,8 @@ public final class NativeAppRoutingActivity extends Activity {
             List<String> routes=NativeHomeRoutes.fromConfig(profile.configuration);
             List<String> dnsHosts=NativeHomeRoutes.dnsHostSuggestions(profile.configuration);
             LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(8));
-            label(form,NativeHomeRoutes.broadInternet(profile.configuration)?"Your imported VPN configuration supports Internet traffic. Wonhee can restrict this connection to your home network while keeping regular Internet traffic on Exit A or B.":"Confirm the networks you want to reach through Home. Only destinations authorized by your imported profile are permitted.",14);
-            label(form,"Use your router's LAN network address and prefix length. You can enter more than one, separated by commas. Example: 192.168.1.0/24. The VPN interface address alone does not identify your LAN.",13);
+            label(form,NativeHomeRoutes.broadInternet(profile.configuration)?"Profile saved. Broad AllowedIPs (including Internet defaults) are valid. Choose only the private destinations you want Home to reach; Internet traffic stays on its selected exit.":"Confirm the networks you want to reach through Home. Only destinations authorized by your imported profile are permitted.",14);
+            label(form,"Enter a private server address (example: 192.168.1.10) or a network (example: 192.168.1.0/24), separated by commas. A bare address means one host (/32). The VPN interface address alone does not identify your LAN.",13);
             EditText input=new EditText(this);input.setSingleLine(false);input.setSaveEnabled(false);input.setHint("Home networks");
             input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(NativeAppRoutingPolicy.MAX_HOME_SCOPE_LENGTH)});
             input.setText(homeCidr.getText().toString());form.addView(input);
@@ -600,7 +600,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 .setPositiveButton("Confirm networks",null).setNegativeButton("Cancel",null).create();
             dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 try{
-                    String selected=NativeHomeRoutes.normalize(input.getText().toString().trim());
+                    String selected=NativeHomeRoutes.normalizeUserInput(input.getText().toString().trim());
                     NativePeerProfiles.requireSavedHomeRoute(this,selected);
                     List<String> selectedDns=new ArrayList<>();
                     for(int i=0;i<offered.size();i++)if(dnsChoices.get(i).isChecked())selectedDns.add(offered.get(i));
@@ -608,7 +608,7 @@ public final class NativeAppRoutingActivity extends Activity {
                     NativePeerProfiles.requireSavedHomeDns(this,selected,dnsSelection);
                     if(!draft.edit().putString(CONFIRMED_HOME,selected).putString("homeCidr",selected).putBoolean(HOME_RECONFIRM,false).putString(HOME_DNS,dnsSelection).commit())throw new java.io.IOException();
                     homeCidr.setText(selected);save();dialog.dismiss();updateLive();
-                }catch(Exception e){input.setError("Confirm distinct private IPv4 ranges covered by this profile. Checked DNS hosts must be inside them. Internet defaults and IPv6 are not accepted yet.");}
+                }catch(Exception e){input.setError("Profile remains saved. Enter distinct private IPv4 hosts or networks covered by AllowedIPs. Do not enter Internet defaults here. Checked DNS hosts must be inside the selected destinations.");}
             }));
             dialog.show();
         }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Home profile could not be read.").setPositiveButton("OK",null).show();}
@@ -1387,7 +1387,7 @@ public final class NativeAppRoutingActivity extends Activity {
                     // Imported credentials are saved, not activated; leave
                     // chosen topology intact and require Home confirmation.
                     if(!draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).remove(HOME_DNS).commit())throw new java.io.IOException("Home confirmation state not saved");
-                    refresh();pickHomeRoute();
+                    refresh();notice.setText("Home profile saved. Confirm destinations to finish setup.");pickHomeRoute();
                 }else{
                     refresh();notice.setText(NativePeerProfiles.SLOTS[request-IMPORT]+" profile saved. Connection type unchanged.");
                 }
