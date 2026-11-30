@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "principal_type": "android_apk",
+  "package": "com.yooshastan.yscore.broker",
+  "service": "com.yooshastan.yscore.integration.IntegrationBroker",
+  "current_signer_sha256": "4444a1aca2048dd12f73d52ace2b4c8156635887937bda1f9ceb3ebfe066e951",
+  "reference": {
+    "version_code": 700,
+    "version_name": "0.7.0-disabled-signing-reference",
+    "apk_sha256": "c866176354f0c230771b9c17e21d944fc1136656069d0ec893e6976e4361163a",
+    "source_commit_reported": "b5b4c39ef60d1d92bc740177caea3c900a5527b7",
+    "verification": "independent_v2_v3_RSA_SHA512_signature_and_chunked_content_digest_and_binary_manifest",
+    "source_binary_equivalence": "not_independently_verified"
+  },
+  "trust_source": "owner_supplied_out_of_band_public_key_certificate_fingerprint",
+  "runtime_enabled": false,
+  "rotation": "deny_until_reviewed"
+}
