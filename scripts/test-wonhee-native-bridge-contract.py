@@ -702,3 +702,10 @@ assert 'STOP CLEANUP â€” LAN and DNS retired' in app_routing and 'STOP CLEANUP â
 assert 'if(n==-2){finished=true;break;}' in lan_relay and 'capacityDenied' in lan_relay
 assert 'if(!current()){close();return Collections.emptyList();}' in lan_relay
 assert 'Reclaimable()bool' in lan_native
+
+assert 'key.proto==6&&!syn?lan.tcpOwner(key,now):-1' in app_routing
+assert 'if(owner<0&&(syn||key.proto==17))' in app_routing
+assert 'private static final long PROOF_MS=20' in lan_relay and 'proofAt=-1;' in lan_relay
+assert 'currentFresh()||!allowed(f.key,app)||!service.protectLocal' in lan_relay
+assert 'currentFresh()||!allowed(f.key,app))return false;\n        long h=' in lan_relay
+assert 'if(!lan.replyAllowed())break;' in app_routing

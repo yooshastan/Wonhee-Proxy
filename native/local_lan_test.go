@@ -1,6 +1,7 @@
 package dualwg
 import (
  "context"
+ "bytes"
  "encoding/binary"
  "io"
  "net"
@@ -27,11 +28,14 @@ func TestLanTCPScopedFlow(t *testing.T){
  done:=make(chan struct{});defer close(done)
  go func(){buf:=make([]byte,1280);sizes:=make([]int,1);for{n,e:=client.Read([][]byte{buf},sizes,0);if e!=nil{return};if n==1{f.Feed(buf[:sizes[0]])}}}()
  go func(){tick:=time.NewTicker(time.Millisecond);defer tick.Stop();for{select{case <-done:return;case <-tick.C:for{p:=f.Poll();if p==nil{break};_,_=client.Write([][]byte{p},0)}}}}()
- go func(){defer b.Close();q:=make([]byte,4);if _,e:=io.ReadFull(b,q);e==nil{_,_=b.Write(q)}}()
+ payload:=bytes.Repeat([]byte("Wonhee LAN test payload!"),16384)
+ go func(){defer b.Close();q:=make([]byte,4);if _,e:=io.ReadFull(b,q);e==nil{_,_=b.Write(q);_,_=b.Write(payload)}}()
  var c net.Conn;select{case x:=<-dial:if x.e!=nil{t.Fatal(x.e)};c=x.c;case <-ctx.Done():t.Fatal("TCP connect timed out")};defer c.Close()
- _=c.SetDeadline(time.Now().Add(3*time.Second))
+ _=c.SetDeadline(time.Now().Add(15*time.Second))
  if _,e:=c.Write([]byte("LAN!"));e!=nil{t.Fatal(e)}
  reply:=make([]byte,4);if _,e:=io.ReadFull(c,reply);e!=nil||string(reply)!="LAN!"{t.Fatal("TCP relay",e)}
+ bulk:=make([]byte,len(payload));start:=time.Now();if _,e:=io.ReadFull(c,bulk);e!=nil||!bytes.Equal(bulk,payload){t.Fatal("TCP sustained relay",e)}
+ t.Logf("synthetic LAN transfer %d bytes in %s",len(bulk),time.Since(start))
  _=c.Close()
  until:=time.Now().Add(2*time.Second);for f.finishedAt.Load()==0&&time.Now().Before(until){time.Sleep(time.Millisecond)}
  if f.finishedAt.Load()==0{t.Fatal("completed stream not marked for reclamation")}

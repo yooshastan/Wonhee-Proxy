@@ -17,7 +17,11 @@ final class NativeLocalLanRelay implements AutoCloseable {
     private final NativeLocalLanPolicy.Scope scope;
     private final NativeAppRoutingPolicy policy;
     private final int localAddress;
-    private final BooleanSupplier live;
+    private final BooleanSupplier live,fast;
+    // A short proof lease applies only to packets on already-owned flows.
+    // All socket opening stages still require a fresh full Android/link check.
+    private static final long PROOF_MS=20;
+    private long proofAt=-1,proofChecks,proofNanos,proofMaxNanos,ownerLookups,ownerNanos,ownerMaxNanos,ownerReuse;
     private final ExecutorService workers=Executors.newFixedThreadPool(4);
     private final Map<NativeAppRoutingPolicy.Key,Flow> flows=new HashMap<>();
     private final byte[] output=new byte[1280];
@@ -29,13 +33,31 @@ final class NativeLocalLanRelay implements AutoCloseable {
         long at,handle;Closeable socket;boolean retired;
         Flow(NativeAppRoutingPolicy.Key k,int u,long now,int seq){key=k;uid=u;at=now;initialSequence=seq;}
     }
-    NativeLocalLanRelay(NativeAppRoutingService service,NativeLocalLanLink link,NativeLocalLanPolicy.Scope scope,NativeAppRoutingPolicy policy,BooleanSupplier live){
-        this.service=service;this.link=link;this.scope=scope;this.policy=policy;this.live=live;
+    NativeLocalLanRelay(NativeAppRoutingService service,NativeLocalLanLink link,NativeLocalLanPolicy.Scope scope,NativeAppRoutingPolicy policy,BooleanSupplier live,BooleanSupplier fast){
+        this.service=service;this.link=link;this.scope=scope;this.policy=policy;this.live=live;this.fast=fast;
         this.localAddress=MultiTunnelIpv4Rewriter.parseIpv4(link.local);
     }
-    private boolean current(){
-        return !closed&&live.getAsBoolean()&&link.same(NativeLocalLanLink.read(service.getSystemService(ConnectivityManager.class),link.network));
+    private boolean currentFresh(){
+        long at=SystemClock.elapsedRealtimeNanos();
+        boolean ok=!closed&&fast.getAsBoolean()&&live.getAsBoolean()&&link.same(NativeLocalLanLink.read(service.getSystemService(ConnectivityManager.class),link.network));
+        long cost=SystemClock.elapsedRealtimeNanos()-at;proofChecks++;proofNanos+=cost;proofMaxNanos=Math.max(proofMaxNanos,cost);
+        // Timestamp from the start, not end, of the verification.
+        proofAt=ok?at/1000000L:-1;
+        if(!ok)close();
+        return ok;
     }
+    private boolean current(){
+        if(closed||!fast.getAsBoolean()){close();return false;}
+        long now=SystemClock.elapsedRealtime();
+        return proofAt>=0&&now>=proofAt&&now-proofAt<PROOF_MS||currentFresh();
+    }
+    synchronized boolean replyAllowed(){return current();}
+    synchronized int tcpOwner(NativeAppRoutingPolicy.Key key,long now){
+        Flow f=flows.get(key);
+        if(closed||key.proto!=6||f==null||f.retired||now-f.at>=300000)return -1;
+        ownerReuse++;return f.uid;
+    }
+    synchronized void recordOwnerLookup(long nanos){ownerLookups++;ownerNanos+=nanos;ownerMaxNanos=Math.max(ownerMaxNanos,nanos);}
     private boolean allowed(NativeAppRoutingPolicy.Key key,NativeAppRoutingPolicy.App app){
         return key.remote!=localAddress&&NativeLocalLanPolicy.permits(scope,policy,key,app);
     }
@@ -68,7 +90,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
         catch(RejectedExecutionException e){flows.remove(key);failed++;return false;}
     }
     private synchronized boolean attach(Flow f,Closeable socket,NativeAppRoutingPolicy.App app){
-        if(f.retired||flows.get(f.key)!=f||!current()||!allowed(f.key,app))return false;
+        if(f.retired||flows.get(f.key)!=f||!currentFresh()||!allowed(f.key,app))return false;
         f.socket=socket;return true;
     }
     private void open(Flow f,byte[] first,NativeAppRoutingPolicy.App app){
@@ -82,7 +104,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
                 tcp.bind(new InetSocketAddress(local,0));
                 try(ParcelFileDescriptor fd=ParcelFileDescriptor.fromSocket(tcp)){
                     stage="protect";
-                    synchronized(this){if(f.retired||!current()||!allowed(f.key,app)||!service.protectLocal(fd.getFd(),link.network))return;}
+                    synchronized(this){if(f.retired||!currentFresh()||!allowed(f.key,app)||!service.protectLocal(fd.getFd(),link.network))return;}
                     stage="connect";tcp.connect(dest,3000);
                     stage="native";keep=activate(f,fd,first,app);
                 }
@@ -92,7 +114,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
                 udp.bind(new InetSocketAddress(local,0));
                 try(ParcelFileDescriptor fd=ParcelFileDescriptor.fromDatagramSocket(udp)){
                     stage="protect";
-                    synchronized(this){if(f.retired||!current()||!allowed(f.key,app)||!service.protectLocal(fd.getFd(),link.network))return;}
+                    synchronized(this){if(f.retired||!currentFresh()||!allowed(f.key,app)||!service.protectLocal(fd.getFd(),link.network))return;}
                     stage="connect";udp.connect(dest);
                     stage="native";keep=activate(f,fd,first,app);
                 }
@@ -108,7 +130,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
         }
     }
     private synchronized boolean activate(Flow f,ParcelFileDescriptor fd,byte[] first,NativeAppRoutingPolicy.App app){
-        if(f.retired||flows.get(f.key)!=f||!current()||!allowed(f.key,app))return false;
+        if(f.retired||flows.get(f.key)!=f||!currentFresh()||!allowed(f.key,app))return false;
         long h=NativeLocalLanBridge.create(fd.getFd(),f.key.remote,f.key.localPort,f.key.remotePort,f.key.proto);
         if(h<=0)return false;
         f.handle=h;
@@ -138,10 +160,12 @@ final class NativeLocalLanRelay implements AutoCloseable {
         return replies;
     }
     synchronized void linkChanged(Network n,boolean lost){
-        if(link.network.equals(n)&&(lost||!link.same(NativeLocalLanLink.read(service.getSystemService(ConnectivityManager.class),n))))close();
+        if(!link.network.equals(n))return;
+        proofAt=-1;
+        if(lost||!link.same(NativeLocalLanLink.read(service.getSystemService(ConnectivityManager.class),n)))close();
     }
     synchronized boolean closed(){return closed;}
-    synchronized String status(){return (closed?"Suspended · approve again for next connection":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed;}
+    synchronized String status(){return (closed?"Suspended · approve again for next connection":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed+" · UID lookup/reuse "+ownerLookups+"/"+ownerReuse+" · UID total/max us "+ownerNanos/1000+"/"+ownerMaxNanos/1000+" · link proof checks "+proofChecks+" total/max us "+proofNanos/1000+"/"+proofMaxNanos/1000;}
     private void retire(Flow f){
         f.retired=true;
         if(f.handle>0){NativeLocalLanBridge.close(f.handle);f.handle=0;}

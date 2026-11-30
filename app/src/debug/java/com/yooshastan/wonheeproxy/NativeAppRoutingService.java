@@ -69,9 +69,12 @@ public final class NativeAppRoutingService extends VpnService {
     private volatile NativeLocalLanRelay localLan;
     private String localLanStatus(){NativeLocalLanRelay relay=localLan;return relay==null?"Off":relay.status();}
     private void retireLocalLan(){NativeLocalLanRelay relay=localLan;if(relay!=null)relay.close();}
+    private boolean localLanFast(Network n){
+        return !stopping&&!persistentSession&&egressGuard==null&&n!=null&&n.equals(underlay)&&tun!=null
+            &&internetReady()&&isolationRole<0&&!roleRetry[0].pending&&!roleRetry[1].pending;
+    }
     private boolean localLanLive(Network n){
-        try{return !stopping&&!persistentSession&&egressGuard==null&&!isAlwaysOn()&&!isLockdownEnabled()
-            &&n!=null&&n.equals(underlay)&&captureIntact()&&internetReady()&&isolationRole<0&&!roleRetry[0].pending&&!roleRetry[1].pending;}
+        try{return localLanFast(n)&&!isAlwaysOn()&&!isLockdownEnabled()&&captureIntact();}
         catch(RuntimeException e){return false;}
     }
     boolean protectLocal(int fd,Network n){
@@ -836,7 +839,7 @@ public final class NativeAppRoutingService extends VpnService {
                 final Network approved=lanLink.network;
                 if(!callbacksRegistered||!lanLink.same(NativeLocalLanLink.read(cm(),approved))||!localLanLive(approved))
                     throw new NativePeerProfiles.Rejected("LAN_LINK_CHANGED");
-                localLan=new NativeLocalLanRelay(this,lanLink,lanScope,policy,()->localLanLive(approved));
+                localLan=new NativeLocalLanRelay(this,lanLink,lanScope,policy,()->localLanLive(approved),()->localLanFast(approved));
             }
             lastVerifiedUnderlay=physicalLabel(underlay);lastAndroidValidated=usable(underlay);
             validationProbePending=guardedSession()&&!lastAndroidValidated;
@@ -929,7 +932,7 @@ public final class NativeAppRoutingService extends VpnService {
                     else if(requestedWeb)relay.testWeb(now);
                 }
                 refreshValidationRelay(now);
-                if(localLan!=null&&!localLan.closed()&&!localLanLive(localLan.link.network))retireLocalLan();
+                if(localLan!=null&&!localLan.closed()&&!localLanFast(localLan.link.network))retireLocalLan();
                 pump(now);
                 // Prime configured encrypted relays after the pump is running;
                 // skip any held role and never use the physical resolver.
@@ -1081,15 +1084,20 @@ public final class NativeAppRoutingService extends VpnService {
             byte[] p=Arrays.copyOf(buffer,n);
             NativeAppRoutingPolicy.Key key=NativeAppRoutingPolicy.key(p,false);
             if(key==null){unsupported++;if((p[0]&0xf0)==0x60)ipv6Drops++;else{otherUnsupported++;if((p[0]&0xf0)==0x40&&p.length>=20){int proto=p[9]&255;if(proto==6||proto==17)unsupportedIpv4TcpUdp++;else unsupportedIpv4Other++;}else unsupportedVersion++;}continue;}
-            NativeAppRoutingPolicy.Owner prior=(key.fixedDns()?dnsLedger:ledger).get(key,now);
             boolean syn=NativeAppRoutingPolicy.syn(p);
-            int owner=prior!=null&&key.proto==6&&!syn?prior.uid:uid(key);
-            if(owner==-1){unknown++;if(key.proto==6)unknownTcp++;else if(key.proto==17)unknownUdp++;if(key.fixedDns())unknownDns++;continue;}
             NativeLocalLanRelay lan=localLan;
             if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.stream().noneMatch(h->h.contains(key.remote))){
+                // Same TCP ownership rule as the existing tunnel ledger: only
+                // an existing exact tuple may reuse its verified UID; every
+                // SYN and every UDP datagram receives a fresh Android lookup.
+                int owner=key.proto==6&&!syn?lan.tcpOwner(key,now):-1;
+                if(owner<0&&(syn||key.proto==17)){long at=SystemClock.elapsedRealtimeNanos();owner=uid(key);lan.recordOwnerLookup(SystemClock.elapsedRealtimeNanos()-at);}
                 if(!lan.submit(p,key,owner,owners.get(owner),now))policyDrop++;
                 continue; // never fall through to an Internet exit or Home
             }
+            NativeAppRoutingPolicy.Owner prior=(key.fixedDns()?dnsLedger:ledger).get(key,now);
+            int owner=prior!=null&&key.proto==6&&!syn?prior.uid:uid(key);
+            if(owner==-1){unknown++;if(key.proto==6)unknownTcp++;else if(key.proto==17)unknownUdp++;if(key.fixedDns())unknownDns++;continue;}
             if(key.remotePort==53&&!key.fixedDns()&&policy.homeDnsExit(key,owners.get(owner),homeDnsHosts)!=NativeAppRoutingPolicy.HOME){dnsFirewallDrops++;continue;}
             if(key.remotePort==53&&key.fixedDns()){
                 if(owner==UNKNOWN_DNS)dnsUnattributed++;
@@ -1127,7 +1135,7 @@ public final class NativeAppRoutingService extends VpnService {
         }
         NativeLocalLanRelay lan=localLan;
         if(lan!=null&&!lan.closed())for(byte[] response:lan.poll(now,owners)){
-            if(!localLanLive(lan.link.network)||lan.closed())break;
+            if(!lan.replyAllowed())break;
             try{if(Os.write(tun.getFileDescriptor(),response,0,response.length)!=response.length)throw new IllegalStateException();}
             catch(ErrnoException e){if(e.errno==OsConstants.EAGAIN){queueDrop++;continue;}throw e;}
         }
