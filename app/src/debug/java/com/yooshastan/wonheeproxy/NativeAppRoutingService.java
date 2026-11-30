@@ -249,6 +249,7 @@ public final class NativeAppRoutingService extends VpnService {
                     serviceRunning=false;if(currentService==this)currentService=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
                 }
             }
+            android.util.Log.i("WonheeAppRouting","START SOURCE="+(persistentSession?"saved-persistent":"manual-draft")+"; requested="+(manualRetry?"saved-retry":automaticStart?"system":"connect"));
             run(chosen);
         },"WonheeAppRoutingWorker");worker.start();
         return restartPolicy();
