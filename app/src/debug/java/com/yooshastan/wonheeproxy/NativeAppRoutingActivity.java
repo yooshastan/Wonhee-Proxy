@@ -34,10 +34,12 @@ public final class NativeAppRoutingActivity extends Activity {
     private long hostsGeneration;
     private int BG=0xfffbf7ff, INK=0xff30233e, ACCENT=0xff68449b, SURFACE=0xffefe6fa, PINK=0xfff9e0ed, MUTED=0xff62546e, CARD=0xffffffff;
     private int PRIMARY_TEXT=0xffffffff;
+    private boolean darkAppearance;
     private TextView connectionMode, tunnelOverview;
     private void applyAppearance(){
         int appearance=draft.getInt("appearance_v1",0);
         boolean dark=appearance==2||(appearance==0&&(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        darkAppearance=dark;
         if(dark){BG=0xff18141f;INK=0xfff3eaf9;ACCENT=0xffc5a5ee;SURFACE=0xff352943;PINK=0xff482c40;MUTED=0xffc6b7d0;CARD=0xff251e30;PRIMARY_TEXT=0xff23152e;}
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(dark?0:android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -45,7 +47,9 @@ public final class NativeAppRoutingActivity extends Activity {
     private void chooseAppearance(){
         new android.app.AlertDialog.Builder(this).setTitle("Appearance")
             .setSingleChoiceItems(new String[]{"Follow system","Soft light","Midnight lavender"},draft.getInt("appearance_v1",0),(d,i)->{
-                d.dismiss();if(draft.edit().putInt("appearance_v1",i).commit()){autoSave();recreate();}
+                d.dismiss();if(i==draft.getInt("appearance_v1",0))return;
+                if(NativeAppRoutingService.running()||disconnectInProgress||rootRecoveryBusy||archiveBusy||approvedLan!=null){notice.setText("Change appearance after disconnecting and finishing pending operations.");return;}
+                if(draft.edit().putInt("appearance_v1",i).commit()){autoSave();recreate();}
             }).setNegativeButton("Cancel",null).show();
     }
     private static final String[] SECTIONS={"Home","Tunnels","Routing","Protection","Activity"};
@@ -90,13 +94,13 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"PRIVATE BY DESIGN  ·  0.35.0 BETA PREVIEW",12);
-        LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));shell.addView(nav);
+        label(header,"WONHEE VPN  ·  0.35.0 PREVIEW",12);
+        LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
             t.setOnClickListener(v->showPage(at));LinearLayout.LayoutParams navParams=new LinearLayout.LayoutParams(0,dp(48),1);navParams.setMargins(dp(2),0,dp(2),0);nav.addView(t,navParams);tabs[i]=t;
         }
-        scroll=new ScrollView(this);scroll.setFillViewport(true);shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        scroll=new ScrollView(this);scroll.setFillViewport(true);shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));shell.addView(nav);
         android.widget.FrameLayout holder=new android.widget.FrameLayout(this);scroll.addView(holder);
         for(int i=0;i<pages.length;i++){
             LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);v.setPadding(dp(16),dp(12),dp(16),dp(24));pages[i]=v;holder.addView(v,new android.widget.FrameLayout.LayoutParams(-1,-2));
@@ -109,7 +113,7 @@ public final class NativeAppRoutingActivity extends Activity {
         speed=label(dashboard,"↓ 0 B/s   ↑ 0 B/s",20);speed.setPadding(dp(12),dp(12),dp(12),dp(8));
         blocked=label(dashboard,"Blocked DNS · 0",17);blocked.setPadding(dp(12),dp(8),dp(12),dp(12));blocked.setBackground(round(PINK,14));
         setupStatus=label(dashboard,"Checking setup…",15);
-        setupButton=button(dashboard,"Set up connection",this::guidedConnection);
+        setupButton=button(dashboard,"Review setup",this::guidedConnection);
         startButton=button(dashboard,"Connect",this::connectFromDashboard);styleButton(startButton,ACCENT,PRIMARY_TEXT);startButton.setMinHeight(dp(64));
         stopButton=button(dashboard,"Disconnect",this::disconnectFromDashboard);stopButton.setMinHeight(dp(64));
         finishDisconnectButton=button(dashboard,"Finish disconnect",this::finishDisconnect);
@@ -142,7 +146,8 @@ public final class NativeAppRoutingActivity extends Activity {
         label(homeTools,"Choose capture in Routing. Private DNS must remain OFF. Protection availability depends on selected mode.",13);
         button(homeTools,"Enable traffic notification",()->{if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},8330);else notice.setText("Notification permission already available.");});
         root=pages[1];
-        label(root,"Tunnels",23);
+        label(root,"Your connections",23);
+        label(root,"Use your own WireGuard configurations. Choose one exit, two exits, or two exits plus your private Home network.",14);
         label(root,"1 · Choose your connection",18);
         topologyButton=button(root,"Choose connection type",this::chooseTopology);
         label(root,"2 · Import your encrypted WireGuard profiles",18);
@@ -153,6 +158,7 @@ public final class NativeAppRoutingActivity extends Activity {
             final int slot=i;
             LinearLayout tunnelCard=panel(root,CARD);
             label(tunnelCard,NativePeerProfiles.SLOTS[i],18);
+            label(tunnelCard,i==0?"Primary internet connection":i==1?"Separate internet connection":"Your private network or self-hosted services",13);
             profileReceipts[i]=label(tunnelCard,"Checking encrypted profile…",14);
             profileRename[i]=button(tunnelCard,"Name saved profile",()->renameProfile(slot));
             button(tunnelCard,"Import or replace profile",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot));
@@ -182,6 +188,7 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[3];
         label(root,"Protection",23);
+        label(root,"Standard works on ordinary Android phones. Enhanced adds optional root firewall controls. Persistent protection is configured separately in Android.",14);
         label(root,"Persistent protection",18);
         guidedStatus=label(root,"Set up Android lockdown and recovery for your chosen protection mode.",14);
         guidedProtectionButton=button(root,"Set up persistent protection",this::guidePersistentProtection);
@@ -309,6 +316,7 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[2];
         label(root,"Routing",23);
+        label(root,"Choose which apps use the VPN and where their traffic goes. Changes apply to your next connection.",14);
         allApps=new CheckBox(this);allApps.setText("Capture all apps in this Android user (preview)");allApps.setChecked(draft.getBoolean("allApps",!draft.contains("home")));root.addView(allApps);
         allApps.setOnCheckedChangeListener((v,on)->{if(guidedSelection)return;if(on)new android.app.AlertDialog.Builder(this).setTitle("All-app preview").setMessage("All app traffic in this Android user is captured after VPN startup. Unknown owners, conflicting shared UIDs, unsupported protocols and IPv6 are blocked. Some system or LAN services may stop working. Stop restores normal networking. Not an always-on kill switch.").setPositiveButton("Use all-app preview",(d,b)->autoSave()).setNegativeButton("Keep selected apps",(d,b)->allApps.setChecked(false)).setOnCancelListener(d->allApps.setChecked(false)).show();else autoSave();});
         label(root,"Local network access",18);
@@ -316,8 +324,9 @@ public final class NativeAppRoutingActivity extends Activity {
         localLanButton=button(root,"Allow local network access",this::chooseLocalLan);
         label(root,"Optional direct IPv4 TCP/UDP to approved connected devices. Separate from remote Home. Standard manual all-app mode only. Approval expires on disconnect, recovery or network change. No local DNS, discovery or IPv6 in this preview.",13);
         label(root,"Default Internet exit · change in Tunnels",14);
-        button(root,"Export routing rules (JSON)",()->{save();startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-routing-v1.json"),EXPORT_RULES);});
-        button(root,"Import routing rules (JSON)",()->new android.app.AlertDialog.Builder(this).setTitle("Restore routing rules?").setMessage("Replaces saved routing choices. Tunnel credentials and DNS settings are not included. Active VPN rules stay unchanged until the next Start.").setPositiveButton("Choose file",(d,b)->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT_RULES)).setNegativeButton("Cancel",null).show());
+        LinearLayout routingBackup=fold(root,"Back up or restore routing rules");
+        button(routingBackup,"Export routing rules (JSON)",()->{save();startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-routing-v1.json"),EXPORT_RULES);});
+        button(routingBackup,"Import routing rules (JSON)",()->new android.app.AlertDialog.Builder(this).setTitle("Restore routing rules?").setMessage("Replaces saved routing choices. Tunnel credentials and DNS settings are not included. Active VPN rules stay unchanged until the next Start.").setPositiveButton("Choose file",(d,b)->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT_RULES)).setNegativeButton("Cancel",null).show());
         LinearLayout routingRoot=root;
         root=fold(routingRoot,"Category routes");
         label(root,"Categories",18);
@@ -334,9 +343,10 @@ public final class NativeAppRoutingActivity extends Activity {
         root=routingRoot;
         label(root,"Installed applications",18);
         label(root,"All-app mode needs no checked apps. Open Routing preferences to edit a category or exit. Checkboxes select apps only in limited capture mode. Changes apply at next Start.",14);
-        button(root,"Use recommended all-app capture",()->{if(!allApps.isChecked())allApps.setChecked(true);});
-        button(root,"Clear selected apps",()->{for(AppRow a:apps)a.selected.setChecked(false);});
-        button(root,"Reset categories to automatic suggestions",()->new android.app.AlertDialog.Builder(this).setTitle("Reset app categories?").setMessage("Replaces manual category choices for visible apps; individual exit overrides are retained.").setPositiveButton("Reset",(d,b)->{for(AppRow a:apps)try{android.content.pm.ApplicationInfo info=getPackageManager().getApplicationInfo(a.pkg,0);a.category.setSelection(NativeAppCategorySuggestions.suggest(a.pkg,info.category,(info.flags&android.content.pm.ApplicationInfo.FLAG_SYSTEM)!=0));}catch(Exception ignored){}}).setNegativeButton("Cancel",null).show());
+        LinearLayout appTools=fold(root,"App selection tools");
+        button(appTools,"Use recommended all-app capture",()->{if(!allApps.isChecked())allApps.setChecked(true);});
+        button(appTools,"Clear selected apps",()->{for(AppRow a:apps)a.selected.setChecked(false);});
+        button(appTools,"Reset categories to automatic suggestions",()->new android.app.AlertDialog.Builder(this).setTitle("Reset app categories?").setMessage("Replaces manual category choices for visible apps; individual exit overrides are retained.").setPositiveButton("Reset",(d,b)->{for(AppRow a:apps)try{android.content.pm.ApplicationInfo info=getPackageManager().getApplicationInfo(a.pkg,0);a.category.setSelection(NativeAppCategorySuggestions.suggest(a.pkg,info.category,(info.flags&android.content.pm.ApplicationInfo.FLAG_SYSTEM)!=0));}catch(Exception ignored){}}).setNegativeButton("Cancel",null).show());
         EditText filter=new EditText(this);filter.setSingleLine(true);filter.setHint("Search installed apps");root.addView(filter);
         button(root,"Assign matching apps…",()->bulkAssign(filter.getText().toString()));
         LinearLayout appList=new LinearLayout(this);appList.setOrientation(LinearLayout.VERTICAL);root.addView(appList);
@@ -406,7 +416,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 if(index==2)new android.app.AlertDialog.Builder(this).setTitle("Legacy kernel laboratory").setMessage("This is not the current connection screen. Use only for deliberate diagnostics or exact-owned Safe Stop of old root links. Do not start it while protected routing is active.").setPositiveButton("Open legacy lab",(d,b)->startActivity(new Intent(this,target))).setNegativeButton("Cancel",null).show();
                 else startActivity(new Intent(this,target));
             }).setNegativeButton("Cancel",null).show());
-        setContentView(shell);wireDraftAutosave();showPage(0);refresh();
+        styleInputs(shell);setContentView(shell);wireDraftAutosave();showPage(0);refresh();
     }
     private LinearLayout panel(LinearLayout parent,int color){
         LinearLayout child=new LinearLayout(this);child.setOrientation(LinearLayout.VERTICAL);
@@ -434,13 +444,18 @@ public final class NativeAppRoutingActivity extends Activity {
                         .setNegativeButton("Cancel",null).show()).setNegativeButton("Cancel",null).show();
             }).setNegativeButton("Cancel",null).show();
     }
+    private void styleInputs(View view){
+        if(view instanceof EditText){EditText e=(EditText)view;e.setTextColor(INK);e.setHintTextColor(MUTED);e.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));}
+        else if(view instanceof CheckBox){CheckBox c=(CheckBox)view;c.setTextColor(INK);c.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));}
+        if(view instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)view;for(int i=0;i<g.getChildCount();i++)styleInputs(g.getChildAt(i));}
+    }
     private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     private android.graphics.drawable.GradientDrawable round(int color,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     private TextView label(LinearLayout root,String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextColor(INK);v.setTextSize(size);v.setLineSpacing(dp(2),1f);if(size>=18)v.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));else if(size<=13)v.setTextColor(MUTED);v.setPadding(0,dp(6),0,dp(6));root.addView(v);return v;}
     private void styleButton(Button b,int fill,int foreground){
         int[][] states={new int[]{-android.R.attr.state_enabled},new int[]{}};
         android.graphics.drawable.StateListDrawable shape=new android.graphics.drawable.StateListDrawable();
-        shape.addState(states[0],round(0xffe7e0eb,12));shape.addState(states[1],round(fill,12));
+        shape.addState(states[0],round(SURFACE,12));shape.addState(states[1],round(fill,12));
         b.setBackgroundTintList(null);
         b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x2268449b),shape,round(0xffffffff,12)));
         b.setTextColor(new android.content.res.ColorStateList(states,new int[]{MUTED,foreground}));
@@ -529,7 +544,7 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         if(!busy)startButton.setText(problem.isEmpty()?"Connect":"Continue setup");
         if(topologyButton!=null){topologyButton.setText("Connection type · "+topologyName());topologyButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);}
-        if(setupButton!=null){setupButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);setupButton.setVisibility(!busy&&!problem.isEmpty()?View.VISIBLE:View.GONE);}
+        if(setupButton!=null){setupButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);setupButton.setVisibility(View.GONE);}
         if(connectionHelp!=null){
             boolean failed=state.equals("FAILED")||state.equals("BLOCKED")||state.equals("CAPTURE_LOST");
             connectionHelp.setVisibility(failed?View.VISIBLE:View.GONE);
@@ -642,7 +657,10 @@ public final class NativeAppRoutingActivity extends Activity {
         }catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage("Home profile could not be read.").setPositiveButton("OK",null).show();}
     }
     private Spinner spinner(LinearLayout root,String[] options,int index){
-        Spinner s=new Spinner(this);s.setMinimumHeight(dp(48));ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,options);
+        Spinner s=new Spinner(this);s.setMinimumHeight(dp(48));ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,options){
+            @Override public View getView(int p,View convert,android.view.ViewGroup parent){View v=super.getView(p,convert,parent);if(v instanceof TextView)((TextView)v).setTextColor(INK);return v;}
+            @Override public View getDropDownView(int p,View convert,android.view.ViewGroup parent){View v=super.getDropDownView(p,convert,parent);v.setBackgroundColor(CARD);if(v instanceof TextView)((TextView)v).setTextColor(INK);return v;}
+        };s.setPopupBackgroundDrawable(round(CARD,12));
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);s.setSelection(index>=0&&index<options.length?index:0);root.addView(s);return s;
     }
     private int value(Spinner spinner){return VALUES[spinner.getSelectedItemPosition()];}
