@@ -59,7 +59,7 @@ final class NativePeerProfiles {
         return c.getInterface().getKeyPair().getPublicKey().toBase64()+":"+c.getPeers().get(0).getPublicKey().toBase64();
     }
     // Read-only, fixed labels and booleans only; no keys, addresses or hashes.
-    static String audit(Context context){
+    static String audit(Context context,String homeScope){
         try{
             SecureTunnelProfileStore.Profile[] slots=load(context);
             String[] identities=new String[3];
@@ -70,9 +70,23 @@ final class NativePeerProfiles {
                 if(slots[i]==null){out.append("missing");continue;}
                 try{
                     Config c=parse(new ByteArrayInputStream(slots[i].configuration.getBytes(StandardCharsets.UTF_8)));
-                    checkedCanonical(c,i,true);
+                    String canonical=checkedCanonical(c,i,true);
                     identities[i]=identity(c);
                     out.append("parsed; peer format valid");
+                    String local=null;
+                    for(String line:c.toWgQuickString().split("\\n"))if(line.startsWith("Address = ")){
+                        for(String item:line.substring("Address = ".length()).split(",")){
+                            String ip=item.trim().split("/",-1)[0];
+                            if(ip.contains(":"))continue;
+                            if(local!=null)throw new IllegalArgumentException();
+                            MultiTunnelIpv4Rewriter.parseIpv4(ip);local=ip;
+                        }
+                    }
+                    if(local==null){out.append("; IPv4 missing");continue;}
+                    if(i==2&&(homeScope==null||homeScope.isEmpty())){out.append("; Home confirmation required");continue;}
+                    if(RootlessNativeBridge.validatePeerProfile(canonical)==9){out.append("; native scope check deferred until secure endpoint resolution");continue;}
+                    int status=RootlessNativeBridge.validateRouteScope(IDS[i],canonical,local,i==2?homeScope:"");
+                    out.append("; native scope ").append(status==1?"valid":"refused (code "+status+")");
                 }catch(Exception|LinkageError e){out.append("validation refused");}
             }
             for(int i=0;i<3;i++)for(int j=0;j<i;j++)
