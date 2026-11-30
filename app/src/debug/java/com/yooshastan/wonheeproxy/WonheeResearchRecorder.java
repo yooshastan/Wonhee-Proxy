@@ -33,19 +33,17 @@ final class WonheeResearchRecorder {
             if(installed<=0||installed>Integer.MAX_VALUE)return;
             build=(int)installed;
             session=UUID.randomUUID().toString();
-            target=new File(dir,"ys-research.jsonl");
-            try(FileOutputStream ignored=new FileOutputStream(target,false)){}
+            target=ResearchRetention.rotate(dir);
             if(activeWriter!=null)activeWriter.enabled=false;
             activeWriter=this;
             enabled=true;
         });
     }
-    boolean due(long now){return enabled&&seq<256&&now>=0&&(last<0||now-last>=5000);}
+    boolean due(long now){return enabled&&now>=0&&(last<0||now-last>=15000);}
     void sample(long now,int count,long ready,long generation,long[] tx,long[] rx,long[] drops,
         long attempts,long successes,long[] dns){
         if(!due(now))return;
         last=now;
-        int number=++seq;
         final long[] values=new long[22];
         values[0]=count;values[1]=ready;values[2]=generation;
         System.arraycopy(tx,0,values,3,3);System.arraycopy(rx,0,values,6,3);
@@ -53,6 +51,13 @@ final class WonheeResearchRecorder {
         System.arraycopy(dns,0,values,14,8);
         enqueue(()->{
             if(!enabled||activeWriter!=this||target==null)return;
+            if(!new File(target.getParentFile(),"ys-research.enabled").isFile()){enabled=false;return;}
+            // Reserve a conservative bound for the next numeric record.
+            if(seq>=256||target.length()>131072-4096){
+                target=ResearchRetention.rotate(target.getParentFile());
+                session=UUID.randomUUID().toString();seq=0;
+            }
+            int number=++seq;
             long heap=Debug.getNativeHeapAllocatedSize(), at=SystemClock.elapsedRealtime();
             String line=WonheeResearchRecord.encode(build,session,number,now,values,at,heap);
             if(line==null)return;

@@ -19,6 +19,8 @@ jobs:
           mkdir -p /tmp/research-classes
           javac -d /tmp/research-classes app/src/debug/java/com/yooshastan/wonheeproxy/WonheeResearchRecord.java core-tests/WonheeResearchRecordTest.java
           java -cp /tmp/research-classes com.yooshastan.wonheeproxy.WonheeResearchRecordTest
+          javac -d /tmp/research-classes app/src/debug/java/com/yooshastan/wonheeproxy/ResearchRetention.java core-tests/ResearchRetentionTest.java
+          java -cp /tmp/research-classes com.yooshastan.wonheeproxy.ResearchRetentionTest
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23'
