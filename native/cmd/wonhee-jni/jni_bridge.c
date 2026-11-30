@@ -324,3 +324,22 @@ Java_com_yooshastan_wonheeproxy_NativeAdvancedDnsBridge_answerTcp(JNIEnv *env,jc
  jbyte *b=(*env)->GetByteArrayElements(env,answer,NULL);if(b==NULL)return -1;
  int r=WNAnswerDnsTcp((uint64_t)id,(uint64_t)token,(char*)b,n);(*env)->ReleaseByteArrayElements(env,answer,b,JNI_ABORT);return r;
 }
+
+JNIEXPORT jlong JNICALL
+Java_com_yooshastan_wonheeproxy_NativeLocalLanBridge_create(JNIEnv *env,jclass cls,jint fd,jint ip,jint lp,jint rp,jint proto){
+ (void)env;(void)cls;return WNCreateLanFlow(fd,(uint32_t)ip,lp,rp,proto);
+}
+JNIEXPORT void JNICALL
+Java_com_yooshastan_wonheeproxy_NativeLocalLanBridge_close(JNIEnv *env,jclass cls,jlong id){(void)env;(void)cls;WNCloseLanFlow((uint64_t)id);}
+JNIEXPORT jint JNICALL
+Java_com_yooshastan_wonheeproxy_NativeLocalLanBridge_feed(JNIEnv *env,jclass cls,jlong id,jbyteArray p){
+ (void)cls;if(p==NULL)return -1;jsize n=(*env)->GetArrayLength(env,p);if(n<28||n>1280)return -1;
+ jbyte *b=(*env)->GetByteArrayElements(env,p,NULL);if(b==NULL)return -1;
+ int r=WNFeedLanFlow((uint64_t)id,(char*)b,n);(*env)->ReleaseByteArrayElements(env,p,b,JNI_ABORT);return r;
+}
+JNIEXPORT jint JNICALL
+Java_com_yooshastan_wonheeproxy_NativeLocalLanBridge_poll(JNIEnv *env,jclass cls,jlong id,jbyteArray out){
+ (void)cls;if(out==NULL)return -1;jsize cap=(*env)->GetArrayLength(env,out);if(cap<1280||cap>32768)return -1;
+ jbyte *b=(*env)->GetByteArrayElements(env,out,NULL);if(b==NULL)return -1;
+ int r=WNPollLanFlow((uint64_t)id,(char*)b,cap);(*env)->ReleaseByteArrayElements(env,out,b,r>0?0:JNI_ABORT);return r;
+}
