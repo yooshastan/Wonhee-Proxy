@@ -32,7 +32,22 @@ public final class NativeAppRoutingActivity extends Activity {
     private final Runnable tick=new Runnable(){public void run(){updateLive();ui.postDelayed(this,1000);}};
     private boolean readingHosts, draftReady, disconnectInProgress, returningFromVpnSettings;
     private long hostsGeneration;
-    private static final int BG=0xfffbf7ff, INK=0xff30233e, ACCENT=0xff68449b, SURFACE=0xffefe6fa, PINK=0xfff9e0ed, MUTED=0xff62546e, CARD=0xffffffff;
+    private int BG=0xfffbf7ff, INK=0xff30233e, ACCENT=0xff68449b, SURFACE=0xffefe6fa, PINK=0xfff9e0ed, MUTED=0xff62546e, CARD=0xffffffff;
+    private int PRIMARY_TEXT=0xffffffff;
+    private TextView connectionMode, tunnelOverview;
+    private void applyAppearance(){
+        int appearance=draft.getInt("appearance_v1",0);
+        boolean dark=appearance==2||(appearance==0&&(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        if(dark){BG=0xff18141f;INK=0xfff3eaf9;ACCENT=0xffc5a5ee;SURFACE=0xff352943;PINK=0xff482c40;MUTED=0xffc6b7d0;CARD=0xff251e30;PRIMARY_TEXT=0xff23152e;}
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        getWindow().getDecorView().setSystemUiVisibility(dark?0:android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    }
+    private void chooseAppearance(){
+        new android.app.AlertDialog.Builder(this).setTitle("Appearance")
+            .setSingleChoiceItems(new String[]{"Follow system","Soft light","Midnight lavender"},draft.getInt("appearance_v1",0),(d,i)->{
+                d.dismiss();if(draft.edit().putInt("appearance_v1",i).commit()){autoSave();recreate();}
+            }).setNegativeButton("Cancel",null).show();
+    }
     private static final String[] SECTIONS={"Home","Tunnels","Routing","Protection","Activity"};
     private EditText homeCidr;
     private NativeLocalLanLink approvedLan;
@@ -70,11 +85,12 @@ public final class NativeAppRoutingActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         draft=getSharedPreferences("native_app_route_draft_v1",MODE_PRIVATE);
+        applyAppearance();
         LinearLayout shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.34.5",12);
+        label(header,"PRIVATE BY DESIGN  ·  0.35.0 BETA PREVIEW",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
@@ -87,28 +103,32 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         LinearLayout root=pages[0];
         LinearLayout dashboard=panel(root,CARD);
-        headline=label(dashboard,"Disconnected",25);headline.setTypeface(null,android.graphics.Typeface.BOLD);headline.setPadding(dp(14),dp(16),dp(14),dp(8));headline.setBackground(round(SURFACE,18));
+        connectionMode=label(dashboard,"STANDARD · NEXT CONNECTION",12);connectionMode.setGravity(android.view.Gravity.CENTER);
+        headline=label(dashboard,"Disconnected",28);headline.setGravity(android.view.Gravity.CENTER);headline.setTypeface(null,android.graphics.Typeface.BOLD);headline.setPadding(dp(14),dp(16),dp(14),dp(8));headline.setBackground(round(SURFACE,18));
         underlayStatus=label(dashboard,"Physical connection · disconnected",14);
         speed=label(dashboard,"↓ 0 B/s   ↑ 0 B/s",20);speed.setPadding(dp(12),dp(12),dp(12),dp(8));
         blocked=label(dashboard,"Blocked DNS · 0",17);blocked.setPadding(dp(12),dp(8),dp(12),dp(12));blocked.setBackground(round(PINK,14));
         setupStatus=label(dashboard,"Checking setup…",15);
         setupButton=button(dashboard,"Set up connection",this::guidedConnection);
-        startButton=button(dashboard,"Connect",this::connectFromDashboard);styleButton(startButton,ACCENT,0xffffffff);
-        stopButton=button(dashboard,"Disconnect",this::disconnectFromDashboard);
+        startButton=button(dashboard,"Connect",this::connectFromDashboard);styleButton(startButton,ACCENT,PRIMARY_TEXT);startButton.setMinHeight(dp(64));
+        stopButton=button(dashboard,"Disconnect",this::disconnectFromDashboard);stopButton.setMinHeight(dp(64));
         finishDisconnectButton=button(dashboard,"Finish disconnect",this::finishDisconnect);
         finishDisconnectButton.setVisibility(View.GONE);
+        tunnelOverview=label(dashboard,"Tunnel status · not connected",15);
         notice=label(root,"",14);
         connectionHelp=label(root,"",15);connectionHelp.setBackground(round(PINK,14));connectionHelp.setPadding(dp(12),dp(8),dp(12),dp(8));connectionHelp.setVisibility(View.GONE);
-        guidedStatusHome=label(root,"Persistent protection · setup",14);
-        homeHealth=label(root,"Connection health · awaiting evidence",14);
-        homeHealth.setPadding(dp(12),dp(10),dp(12),dp(10));homeHealth.setBackground(round(SURFACE,14));
-        webTestStatus=label(root,"Protected internet check · not tested",13);
-        webTestButton=button(root,"Check protected internet",()->new android.app.AlertDialog.Builder(this).setTitle("Check protected internet?").setMessage("Sends a fixed DNS query and authenticated HTTPS request to connectivitycheck.gstatic.com through each configured active DNS exit, only with a verified root guard. Does not change Android Wi-Fi validation, routing, or lockdown. No direct fallback.").setPositiveButton("Check",(d,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.WEB_TEST))).setNegativeButton("Cancel",null).show());
-        homeRetry=button(root,"Retry saved persistent connection",this::retryPersistentConnection);
         button(root,"Verify saved profiles",this::showProfileAudit);
         button(root,"Protection mode · Standard / Enhanced",()->showPage(3));
-        guidedProtectionHome=button(root,"Set up persistent protection",this::guidePersistentProtection);
+        LinearLayout quickProtection=fold(root,"Persistent protection & connection details");
+        guidedStatusHome=label(quickProtection,"Persistent protection · setup",14);
+        homeHealth=label(quickProtection,"Connection health · awaiting evidence",14);
+        homeHealth.setPadding(dp(12),dp(10),dp(12),dp(10));homeHealth.setBackground(round(SURFACE,14));
+        webTestStatus=label(quickProtection,"Protected internet check · not tested",13);
+        webTestButton=button(quickProtection,"Check protected internet",()->new android.app.AlertDialog.Builder(this).setTitle("Check protected internet?").setMessage("Sends a fixed DNS query and authenticated HTTPS request to connectivitycheck.gstatic.com through each configured active DNS exit, only with a verified root guard. Does not change Android Wi-Fi validation, routing, or lockdown. No direct fallback.").setPositiveButton("Check",(d,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.WEB_TEST))).setNegativeButton("Cancel",null).show());
+        homeRetry=button(quickProtection,"Retry saved persistent connection",this::retryPersistentConnection);
+        guidedProtectionHome=button(quickProtection,"Set up persistent protection",this::guidePersistentProtection);
         LinearLayout homeTools=fold(root,"Settings, backup & maintenance");
+        button(homeTools,"Appearance",this::chooseAppearance);
         prepareUpdateHome=button(homeTools,"Prepare for update",this::prepareForUpdate);
         button(homeTools,"Back up settings",this::requestSettingsExport);
         button(homeTools,"Restore settings",this::requestSettingsImport);
@@ -426,7 +446,7 @@ public final class NativeAppRoutingActivity extends Activity {
         b.setTextColor(new android.content.res.ColorStateList(states,new int[]{MUTED,foreground}));
     }
     private Button button(LinearLayout root,String value,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(value);b.setTextColor(INK);styleButton(b,SURFACE,INK);b.setMinHeight(dp(48));b.setPadding(dp(12),dp(8),dp(12),dp(8));b.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(3),0,dp(3));root.addView(b,lp);return b;}
-    private void showPage(int next){page=next;for(int i=0;i<pages.length;i++){pages[i].setVisibility(i==next?View.VISIBLE:View.GONE);tabs[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==next?ACCENT:SURFACE));tabs[i].setTextColor(i==next?0xffffffff:INK);}scroll.scrollTo(0,0);updateLive();}
+    private void showPage(int next){page=next;for(int i=0;i<pages.length;i++){pages[i].setVisibility(i==next?View.VISIBLE:View.GONE);tabs[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==next?ACCENT:SURFACE));tabs[i].setTextColor(i==next?PRIMARY_TEXT:INK);}scroll.scrollTo(0,0);updateLive();}
     @Override protected void onResume(){
         super.onResume();ui.removeCallbacks(tick);ui.post(tick);
         if(returningFromVpnSettings){
@@ -459,6 +479,8 @@ public final class NativeAppRoutingActivity extends Activity {
         speed.setText("↓ "+NativeRoutingMetrics.rate(state.equals("ACTIVE")?prefs.getLong("downRate",0):0)+"    ↑ "+NativeRoutingMetrics.rate(state.equals("ACTIVE")?prefs.getLong("upRate",0):0));
         blocked.setText("Blocked DNS · "+prefs.getLong("blocked",0));
         boolean active=state.equals("ACTIVE");
+        if(connectionMode!=null)connectionMode.setText(active?"CURRENT CONNECTION":(rootGuardSelected()?"ENHANCED":"STANDARD")+" · NEXT CONNECTION");
+        if(tunnelOverview!=null){int ready=active?prefs.getInt("readyPeerMask",0):0;int total=active?prefs.getInt("activePeerCount",0):0;StringBuilder overview=new StringBuilder(active?Integer.bitCount(ready)+" / "+total+" tunnels verified":"Tunnel status · not connected");for(int i=0;i<total&&i<3;i++)overview.append("\n").append(NativePeerProfiles.SLOTS[i]).append(" · ").append((ready&(1<<i))!=0?"Authenticated":"Not verified");tunnelOverview.setText(overview.toString());}
         boolean freshGuard=active&&prefs.getString("egressGuardStatus","").startsWith("Verified");
         if(homeHealth!=null)homeHealth.setText("Session · "+(active?(prefs.getBoolean("standardLockdownProof",false)?"Standard · Android lockdown active":prefs.getBoolean("androidLockdown",false)&&freshGuard?"Enhanced · persistent protection reported active":freshGuard?"Enhanced · root guard verified":"Connected · see Protection for guard status"):"No fresh active connection")
             +"\nPhysical network · "+(active?prefs.getString("underlay","Unknown"):"Not active")
@@ -507,7 +529,7 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         if(!busy)startButton.setText(problem.isEmpty()?"Connect":"Continue setup");
         if(topologyButton!=null){topologyButton.setText("Connection type · "+topologyName());topologyButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);}
-        if(setupButton!=null)setupButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);
+        if(setupButton!=null){setupButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);setupButton.setVisibility(!busy&&!problem.isEmpty()?View.VISIBLE:View.GONE);}
         if(connectionHelp!=null){
             boolean failed=state.equals("FAILED")||state.equals("BLOCKED")||state.equals("CAPTURE_LOST");
             connectionHelp.setVisibility(failed?View.VISIBLE:View.GONE);
