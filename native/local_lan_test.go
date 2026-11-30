@@ -27,11 +27,14 @@ func TestLanTCPScopedFlow(t *testing.T){
  done:=make(chan struct{});defer close(done)
  go func(){buf:=make([]byte,1280);sizes:=make([]int,1);for{n,e:=client.Read([][]byte{buf},sizes,0);if e!=nil{return};if n==1{f.Feed(buf[:sizes[0]])}}}()
  go func(){tick:=time.NewTicker(time.Millisecond);defer tick.Stop();for{select{case <-done:return;case <-tick.C:for{p:=f.Poll();if p==nil{break};_,_=client.Write([][]byte{p},0)}}}}()
- go func(){q:=make([]byte,4);if _,e:=io.ReadFull(b,q);e==nil{_,_=b.Write(q)}}()
+ go func(){defer b.Close();q:=make([]byte,4);if _,e:=io.ReadFull(b,q);e==nil{_,_=b.Write(q)}}()
  var c net.Conn;select{case x:=<-dial:if x.e!=nil{t.Fatal(x.e)};c=x.c;case <-ctx.Done():t.Fatal("TCP connect timed out")};defer c.Close()
  _=c.SetDeadline(time.Now().Add(3*time.Second))
  if _,e:=c.Write([]byte("LAN!"));e!=nil{t.Fatal(e)}
  reply:=make([]byte,4);if _,e:=io.ReadFull(c,reply);e!=nil||string(reply)!="LAN!"{t.Fatal("TCP relay",e)}
+ _=c.Close()
+ until:=time.Now().Add(2*time.Second);for f.finishedAt.Load()==0&&time.Now().Before(until){time.Sleep(time.Millisecond)}
+ if f.finishedAt.Load()==0{t.Fatal("completed stream not marked for reclamation")}
 }
 func TestLanUDPScopedFlow(t *testing.T){
  a,b:=net.Pipe();defer b.Close()

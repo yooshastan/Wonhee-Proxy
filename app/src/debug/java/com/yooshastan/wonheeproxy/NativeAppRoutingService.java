@@ -87,7 +87,9 @@ public final class NativeAppRoutingService extends VpnService {
     static String disconnectState(){
         NativeAppRoutingService s=currentService;
         try{
-            if(s==null||!serviceRunning||!s.captureIntact())return "UNKNOWN";
+            // Switch state is queried from the live VpnService, independent of
+            // whether its network is currently visible or capture is healthy.
+            if(s==null||!serviceRunning)return "UNKNOWN";
             return s.isAlwaysOn()||s.isLockdownEnabled()?"PERSISTENT":"OFF";
         }catch(RuntimeException e){return "UNKNOWN";}
     }
@@ -212,6 +214,7 @@ public final class NativeAppRoutingService extends VpnService {
         if(STOP.equals(action)){
             if(isAlwaysOn()||isLockdownEnabled()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return restartPolicy();}
             if(!NativeRecoveryMonitor.pauseForDisconnect(this)){Log.w(TAG,"STOP — recovery pause not persisted");return restartPolicy();}
+            Log.i(TAG,"STOP — authorized; signaling worker; capture retained until cleanup");
             explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;
         }
         boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action)||BOOT_RECOVERY.equals(action)||MONITOR_RECOVERY.equals(action);
@@ -248,8 +251,12 @@ public final class NativeAppRoutingService extends VpnService {
         return restartPolicy();
     }
     private void requestStop(){
-        stopping=true;retireLocalLan();NativeEndpointBootstrap b=bootstrap;if(b!=null)b.close();
+        // Signal immediately. LAN/native teardown can wait on socket workers;
+        // never run it on the Android main thread. The forwarding worker owns
+        // retirement before TUN release (including error and recovery paths).
+        stopping=true;
         synchronized(stopSignalLock){if(worker!=null&&!teardownStarted)worker.interrupt();}
+        NativeEndpointBootstrap b=bootstrap;if(b!=null)b.close();
     }
     @Override public void onRevoke(){NativeRecoveryMonitor.disarm(this,"Android revoked VPN");revoked=true;requestStop();super.onRevoke();}
     @Override public void onDestroy(){requestStop();super.onDestroy();}
@@ -974,10 +981,13 @@ public final class NativeAppRoutingService extends VpnService {
             synchronized(stopSignalLock){teardownStarted=true;Thread.interrupted();}
             if(explicitStop&&!revoked)report("STOPPING — closing tunnel sessions and removing owned firewall rules");
             unwatchNetworks();
+            Log.i(TAG,"STOP CLEANUP — retiring LAN and DNS");
             retireDns();
+            Log.i(TAG,"STOP CLEANUP — LAN and DNS retired");
             if(sessionConfigs!=null)Arrays.fill(sessionConfigs,null);
             if(sessionAddresses!=null)Arrays.fill(sessionAddresses,null);
             boolean ok=closePeers()&&!cleanupFailed;
+            Log.i(TAG,"STOP CLEANUP — peer close complete; cleanup="+ok);
             // Stop is explicit. Unexpected revocation/destruction retains the
             // owned firewall record for deliberate offline recovery.
             if(egressGuard!=null){
@@ -988,6 +998,7 @@ public final class NativeAppRoutingService extends VpnService {
             }
             if(validationBridge!=null)validationBridge.close();
             if(tun!=null){try{tun.close();}catch(Exception e){ok=false;}tun=null;}
+            Log.i(TAG,"STOP CLEANUP — TUN descriptor released; cleanup="+ok);
             if(stopping||captured){
                 String end=revoked?"CAPTURE LOST — Android revoked VPN; protection unconfirmed":
                     ok?(lockdownActive()?"STOPPED — TUN closed; Android lockdown still configured":"STOPPED — peer sessions released; TUN closed; owned guard removed if installed; normal networking resumes"):

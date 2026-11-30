@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(203)' in gradle
+assert 'versionCode.set(204)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.5-local-lan-preview')" in gradle
+assert "versionName.set('0.33.6-lan-reliability-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -685,10 +685,20 @@ assert 'if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.
 assert 'continue; // never fall through to an Internet exit or Home' in app_routing
 assert 'retireLocalLan();' in app_routing and 'relay.linkChanged(n,true)' in app_routing
 assert 'native' in (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanBridge.java").read_text()
-assert 'private static final int LIMIT=16' in lan_relay and 'NativeLocalLanPolicy.admits' in lan_relay
+assert 'private static final int LIMIT=16' in lan_relay and 'NativeLocalLanPolicy.permits' in lan_relay
 assert 'service.protectLocal(fd.getFd(),link.network)' in lan_relay and 'f.key.equals(NativeAppRoutingPolicy.key(b,true))' in lan_relay
 assert 'route.hasGateway()' in lan_link and 'NetworkCapabilities.NET_CAPABILITY_VALIDATED' in lan_link
 assert 'net.Dial(' not in lan_native and 'DialContext' not in lan_native
 assert 'return src==0x0afd0001&&dst==f.ip&&sp==f.lp&&dp==f.rp' in lan_native
 assert 'intent.hasExtra("localLanRanges")' in lockdown
 assert 'approvedLan=null;approvedLanRanges="";notice.setText("Starting…")' in ui_activity
+
+# Shutdown must signal before heavy cleanup and not depend on capture visibility.
+disconnect=app_routing.split('static String disconnectState(){',1)[1].split('static boolean liveLockdownProof()',1)[0]
+assert 's.isAlwaysOn()||s.isLockdownEnabled()' in disconnect and 'captureIntact()' not in disconnect
+stop=app_routing.split('private void requestStop(){',1)[1].split('@Override public void onRevoke()',1)[0]
+assert 'stopping=true;' in stop and 'worker.interrupt()' in stop and 'retireLocalLan()' not in stop
+assert 'STOP CLEANUP — LAN and DNS retired' in app_routing and 'STOP CLEANUP — TUN descriptor released' in app_routing
+assert 'if(n==-2){finished=true;break;}' in lan_relay and 'capacityDenied' in lan_relay
+assert 'if(!current()){close();return Collections.emptyList();}' in lan_relay
+assert 'Reclaimable()bool' in lan_native

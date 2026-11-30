@@ -16,6 +16,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
     final NativeLocalLanLink link;
     private final NativeLocalLanPolicy.Scope scope;
     private final NativeAppRoutingPolicy policy;
+    private final int localAddress;
     private final BooleanSupplier live;
     private final ExecutorService workers=Executors.newFixedThreadPool(4);
     private final Map<NativeAppRoutingPolicy.Key,Flow> flows=new HashMap<>();
@@ -30,13 +31,13 @@ final class NativeLocalLanRelay implements AutoCloseable {
     }
     NativeLocalLanRelay(NativeAppRoutingService service,NativeLocalLanLink link,NativeLocalLanPolicy.Scope scope,NativeAppRoutingPolicy policy,BooleanSupplier live){
         this.service=service;this.link=link;this.scope=scope;this.policy=policy;this.live=live;
+        this.localAddress=MultiTunnelIpv4Rewriter.parseIpv4(link.local);
     }
     private boolean current(){
         return !closed&&live.getAsBoolean()&&link.same(NativeLocalLanLink.read(service.getSystemService(ConnectivityManager.class),link.network));
     }
     private boolean allowed(NativeAppRoutingPolicy.Key key,NativeAppRoutingPolicy.App app){
-        return key.remote!=MultiTunnelIpv4Rewriter.parseIpv4(link.local)
-            &&NativeLocalLanPolicy.admits(scope,link.network.getNetworkHandle(),scope.generation,link.ranges,true,true,false,false,false,false,policy,key,app);
+        return key.remote!=localAddress&&NativeLocalLanPolicy.permits(scope,policy,key,app);
     }
     synchronized boolean submit(byte[] packet,NativeAppRoutingPolicy.Key key,int uid,NativeAppRoutingPolicy.App app,long now){
         if(!current()){denied++;return false;}
