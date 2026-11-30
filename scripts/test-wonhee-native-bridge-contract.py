@@ -666,7 +666,13 @@ assert 'no running service or guard journal. Android switches and stock device s
 standard_draft=ui_activity.split("private boolean canStageStandard(){",1)[1].split("private void prepareStockUpdate(){",1)[0]
 assert '!NativeAppRoutingService.running()&&!rootRecoveryBusy&&!disconnectInProgress' in standard_draft
 assert '!archiveBusy&&!NativeEgressGuard.pending(this)' in standard_draft
-assert standard_draft.count('if(!canStageStandard())')==2
+standard_only=standard_draft.split('private void chooseEverydayVpn(){',1)[1]
+enhanced_only=standard_draft.split('private void chooseEnhancedVpn(){',1)[1].split('private void chooseEverydayVpn(){',1)[0]
+assert standard_only.count('if(!canStageStandard())')==2
+assert 'if(!canStageStandard())' in enhanced_only
+assert 'if(!canStageStandard()||!NativeRecoveryMonitor.pauseForDisconnect(this))' in enhanced_only
+assert 'protectionMode.setSelection(index+PROTECT_DNS)' in enhanced_only
+assert enhanced_only.index('NativeRecoveryMonitor.pauseForDisconnect(this)') < enhanced_only.index('protectionMode.setSelection(index+PROTECT_DNS)')
 assert 'NativeRecoveryMonitor.pauseForDisconnect(this)' in standard_draft
 assert 'protectionMode.setSelection(PROTECT_OFF)' in standard_draft
 assert 'updateSwitchesOff' not in standard_draft and 'Settings.Secure' not in standard_draft
