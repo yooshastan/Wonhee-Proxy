@@ -16,7 +16,9 @@ final class WonheeResearchRecorder {
     private static final ThreadPoolExecutor IO=new ThreadPoolExecutor(1,1,10,TimeUnit.SECONDS,
         new ArrayBlockingQueue<Runnable>(16),new ThreadPoolExecutor.DiscardPolicy());
     static {IO.allowCoreThreadTimeOut(true);}
+    private static WonheeResearchRecorder activeWriter; // IO worker only
     private volatile boolean enabled;
+    private int build; // installed package version, IO worker only
     private File target; // IO worker only
     private String session;
     private int seq;
@@ -26,9 +28,15 @@ final class WonheeResearchRecorder {
         enqueue(()->{
             File dir=app.getNoBackupFilesDir();
             if(!BuildConfig.DEBUG||!BuildConfig.YS_RESEARCH||!new File(dir,"ys-research.enabled").isFile())return;
+            android.content.pm.PackageInfo info=app.getPackageManager().getPackageInfo(app.getPackageName(),0);
+            long installed=android.os.Build.VERSION.SDK_INT>=28?info.getLongVersionCode():info.versionCode;
+            if(installed<=0||installed>Integer.MAX_VALUE)return;
+            build=(int)installed;
             session=UUID.randomUUID().toString();
             target=new File(dir,"ys-research.jsonl");
             try(FileOutputStream ignored=new FileOutputStream(target,false)){}
+            if(activeWriter!=null)activeWriter.enabled=false;
+            activeWriter=this;
             enabled=true;
         });
     }
@@ -44,9 +52,9 @@ final class WonheeResearchRecorder {
         System.arraycopy(drops,0,values,9,3);values[12]=attempts;values[13]=successes;
         System.arraycopy(dns,0,values,14,8);
         enqueue(()->{
-            if(!enabled||target==null)return;
+            if(!enabled||activeWriter!=this||target==null)return;
             long heap=Debug.getNativeHeapAllocatedSize(), at=SystemClock.elapsedRealtime();
-            String line=WonheeResearchRecord.encode(BuildConfig.VERSION_CODE,session,number,now,values,at,heap);
+            String line=WonheeResearchRecord.encode(build,session,number,now,values,at,heap);
             if(line==null)return;
             byte[] bytes=line.getBytes(StandardCharsets.US_ASCII);
             if(target.length()+bytes.length>131072){enabled=false;return;}
