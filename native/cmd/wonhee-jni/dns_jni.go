@@ -130,7 +130,7 @@ func WNCreateLanFlow(session C.uint64_t,fd C.int,ip C.uint32_t,lp,rp,proto C.int
  default:return -1
  }
  lanMu.Lock();defer lanMu.Unlock()
- if len(lanFlows)>=48{return -1}
+ if len(lanFlows)>=96{return -1}
  flow,err:=lanTCPPool.NewFlow(uint64(session),conn,uint32(ip),uint16(lp),uint16(rp),byte(proto));if err!=nil{return -1}
  id:=lanNext.Add(1);lanFlows[id]=flow;keep=true;return C.int64_t(id)
 }
