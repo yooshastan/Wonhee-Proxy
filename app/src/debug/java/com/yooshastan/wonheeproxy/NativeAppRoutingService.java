@@ -670,6 +670,9 @@ public final class NativeAppRoutingService extends VpnService {
     private void run(Intent intent){
         String stage="preflight";boolean captured=false;
         try{
+            // Explicit saved retry must not establish capture without both OS switches.
+            // OS-initiated starts retain their existing bounded verification path.
+            if(manualRetry&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_SWITCHES_NOT_ENABLED");
             if(persistentSession&&!NativeLockdownSnapshot.eligible(intent))throw new NativePeerProfiles.Rejected("LOCKDOWN_CONFIG_REQUIRED");
             standardPersistent=persistentSession&&NativeLockdownSnapshot.standard(intent);
             if(NativeEgressGuard.pending(this)&&(!persistentSession||standardPersistent))throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
@@ -691,7 +694,7 @@ public final class NativeAppRoutingService extends VpnService {
             if(persistentSession){
                 long waitUntil=SystemClock.elapsedRealtime()+60000;
                 while(underlay==null&&!stopping&&noVpn()&&SystemClock.elapsedRealtime()<waitUntil){
-                    Thread.sleep(500);underlay=initialNetwork();
+                    publishMetrics("STARTING");Thread.sleep(500);underlay=initialNetwork();
                 }
                 if(stopping)return;
             }
@@ -767,7 +770,7 @@ public final class NativeAppRoutingService extends VpnService {
                 report("STARTING — all-app capture held; verifying Android lockdown");
                 long until=SystemClock.elapsedRealtime()+20000;
                 while(!stopping&&!startupCaptureIntact()&&SystemClock.elapsedRealtime()<until){
-                    discardCaptured();Thread.sleep(100);
+                    discardCaptured();publishMetrics("STARTING");Thread.sleep(100);
                 }
                 if(stopping)return;
                 if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE");
