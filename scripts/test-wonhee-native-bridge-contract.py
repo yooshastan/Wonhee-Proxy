@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(207)' in gradle
+assert 'versionCode.set(208)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.9-shared-lan-preview')" in gradle
+assert "versionName.set('0.34.0-lan-efficiency-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -685,7 +685,7 @@ assert 'if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.
 assert 'continue; // never fall through to an Internet exit or Home' in app_routing
 assert 'retireLocalLan();' in app_routing and 'relay.linkChanged(n,true)' in app_routing
 assert 'native' in (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanBridge.java").read_text()
-assert 'private static final int LIMIT=48' in lan_relay and 'NativeLocalLanPolicy.permits' in lan_relay
+assert 'private static final int LIMIT=96' in lan_relay and 'NativeLocalLanPolicy.permits' in lan_relay
 assert 'service.protectLocal(fd.getFd(),link.network)' in lan_relay and 'f.key.equals(NativeAppRoutingPolicy.key(b,true))' in lan_relay
 assert 'route.hasGateway()' in lan_link and 'NetworkCapabilities.NET_CAPABILITY_VALIDATED' in lan_link
 assert 'net.Dial(' not in lan_native and 'DialContext' not in lan_native
@@ -716,7 +716,7 @@ current=lan_relay.split('private boolean current(){',1)[1].split('private long o
 assert 'verifyLink()' not in current and 'live.getAsBoolean()' not in current and 'proof.valid(now)' in current
 assert 'if(!lan.replyAllowed())break;' in app_routing
 
-assert 'if len(lanFlows)>=48{return -1}' in (root / 'native/cmd/wonhee-jni/dns_jni.go').read_text()
+assert 'if len(lanFlows)>=96{return -1}' in (root / 'native/cmd/wonhee-jni/dns_jni.go').read_text()
 assert 'peakFlows=Math.max(peakFlows,flows.size())' in lan_relay
 
 lan_shared=(root / 'native/local_lan_shared.go').read_text()
@@ -729,3 +729,8 @@ assert 'NativeLocalLanBridge.create(nativeSession,fd.getFd(),' in lan_relay
 assert 'DrainPackets(' in lan_native and 'len>n-offset' in lan_relay
 assert 'roleWork&&sessionUsable(underlay)&&protectedSockets()' in app_routing
 assert 'lastPacketWork>=50?8:2' in app_routing
+
+# Bounded per-flow idle polling; outbound traffic immediately re-arms polling.
+assert 'MAX_EMPTY_POLL_DELAY_MS=8' in lan_relay
+assert 'now<f.nextPoll' in lan_relay and 'f.nextPoll=0;f.emptyPollDelay=0' in lan_relay
+assert 'f.nextPoll=now+f.emptyPollDelay' in lan_relay
