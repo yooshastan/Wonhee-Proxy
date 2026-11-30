@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(212)' in gradle
+assert 'versionCode.set(213)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.34.4-startup-consistency-preview')" in gradle
+assert "versionName.set('0.34.5-persistent-startup-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -758,3 +758,10 @@ assert 'NativePeerProfiles.validateOffline(this,saved)' in ui_activity
 assert ui_activity.count('button(root,"Verify saved profiles",this::showProfileAudit)')==2
 assert 'START SOURCE=' in app_routing
 assert 'if(persistentSession){' in app_routing and 'chosen=NativeLockdownSnapshot.restore(this)' in app_routing
+
+# Explicit retry must refuse before capture if OS lockdown is absent.
+startup=app_routing.split('private void run(Intent intent){',1)[1]
+assert startup.index('if(manualRetry&&!lockdownActive())') < startup.index('tun=establishCapture(')
+assert 'discardCaptured();publishMetrics("STARTING");Thread.sleep(100);' in startup
+assert 'publishMetrics("STARTING");Thread.sleep(500);underlay=initialNetwork();' in startup
+assert 'LOCKDOWN_SWITCHES_NOT_ENABLED' in ui_activity
