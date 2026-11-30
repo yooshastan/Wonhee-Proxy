@@ -20,8 +20,10 @@ android {
             }
         }
     }
+    buildFeatures { buildConfig true }
     buildTypes {
         debug {
+            buildConfigField 'boolean', 'YS_RESEARCH', (providers.gradleProperty('ysResearch').orNull == 'true').toString()
             // Side-by-side experiment; never replace the user's signed stable app.
             applicationIdSuffix '.rootlab01562triple1native160'
         }
@@ -38,6 +40,7 @@ android {
     }
 
     defaultConfig {
+        buildConfigField 'boolean', 'YS_RESEARCH', 'false'
         applicationId 'com.yooshastan.wonheeproxy'
         minSdk 26
         targetSdk 35
@@ -57,8 +60,9 @@ android {
 androidComponents {
     onVariants(selector().withBuildType('debug')) { variant ->
         variant.outputs.forEach { output ->
-            output.versionCode.set(214)
-            output.versionName.set('0.35.0-customer-experience-preview')
+            def research = providers.gradleProperty('ysResearch').orNull == 'true'
+            output.versionCode.set(research ? 216 : 214)
+            output.versionName.set(research ? '0.35.0-kernel-tunes-research' : '0.35.0-customer-experience-preview')
         }
     }
 }

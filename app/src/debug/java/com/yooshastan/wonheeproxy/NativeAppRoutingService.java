@@ -21,6 +21,7 @@ public final class NativeAppRoutingService extends VpnService {
     static final String BOOT_RECOVERY="com.yooshastan.wonheeproxy.APP_ROUTE_BOOT_RECOVERY";
     static final String MANUAL_LOCKDOWN_RETRY="com.yooshastan.wonheeproxy.APP_ROUTE_LOCKDOWN_RETRY";
     private boolean automaticStart,manualRetry,automaticOutcomeRecorded;
+    private WonheeResearchRecorder researchRecorder;
     static final int UNKNOWN_DNS=-2, RELAY_UID=-3;
     static final String GUARD_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_GUARD_TEST";
     static final String RECOVERY_TEST="com.yooshastan.wonheeproxy.APP_ROUTE_RECOVERY_TEST";
@@ -954,7 +955,32 @@ public final class NativeAppRoutingService extends VpnService {
                 // skip any held role and never use the physical resolver.
                 if(startupProbePending){startupProbePending=false;runDnsTests(false,now);}
                 for(NativeProtectedDnsRelay r:dnsRelays)if(r!=null&&roleReady(r.role)&&!NativeRoutingSafety.held(r.role,isolationRole,now,isolationUntil))r.retryUnhealthyProbe(now);
-                if(now>=nextReport){report(stats("ACTIVE"));nextReport=now+2000;}
+                if(now>=nextReport){
+                    report(stats("ACTIVE"));
+                    if(BuildConfig.YS_RESEARCH){
+                        try{
+                            if(researchRecorder==null)researchRecorder=new WonheeResearchRecorder(this);
+                            if(researchRecorder.due(now)){
+                                long ready=0;
+                                for(int i=0;i<count;i++)if(roleReady(i))ready|=1L<<i;
+                                long[] dns=new long[8];
+                                java.util.Arrays.fill(dns,-1L);
+                                for(int i=0;i<2;i++){
+                                    NativeProtectedDnsRelay r=dnsRelays[i];
+                                    if(r!=null){
+                                        dns[i*4]=r.queries.get();
+                                        dns[i*4+1]=r.failed.get();
+                                        dns[i*4+2]=r.dnsLatencySamples.get();
+                                        dns[i*4+3]=r.dnsLatencyTotalMs.get();
+                                    }
+                                }
+                                researchRecorder.sample(now,count,ready,dnsGeneration,
+                                    outBytes,inBytes,roleQueueDrop,recoveryAttempts,recoverySuccess,dns);
+                            }
+                        }catch(RuntimeException ignored){/* diagnostics never control forwarding */}
+                    }
+                    nextReport=now+2000;
+                }
                 // Keep existing cadence for Enhanced/persistent protection and
                 // active traffic; only manual Standard idles back to 8 ms.
                 Thread.sleep(!persistentSession&&egressGuard==null&&SystemClock.elapsedRealtime()-lastPacketWork>=50?8:2);
