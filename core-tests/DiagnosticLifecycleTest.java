@@ -9,10 +9,10 @@ public final class DiagnosticLifecycleTest {
         check(!d.begin(E,S,false,true,true));check(d.requestRevision()==-1);
         check(!d.begin(E,S,true,true,true));d.optIn();
         check(d.begin(E,S,true,true,true));check(d.generationChanged(1,3));
-        long r=d.requestRevision();check(d.accept(r,record(1,3),10,true,true));check(d.current(10,true,true)!=null);
+        long r=d.requestRevision();check(d.requestRevision()==-1);check(d.accept(r,record(1,3),10,true,true));check(d.current(10,true,true)!=null);check(!d.accept(r,record(1,3),10,true,true));
         check(d.generationChanged(2,63));check(d.current(11,true,true)==null);
         check(!d.accept(r,record(1,3),11,true,true));
-        long r2=d.requestRevision();check(!d.accept(r2,record(2,3),11,true,true));check(d.accept(r2,record(2,63),11,true,true));
+        long r2=d.requestRevision();check(!d.accept(r2,record(2,3),11,true,true));check(!d.accept(r2,record(2,63),11,true,true));r2=d.requestRevision();check(d.accept(r2,record(2,63),11,true,true));
         check(d.current(40,true,true)==null);check(!d.accept(r2,record(2,63),40,true,true));
         d.serviceLost();check(!d.begin(E,S,true,true,true));check(d.requestRevision()==-1);
         d.optIn();check(d.begin(E,S,true,true,true));check(d.generationChanged(1,3));

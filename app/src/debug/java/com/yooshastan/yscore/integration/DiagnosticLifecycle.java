@@ -12,10 +12,10 @@ public final class DiagnosticLifecycle {
     private long generation,revision,lastClock;
     private int mask;
     private RoleEvidence evidence;
-    private boolean exhausted;
+    private boolean exhausted,pending;
     private static boolean id(byte[] b){return b!=null&&b.length==16&&!Arrays.equals(b,new byte[16]);}
     private void clear(){
-        epoch=null;session=null;generation=0;mask=0;evidence=null;
+        epoch=null;session=null;generation=0;mask=0;evidence=null;pending=false;
         if(revision==Long.MAX_VALUE){exhausted=true;consent=false;}else revision++;
     }
     public synchronized void optIn(){if(!exhausted){clear();if(!exhausted)consent=true;}}
@@ -30,7 +30,7 @@ public final class DiagnosticLifecycle {
         epoch=ep.clone();session=sid.clone();return true;
     }
     public synchronized boolean generationChanged(long next,int requested){
-        evidence=null;
+        evidence=null;pending=false;
         if(!consent||session==null||requested<1||requested>63||next==0||Long.compareUnsigned(next,generation)<=0){
             revoke();return false;
         }
@@ -38,15 +38,20 @@ public final class DiagnosticLifecycle {
         revision++;generation=next;mask=requested;return true;
     }
     /** Capture only after routing locks have been released. This ticket is local, not a grant. */
-    public synchronized long requestRevision(){return consent&&session!=null&&generation!=0?revision:-1;}
+    public synchronized long requestRevision(){
+        if(!consent||session==null||generation==0||pending)return -1;
+        if(revision==Long.MAX_VALUE){exhausted=true;revoke();return -1;}
+        pending=true;return ++revision;
+    }
     private boolean clock(long now){
         if(now<0||now<lastClock){revoke();return false;}
         lastClock=now;return true;
     }
     public synchronized boolean accept(long request,RoleEvidence candidate,long elapsedMs,boolean sameClock,boolean channelAuthenticated){
-        if(!clock(elapsedMs)||!consent||session==null||request!=revision)return false;
-        evidence=null;
+        if(!clock(elapsedMs)||!consent||session==null)return false;
         if(!channelAuthenticated){revoke();return false;}
+        if(!pending||request!=revision)return false;
+        pending=false;evidence=null;
         if(candidate==null||!candidate.isCurrent(epoch,session,generation,mask,elapsedMs,sameClock))return false;
         evidence=candidate;return true;
     }
