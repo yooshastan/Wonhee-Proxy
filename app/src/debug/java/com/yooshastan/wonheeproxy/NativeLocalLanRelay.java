@@ -21,7 +21,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
     private final Map<NativeAppRoutingPolicy.Key,Flow> flows=new HashMap<>();
     private final byte[] output=new byte[1280];
     private boolean closed;
-    private long sent,received,denied,failed;
+    private long sent,received,denied,failed,completed,capacityDenied,ownerDenied,policyDenied,protectFailed,bindFailed,connectFailed,connectTimeout,nativeFailed,feedFailed;
     private static final class Flow{
         final NativeAppRoutingPolicy.Key key;final int uid;
         final int initialSequence;
@@ -35,11 +35,13 @@ final class NativeLocalLanRelay implements AutoCloseable {
         return !closed&&live.getAsBoolean()&&link.same(NativeLocalLanLink.read(service.getSystemService(ConnectivityManager.class),link.network));
     }
     private boolean allowed(NativeAppRoutingPolicy.Key key,NativeAppRoutingPolicy.App app){
-        return current()&&key.remote!=MultiTunnelIpv4Rewriter.parseIpv4(link.local)
+        return key.remote!=MultiTunnelIpv4Rewriter.parseIpv4(link.local)
             &&NativeLocalLanPolicy.admits(scope,link.network.getNetworkHandle(),scope.generation,link.ranges,true,true,false,false,false,false,policy,key,app);
     }
     synchronized boolean submit(byte[] packet,NativeAppRoutingPolicy.Key key,int uid,NativeAppRoutingPolicy.App app,long now){
-        if(!allowed(key,app)||uid<10000){denied++;return false;}
+        if(!current()){denied++;return false;}
+        if(uid<10000){denied++;ownerDenied++;return false;}
+        if(!allowed(key,app)){denied++;policyDenied++;return false;}
         Flow f=flows.get(key);
         int seq=key.proto==6?NativeAppRoutingPolicy.ip(packet,24):0;
         if(f!=null&&key.proto==6&&NativeAppRoutingPolicy.syn(packet)&&seq!=f.initialSequence){
@@ -50,21 +52,26 @@ final class NativeLocalLanRelay implements AutoCloseable {
             if(f.uid!=uid||f.retired){denied++;return false;}
             f.at=now;
             if(f.handle<=0)return true; // bounded pending connection; TCP retries
-            if(NativeLocalLanBridge.feed(f.handle,packet)==1){sent++;return true;}
-            failed++;return false;
+            if(NativeLocalLanBridge.feed(f.handle,packet)==1){
+                sent++;
+                if(key.proto==6&&(packet[33]&4)!=0){flows.remove(key);retire(f);completed++;}
+                return true;
+            }
+            failed++;feedFailed++;return false;
         }
-        if(flows.size()>=LIMIT||(key.proto==6&&!NativeAppRoutingPolicy.syn(packet))){denied++;return false;}
+        if(flows.size()>=LIMIT){denied++;capacityDenied++;return false;}
+        if(key.proto==6&&!NativeAppRoutingPolicy.syn(packet)){denied++;ownerDenied++;return false;}
         f=new Flow(key,uid,now,seq);flows.put(key,f);
         final Flow pending=f;
         try{workers.execute(()->open(pending,packet,app));return true;}
         catch(RejectedExecutionException e){flows.remove(key);failed++;return false;}
     }
     private synchronized boolean attach(Flow f,Closeable socket,NativeAppRoutingPolicy.App app){
-        if(f.retired||flows.get(f.key)!=f||!allowed(f.key,app))return false;
+        if(f.retired||flows.get(f.key)!=f||!current()||!allowed(f.key,app))return false;
         f.socket=socket;return true;
     }
     private void open(Flow f,byte[] first,NativeAppRoutingPolicy.App app){
-        Closeable socket=null;boolean keep=false;
+        Closeable socket=null;boolean keep=false;String stage="bind";
         try{
             InetAddress local=NativeLocalLanLink.addr(MultiTunnelIpv4Rewriter.parseIpv4(link.local));
             InetSocketAddress dest=new InetSocketAddress(NativeLocalLanLink.addr(f.key.remote),f.key.remotePort);
@@ -73,30 +80,34 @@ final class NativeLocalLanRelay implements AutoCloseable {
                 if(!attach(f,tcp,app))return;
                 tcp.bind(new InetSocketAddress(local,0));
                 try(ParcelFileDescriptor fd=ParcelFileDescriptor.fromSocket(tcp)){
-                    synchronized(this){if(f.retired||!allowed(f.key,app)||!service.protectLocal(fd.getFd(),link.network))return;}
-                    tcp.connect(dest,3000);
-                    keep=activate(f,fd,first,app);
+                    stage="protect";
+                    synchronized(this){if(f.retired||!current()||!allowed(f.key,app)||!service.protectLocal(fd.getFd(),link.network))return;}
+                    stage="connect";tcp.connect(dest,3000);
+                    stage="native";keep=activate(f,fd,first,app);
                 }
             }else{
                 DatagramSocket udp=new DatagramSocket(null);socket=udp;
                 if(!attach(f,udp,app))return;
                 udp.bind(new InetSocketAddress(local,0));
                 try(ParcelFileDescriptor fd=ParcelFileDescriptor.fromDatagramSocket(udp)){
-                    synchronized(this){if(f.retired||!allowed(f.key,app)||!service.protectLocal(fd.getFd(),link.network))return;}
-                    udp.connect(dest);
-                    keep=activate(f,fd,first,app);
+                    stage="protect";
+                    synchronized(this){if(f.retired||!current()||!allowed(f.key,app)||!service.protectLocal(fd.getFd(),link.network))return;}
+                    stage="connect";udp.connect(dest);
+                    stage="native";keep=activate(f,fd,first,app);
                 }
             }
-        }catch(Exception|LinkageError ignored){/* Aggregate counts only. */}
+        }catch(SocketTimeoutException timeout){stage="timeout";}
+        catch(Exception|LinkageError ignored){/* Aggregate counts only. */}
         finally{
             if(!keep){
-                synchronized(this){if(flows.get(f.key)==f){flows.remove(f.key);retire(f);failed++;}}
+                synchronized(this){if(flows.get(f.key)==f){flows.remove(f.key);retire(f);failed++;
+                    switch(stage){case "bind":bindFailed++;break;case "protect":protectFailed++;break;case "connect":connectFailed++;break;case "timeout":connectTimeout++;break;default:nativeFailed++;}}}
                 if(socket!=null)try{socket.close();}catch(IOException ignored){}
             }
         }
     }
     private synchronized boolean activate(Flow f,ParcelFileDescriptor fd,byte[] first,NativeAppRoutingPolicy.App app){
-        if(f.retired||flows.get(f.key)!=f||!allowed(f.key,app))return false;
+        if(f.retired||flows.get(f.key)!=f||!current()||!allowed(f.key,app))return false;
         long h=NativeLocalLanBridge.create(fd.getFd(),f.key.remote,f.key.localPort,f.key.remotePort,f.key.proto);
         if(h<=0)return false;
         f.handle=h;
@@ -112,13 +123,16 @@ final class NativeLocalLanRelay implements AutoCloseable {
             long ttl=f.key.proto==6?300000:60000;
             if(now-f.at>=ttl||!allowed(f.key,owners.get(f.uid))){it.remove();retire(f);continue;}
             if(f.handle<=0)continue;
-            for(int k=0;k<4;k++){
+            boolean finished=false;
+            for(int k=0;k<8;k++){
                 int n=NativeLocalLanBridge.poll(f.handle,output);
-                if(n<=0){if(n<0)failed++;break;}
+                if(n==-2){finished=true;break;}
+                if(n<=0){if(n<0){failed++;nativeFailed++;finished=true;}break;}
                 byte[] b=Arrays.copyOf(output,n);
                 if(!f.key.equals(NativeAppRoutingPolicy.key(b,true))){denied++;continue;}
-                replies.add(b);received++;
+                replies.add(b);received++;f.at=now;
             }
+            if(finished){it.remove();retire(f);completed++;}
         }
         return replies;
     }
@@ -126,7 +140,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
         if(link.network.equals(n)&&(lost||!link.same(NativeLocalLanLink.read(service.getSystemService(ConnectivityManager.class),n))))close();
     }
     synchronized boolean closed(){return closed;}
-    synchronized String status(){return (closed?"Suspended · approve again for next connection":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed;}
+    synchronized String status(){return (closed?"Suspended · approve again for next connection":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed;}
     private void retire(Flow f){
         f.retired=true;
         if(f.handle>0){NativeLocalLanBridge.close(f.handle);f.handle=0;}

@@ -47,3 +47,18 @@ func TestLanUDPScopedFlow(t *testing.T){
  until:=time.Now().Add(time.Second);for time.Now().Before(until){if p:=f.Poll();p!=nil{if !f.matches(p,true)||string(p[28:])!="xyz"{t.Fatal("reply mismatch")};return};time.Sleep(time.Millisecond)}
  t.Fatal("no reply")
 }
+
+func TestLanCompletedFlowReclaimGate(t *testing.T){
+ // Pure lifecycle boundary: never reclaim active flow or pending output.
+ f:=&LanFlow{proto:6,created:time.Now().Add(-20*time.Second),packets:make(chan []byte,2)}
+ if !f.Reclaimable(){t.Fatal("unaccepted TCP slot retained")}
+ f.accepted.Store(true)
+ if f.Reclaimable(){t.Fatal("live TCP reclaimed")}
+ f.finishedAt.Store(int64(15*time.Second)+1)
+ f.packets<-[]byte{1}
+ if f.Reclaimable(){t.Fatal("queued output discarded")}
+ <-f.packets
+ if !f.Reclaimable(){t.Fatal("finished drained flow retained")}
+ f.finishedAt.Store(int64(time.Since(f.created))+1)
+ if f.Reclaimable(){t.Fatal("FIN grace skipped")}
+}

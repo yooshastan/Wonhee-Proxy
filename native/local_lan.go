@@ -7,6 +7,7 @@ import (
  "net"
  "net/netip"
  "sync"
+ "sync/atomic"
  "time"
  "golang.zx2c4.com/wireguard/tun"
  "golang.zx2c4.com/wireguard/tun/netstack"
@@ -30,12 +31,15 @@ type LanFlow struct{
  client net.Conn
  feedMu sync.Mutex
  wg sync.WaitGroup
+ created time.Time
+ accepted atomic.Bool
+ finishedAt atomic.Int64
 }
 func lanPrivate(ip uint32)bool{return ip>>24==10||ip&0xfff00000==0xac100000||ip&0xffff0000==0xc0a80000}
 func lanPort(p uint16)bool{return p!=0&&p!=53&&p!=853&&p!=5353&&p!=1900}
 func NewLanFlow(conn net.Conn,ip uint32,lp,rp uint16,proto byte)(*LanFlow,error){
  if conn==nil||!lanPrivate(ip)||ip==0x0afd0001||lp==0||!lanPort(rp)||(proto!=6&&proto!=17){return nil,errors.New("LAN tuple refused")}
- f:=&LanFlow{conn:conn,ip:ip,lp:lp,rp:rp,proto:proto,packets:make(chan []byte,32),writes:make(chan []byte,16),done:make(chan struct{})}
+ f:=&LanFlow{conn:conn,ip:ip,lp:lp,rp:rp,proto:proto,packets:make(chan []byte,128),writes:make(chan []byte,32),done:make(chan struct{}),created:time.Now()}
  if proto==6{
   addr:=netip.AddrFrom4([4]byte{byte(ip>>24),byte(ip>>16),byte(ip>>8),byte(ip)})
   dev,n,err:=netstack.CreateNetTUN([]netip.Addr{addr},nil,1280);if err!=nil{return nil,err}
@@ -72,6 +76,15 @@ func(f *LanFlow) Poll()[]byte{
  select{case <-f.done:return nil;default:}
  select{case b:=<-f.packets:return b;default:return nil}
 }
+// Reclaim only after the TCP stream has ended and queued FIN/data has had
+// time to drain, or the virtual client never completed its handshake.
+// The caller owns Close and removes the exact tuple; no live flow eviction.
+func(f *LanFlow) markFinished(){f.finishedAt.CompareAndSwap(0,int64(time.Since(f.created))+1)}
+func(f *LanFlow) Reclaimable()bool{
+ if f.proto==6&&!f.accepted.Load()&&time.Since(f.created)>=15*time.Second{return true}
+ end:=f.finishedAt.Load()
+ return end>0&&len(f.packets)==0&&time.Since(f.created)-time.Duration(end-1)>=3*time.Second
+}
 func(f *LanFlow) readTCP(){
  defer f.wg.Done()
  buf:=make([]byte,1280);sizes:=make([]int,1)
@@ -82,7 +95,9 @@ func(f *LanFlow) readTCP(){
 func halfClose(c net.Conn){if w,ok:=c.(interface{CloseWrite()error});ok{_ = w.CloseWrite()}else{_ = c.Close()}}
 func(f *LanFlow) serveTCP(){
  defer f.wg.Done()
+ defer f.markFinished()
  c,e:=f.listener.Accept();if e!=nil{return}
+ f.accepted.Store(true)
  defer c.Close()
  f.mu.Lock()
  select{case <-f.done:f.mu.Unlock();return;default:}
@@ -91,13 +106,14 @@ func(f *LanFlow) serveTCP(){
  _=f.listener.Close()
  _=c.SetDeadline(time.Now().Add(5*time.Minute));_=f.conn.SetDeadline(time.Now().Add(5*time.Minute))
  finished:=make(chan struct{})
- go func(){defer close(finished);_,_=io.Copy(f.conn,c);halfClose(f.conn)}()
- _,_=io.Copy(c,f.conn);halfClose(c)
+ go func(){defer close(finished);if _,err:=io.Copy(f.conn,c);err!=nil{_=f.conn.Close();_=c.Close();return};halfClose(f.conn)}()
+ if _,err:=io.Copy(c,f.conn);err!=nil{_=f.conn.Close();_=c.Close()}else{halfClose(c)}
  <-finished
  _=f.conn.Close()
 }
 func(f *LanFlow) readUDP(){
  defer f.wg.Done()
+ defer f.markFinished()
  buf:=make([]byte,1253)
  for{
   n,e:=f.conn.Read(buf);if e!=nil{return};if n>1252{continue}
@@ -113,6 +129,7 @@ func(f *LanFlow) readUDP(){
 }
 func(f *LanFlow) writeUDP(){
  defer f.wg.Done()
+ defer f.markFinished()
  for{select{case <-f.done:return;case b:=<-f.writes:
   _=f.conn.SetWriteDeadline(time.Now().Add(2*time.Second));if n,e:=f.conn.Write(b);e!=nil||n!=len(b){return}
  }}

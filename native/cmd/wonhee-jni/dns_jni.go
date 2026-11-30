@@ -148,5 +148,6 @@ func WNFeedLanFlow(id C.uint64_t,p *C.char,n C.int) C.int{
 func WNPollLanFlow(id C.uint64_t,out *C.char,cap C.int) C.int{
  f:=lanFlow(id);if f==nil||out==nil||cap<1280||cap>32768{return -1}
  p:=f.Poll();if len(p)>int(cap){return -1}
+ if len(p)==0&&f.Reclaimable(){return -2}
  copy(unsafe.Slice((*byte)(unsafe.Pointer(out)),int(cap)),p);return C.int(len(p))
 }
