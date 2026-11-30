@@ -59,6 +59,10 @@ final class RootlessNativeBridge {
     private static native int nativeValidatePeerProfile(String config);
     private static native long nativeCreatePeerSession(String name,String config);
     private static native long[] nativePeerStats(long handle);
+    static int validateRouteScope(String name,String config,String local,String home){
+        return LOADED?nativeValidateRouteScope(name,config,local,home):-1;
+    }
+    private static native int nativeValidateRouteScope(String name,String config,String local,String home);
     static long createRouteSession(String name,String config,String local,String home){
         return LOADED?nativeCreateRouteSession(name,config,local,home):-1L;
     }

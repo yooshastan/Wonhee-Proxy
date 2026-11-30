@@ -28,6 +28,7 @@ type protectedBind struct {
 	protector SocketProtector
 	ready bool
 	lastFailure int // fixed diagnostic code, no profile or endpoint data
+	observationGeneration uint64 // optional diagnostics only; zero means unavailable
 }
 
 func newProtectedBind(inner conn.Bind, protector SocketProtector) *protectedBind {
@@ -84,6 +85,8 @@ func (b *protectedBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 		b.lastFailure = 7
 		return nil, 0, errProtection
 	}
+	// New protected bind invalidates prior diagnostic snapshots.
+	if b.observationGeneration != ^uint64(0) { b.observationGeneration++ }
 	b.ready = true
 	success = true
 	return fns, actual, nil

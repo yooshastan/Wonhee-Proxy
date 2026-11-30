@@ -29,8 +29,14 @@ func TestRouteScopeAllowedIPs(t *testing.T){
  if _,ipc,e:=NewRouteScope("home",cfg,"10.1.2.3","10.0.0.0/24");e!=nil||!strings.Contains(ipc,"allowed_ip=10.0.0.0/24")||strings.Contains(ipc,"allowed_ip=0.0.0.0/0"){t.Fatal("home narrowing")}
  if _,ipc,e:=NewRouteScope("home",cfg,"10.1.2.3","10.0.0.0/24,10.6.0.0/24");e!=nil||!strings.Contains(ipc,"allowed_ip=10.6.0.0/24")||strings.Contains(ipc,"allowed_ip=0.0.0.0/0")||strings.Contains(ipc,"allowed_ip=::/0"){t.Fatal("multiple Home narrowing")}
  for _,bad:=range []string{"0.0.0.0/0","::/0","10.0.0.0/24,fd00::/64","10.0.0.0/24,10.0.0.1/32","10.253.0.0/24","10.0.0.0/24,","10.0.0.0/24,8.8.8.8/32"}{if _,_,e:=NewRouteScope("home",cfg,"10.1.2.3",bad);e==nil{t.Fatalf("accepted invalid scope %s",bad)}}
+ if _,_,e:=NewRouteScope("exit-a",cfg,"127.0.0.1","");e!=ErrRouteLocal{t.Fatal("local diagnostic")}
+ if _,_,e:=NewRouteScope("exit-a","","10.1.2.3","");e!=ErrRoutePeer{t.Fatal("peer diagnostic")}
+ if _,_,e:=NewRouteScope("unknown",cfg,"10.1.2.3","");e!=ErrRouteRole{t.Fatal("role diagnostic")}
+ if _,_,e:=NewRouteScope("home",cfg,"10.1.2.3","0.0.0.0/0");e!=ErrRouteHome{t.Fatal("home diagnostic")}
+ split:=strings.Replace(cfg,"0.0.0.0/0","0.0.0.0/1, 128.0.0.0/1",1)
+ if _,_,e:=NewRouteScope("exit-b",split,"10.1.2.3","");e!=nil{t.Fatal("split default refused")}
  limited:=strings.Replace(cfg,"0.0.0.0/0","10.0.0.0/24",1)
- if _,_,e:=NewRouteScope("exit-a",limited,"10.1.2.3","");e==nil{t.Fatal("expanded provider permission")}
+ if _,_,e:=NewRouteScope("exit-a",limited,"10.1.2.3","");e!=ErrRouteCoverage{t.Fatal("expanded provider permission or wrong diagnostic")}
  if _,_,e:=NewRouteScope("home",limited,"10.1.2.3","10.0.0.0/16");e==nil{t.Fatal("expanded home permission")}
  if _,_,e:=NewRouteScope("home",limited,"10.1.2.3","10.0.0.0/24,10.6.0.0/24");e==nil{t.Fatal("partially unauthorized Home scope")}
 }

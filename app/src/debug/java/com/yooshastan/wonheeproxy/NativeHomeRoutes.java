@@ -47,6 +47,18 @@ final class NativeHomeRoutes {
         for(String value:requested.split(",",-1))result.add(value.trim());
         return String.join(",",result);
     }
+    // UI only: a bare private IPv4 address means one host, never a subnet.
+    static String normalizeUserInput(String requested){
+        if(requested==null||requested.length()>NativeAppRoutingPolicy.MAX_HOME_SCOPE_LENGTH)
+            throw new IllegalArgumentException("Invalid Home destinations");
+        List<String> entries=new ArrayList<>();
+        for(String raw:requested.split(",",-1)){
+            String value=raw.trim();
+            if(value.matches("[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+"))value+="/32";
+            entries.add(value);
+        }
+        return normalize(String.join(",",entries));
+    }
     static boolean broadInternet(String config){
         if(config==null||config.length()>65536)return false;
         boolean peer=false;

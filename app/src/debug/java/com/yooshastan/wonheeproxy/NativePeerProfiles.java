@@ -43,13 +43,65 @@ final class NativePeerProfiles {
         try { c=parse(stream); }
         catch(Exception failure) { throw reject(slot,"PARSE_OR_SIZE_REJECTED"); }
         checkedCanonical(c,slot,true);
+        // Check other slots before writing; an existing duplicate can be repaired
+        // by replacing either conflicting slot with a distinct configuration.
+        SecureTunnelProfileStore.Profile[] existing=load(context);
+        String pair=identity(c);
+        for(int i=0;i<existing.length;i++)if(i!=slot&&existing[i]!=null){
+            Config other=parse(new ByteArrayInputStream(existing[i].configuration.getBytes(StandardCharsets.UTF_8)));
+            if(pair.equals(identity(other)))throw reject(slot,"DUPLICATE_PEER_IDENTITY_WITH_"+IDS[i]);
+        }
         try { new SecureTunnelProfileStore(context).save(new SecureTunnelProfileStore.Profile(SLOTS[slot],c.toWgQuickString())); }
         catch(Exception failure) { throw reject(slot,"ENCRYPTED_SAVE_FAILED"); }
+    }
+    private static String identity(Config c){
+        if(c.getPeers().size()!=1)throw new IllegalArgumentException();
+        return c.getInterface().getKeyPair().getPublicKey().toBase64()+":"+c.getPeers().get(0).getPublicKey().toBase64();
+    }
+    // Read-only, fixed labels and booleans only; no keys, addresses or hashes.
+    static String audit(Context context,String homeScope){
+        try{
+            SecureTunnelProfileStore.Profile[] slots=load(context);
+            String[] identities=new String[3];
+            StringBuilder out=new StringBuilder();
+            for(int i=0;i<3;i++){
+                if(i>0)out.append("\n");
+                out.append(SLOTS[i]).append(": ");
+                if(slots[i]==null){out.append("missing");continue;}
+                try{
+                    Config c=parse(new ByteArrayInputStream(slots[i].configuration.getBytes(StandardCharsets.UTF_8)));
+                    String canonical=checkedCanonical(c,i,true);
+                    identities[i]=identity(c);
+                    out.append("parsed; peer format valid");
+                    String local=null;
+                    for(String line:c.toWgQuickString().split("\\n"))if(line.startsWith("Address = ")){
+                        for(String item:line.substring("Address = ".length()).split(",")){
+                            String ip=item.trim().split("/",-1)[0];
+                            if(ip.contains(":"))continue;
+                            if(local!=null)throw new IllegalArgumentException();
+                            MultiTunnelIpv4Rewriter.parseIpv4(ip);local=ip;
+                        }
+                    }
+                    if(local==null){out.append("; IPv4 missing");continue;}
+                    if(i==2&&(homeScope==null||homeScope.isEmpty())){out.append("; Home confirmation required");continue;}
+                    if(RootlessNativeBridge.validatePeerProfile(canonical)==9){out.append("; native scope check deferred until secure endpoint resolution");continue;}
+                    int status=RootlessNativeBridge.validateRouteScope(IDS[i],canonical,local,i==2?homeScope:"");
+                    out.append("; native scope ").append(status==1?"valid":"refused (code "+status+")");
+                }catch(Exception|LinkageError e){out.append("validation refused");}
+            }
+            for(int i=0;i<3;i++)for(int j=0;j<i;j++)
+                if(identities[i]!=null&&identities[i].equals(identities[j]))
+                    out.append("\nDuplicate identity: ").append(SLOTS[j]).append(" / ").append(SLOTS[i]);
+            return out.toString();
+        }catch(Exception|LinkageError e){return "Profile inventory unavailable";}
     }
     static SecureTunnelProfileStore.Profile[] load(Context context) throws Exception {
         SecureTunnelProfileStore.Profile[] slots=new SecureTunnelProfileStore.Profile[3];
         for(SecureTunnelProfileStore.Profile p:new SecureTunnelProfileStore(context).load())
-            for(int i=0;i<3;i++) if(SLOTS[i].equals(p.name)) slots[i]=p;
+            for(int i=0;i<3;i++) if(SLOTS[i].equalsIgnoreCase(p.name)){
+                if(slots[i]!=null)throw reject(i,"DUPLICATE_SLOT_NAME");
+                slots[i]=p;
+            }
         return slots;
     }
     static byte[] archivePayload(Context context)throws Exception{
@@ -154,6 +206,16 @@ final class NativePeerProfiles {
         try{return NativeHomeRoutes.authorizedDns(profile.configuration,scope,selected);}
         catch(IllegalArgumentException e){throw reject(2,"HOME_DNS_NOT_AUTHORIZED");}
     }
+    // Shared read-only preflight for the editable and saved connection intents.
+    // No endpoint resolution, native socket creation or configuration writes.
+    static void validateOffline(Context context,android.content.Intent config)throws Exception{
+        boolean home=config.getBooleanExtra("home",false),single=config.getBooleanExtra("singleExit",false);
+        String scope=config.getStringExtra("homeCidr"),dns=config.getStringExtra("homeDnsHosts");
+        if(scope==null)scope="";
+        if(dns==null)dns="";
+        String[] checked=prepare(context,home,config.getStringArrayExtra("overrides"),new String[3],null,true,single,scope,dns);
+        try{if(home)requireHomeRoute(checked[2],scope);}finally{Arrays.fill(checked,null);}
+    }
     static String[] prepare(Context context,boolean home,String[] overrides) throws Exception {
         return prepare(context,home,overrides,null);
     }
@@ -220,8 +282,7 @@ final class NativePeerProfiles {
                     } catch(Exception failure) { throw reject(i,"SECURE_BOOTSTRAP_FAILED/PROFILE_VALIDATION"); }
                 }
             } else configs[i]=applyOverride(canonical,override,i);
-            String pair=c.getInterface().getKeyPair().getPublicKey().toBase64()+":"
-                    +c.getPeers().get(0).getPublicKey().toBase64();
+            String pair=identity(c);
             Integer prior=pairs.putIfAbsent(pair,i);
             if(prior!=null) throw reject(i,"DUPLICATE_PEER_IDENTITY_WITH_"+IDS[prior]);
         }

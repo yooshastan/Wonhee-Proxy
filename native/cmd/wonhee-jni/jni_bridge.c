@@ -253,6 +253,20 @@ Java_com_yooshastan_wonheeproxy_RootlessNativeBridge_nativeRegisterProbePorts(
  return WNRegisterProbePorts((uint64_t)handle,a,b,c,d,udp)?JNI_TRUE:JNI_FALSE;
 }
 
+JNIEXPORT jint JNICALL
+Java_com_yooshastan_wonheeproxy_RootlessNativeBridge_nativeValidateRouteScope(
+ JNIEnv *env,jclass type,jstring name,jstring config,jstring local,jstring home) {
+ (void)type;
+ if(!name||!config||!local||!home)return -1;
+ jstring inputs[4]={name,config,local,home};
+ const char *values[4]={NULL,NULL,NULL,NULL};
+ jint result=-1;
+ for(int i=0;i<4;i++){values[i]=(*env)->GetStringUTFChars(env,inputs[i],NULL);if(!values[i])goto cleanup;}
+ result=(jint)WNValidateRouteScope((char*)values[0],(char*)values[1],(char*)values[2],(char*)values[3]);
+ cleanup:
+ for(int i=3;i>=0;i--)if(values[i])(*env)->ReleaseStringUTFChars(env,inputs[i],values[i]);
+ return result;
+}
 JNIEXPORT jlong JNICALL
 Java_com_yooshastan_wonheeproxy_RootlessNativeBridge_nativeCreateRouteSession(
  JNIEnv *env,jclass type,jstring name,jstring config,jstring local,jstring home) {

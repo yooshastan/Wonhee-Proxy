@@ -2,11 +2,20 @@ package dualwg
 
 import (
  "encoding/binary"
+ "errors"
  "net/netip"
  "strings"
  "time"
 )
 
+// Stable, redacted errors: never include peer keys, endpoints or addresses.
+var (
+ ErrRouteLocal = errors.New("route local IPv4 rejected")
+ ErrRoutePeer = errors.New("route peer configuration rejected")
+ ErrRouteRole = errors.New("route role rejected")
+ ErrRouteHome = errors.New("route Home scope invalid")
+ ErrRouteCoverage = errors.New("route AllowedIPs coverage missing")
+)
 const routeMaxFlows=4096
 type RouteTuple struct {
  Remote netip.Addr
@@ -38,18 +47,18 @@ func routePublic(a netip.Addr)bool{
 // Do not expand the provider's AllowedIPs. Internet exits must explicitly
 // cover IPv4 default (or both halves); Home is narrowed to confirmed private CIDRs.
 func NewRouteScope(role,input,local,home string)(*RouteScope,string,error){
- l,e:=netip.ParseAddr(local);if e!=nil||!l.Is4()||!l.IsGlobalUnicast()||l.IsLinkLocalUnicast(){return nil,"",ErrBadArgument}
- ipc,e:=PeerHandshakeConfig(input);if e!=nil{return nil,"",e}
+ l,e:=netip.ParseAddr(local);if e!=nil||!l.Is4()||!l.IsGlobalUnicast()||l.IsLinkLocalUnicast(){return nil,"",ErrRouteLocal}
+ ipc,e:=PeerHandshakeConfig(input);if e!=nil{return nil,"",ErrRoutePeer}
  s:=&RouteScope{local:l,isHome:role=="home",flows:make(map[RouteTuple]time.Time)}
  if s.isHome{
-  if len(home)==0||len(home)>512{return nil,"",ErrBadArgument}
-  ranges:=strings.Split(home,",");if len(ranges)>16{return nil,"",ErrBadArgument}
+  if len(home)==0||len(home)>512{return nil,"",ErrRouteHome}
+  ranges:=strings.Split(home,",");if len(ranges)>16{return nil,"",ErrRouteHome}
   for _,raw:=range ranges{
-   p,e:=netip.ParsePrefix(strings.TrimSpace(raw));if e!=nil||!privatePrefix(p){return nil,"",ErrBadArgument}
-   for _,prior:=range s.home{if prior.Contains(p.Addr())||p.Contains(prior.Addr()){return nil,"",ErrBadArgument}}
+   p,e:=netip.ParsePrefix(strings.TrimSpace(raw));if e!=nil||!privatePrefix(p){return nil,"",ErrRouteHome}
+   for _,prior:=range s.home{if prior.Contains(p.Addr())||p.Contains(prior.Addr()){return nil,"",ErrRouteHome}}
    s.home=append(s.home,p)
   }
- }else if role!="exit-a"&&role!="exit-b"{return nil,"",ErrBadArgument}
+ }else if role!="exit-a"&&role!="exit-b"{return nil,"",ErrRouteRole}
  covered,left,right:=false,false,false
  homeCovered:=make([]bool,len(s.home))
  for _,line:=range strings.Split(input,"\n"){
@@ -66,12 +75,12 @@ func NewRouteScope(role,input,local,home string)(*RouteScope,string,error){
   }
  }
  if s.isHome{
-  for _,ok:=range homeCovered{if !ok{return nil,"",ErrBadArgument}}
+  for _,ok:=range homeCovered{if !ok{return nil,"",ErrRouteCoverage}}
   ipc+="replace_allowed_ips=true\n"
   for _,p:=range s.home{ipc+="allowed_ip="+p.String()+"\n"}
   return s,ipc,nil
  }
- if !covered&&!(left&&right){return nil,"",ErrBadArgument}
+ if !covered&&!(left&&right){return nil,"",ErrRouteCoverage}
  return s,ipc+"replace_allowed_ips=true\nallowed_ip=0.0.0.0/0\n",nil
 }
 func (s *RouteScope) tuple(p []byte,reply bool)(RouteTuple,bool,bool){

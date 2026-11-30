@@ -11,7 +11,8 @@ import java.util.function.BooleanSupplier;
 /** Bounded captured-flow relay. Only explicit session-approved local unicast.
  * No hostname resolution, route exclusions, arbitrary listener or direct fallback. */
 final class NativeLocalLanRelay implements AutoCloseable {
-    private static final int LIMIT=48;
+    private static final int LIMIT=96;
+    private static final long MAX_EMPTY_POLL_DELAY_MS=8;
     private static final java.util.concurrent.atomic.AtomicLong NEXT_SESSION=new java.util.concurrent.atomic.AtomicLong();
     private final long nativeSession=NEXT_SESSION.incrementAndGet();
     private final NativeAppRoutingService service;
@@ -36,7 +37,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
     private static final class Flow{
         final NativeAppRoutingPolicy.Key key;final int uid;
         final int initialSequence;
-        long at,handle;Closeable socket;boolean retired;
+        long at,handle,nextPoll;int emptyPollDelay;Closeable socket;boolean retired;
         Flow(NativeAppRoutingPolicy.Key k,int u,long now,int seq){key=k;uid=u;at=now;initialSequence=seq;}
     }
     NativeLocalLanRelay(NativeAppRoutingService service,NativeLocalLanLink link,NativeLocalLanPolicy.Scope scope,NativeAppRoutingPolicy policy,BooleanSupplier live,BooleanSupplier fast){
@@ -98,7 +99,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
         }
         if(f!=null){
             if(f.uid!=uid||f.retired){denied++;return false;}
-            f.at=now;
+            f.at=now;f.nextPoll=0;f.emptyPollDelay=0;
             if(f.handle<=0)return true; // bounded pending connection; TCP retries
             if(NativeLocalLanBridge.feed(f.handle,packet)==1){
                 sent++;
@@ -183,9 +184,11 @@ final class NativeLocalLanRelay implements AutoCloseable {
             long ttl=f.key.proto==6?300000:60000;
             if(now-f.at>=ttl){it.remove();retire(f);idleReclaimed++;continue;}
             if(!allowed(f.key,owners.get(f.uid))){it.remove();retire(f);policyReclaimed++;continue;}
-            if(f.handle<=0)continue;
+            if(f.handle<=0||now<f.nextPoll)continue;
             boolean finished=false;
             int n=NativeLocalLanBridge.poll(f.handle,output);batchPolls++;
+            if(n==0){f.emptyPollDelay=Math.min((int)MAX_EMPTY_POLL_DELAY_MS,Math.max(2,f.emptyPollDelay*2));f.nextPoll=now+f.emptyPollDelay;}
+            else{f.emptyPollDelay=0;f.nextPoll=0;}
             if(n<=-100){queueDrops+=-(long)n-100;}
             else if(n==-2||n==-3||n==-4){if(n==-2)streamCompleted++;else if(n==-3)handshakeExpired++;else streamFailed++;finished=true;}
             else if(n<0||n>output.length){failed++;nativeFailed++;finished=true;}

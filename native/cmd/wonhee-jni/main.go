@@ -208,11 +208,21 @@ func WNRegisterProbePorts(handle C.uint64_t,a,b,c,d,udp C.int) C.int {
  entry.probePorts=[4]uint16{uint16(a),uint16(b),uint16(c),uint16(d)}
  return 1
 }
+func routeScopeStatus(e error) int {
+ switch e {case nil:return 1;case dualwg.ErrRouteLocal:return -31;case dualwg.ErrRoutePeer:return -32;case dualwg.ErrRouteRole:return -33;case dualwg.ErrRouteHome:return -34;case dualwg.ErrRouteCoverage:return -35;default:return -7}
+}
+//export WNValidateRouteScope
+func WNValidateRouteScope(name,config,local,home *C.char) C.int {
+ if name==nil||config==nil||local==nil||home==nil{return -1}
+ _,_,e:=dualwg.NewRouteScope(C.GoString(name),C.GoString(config),C.GoString(local),C.GoString(home))
+ return C.int(routeScopeStatus(e))
+}
 //export WNCreateRouteSession
 func WNCreateRouteSession(name,config,local,home *C.char) C.int64_t {
  if name==nil||config==nil||local==nil||home==nil||C.wn_has_service()!=1{return -1}
  n:=C.GoString(name)
- scope,ipc,e:=dualwg.NewRouteScope(n,C.GoString(config),C.GoString(local),C.GoString(home));if e!=nil{return -7}
+ scope,ipc,e:=dualwg.NewRouteScope(n,C.GoString(config),C.GoString(local),C.GoString(home))
+ if e!=nil{return C.int64_t(routeScopeStatus(e))}
  session,e:=dualwg.NewProtectedSession(n,1280,512,androidProtector{});if e!=nil{return -2}
  if e=session.Configure(ipc);e!=nil{session.Close();return -4}
  if e=session.Start();e!=nil{code:=session.StartupFailureCode();session.Close();if code>=1&&code<=7{return C.int64_t(-20-code)};return -5}

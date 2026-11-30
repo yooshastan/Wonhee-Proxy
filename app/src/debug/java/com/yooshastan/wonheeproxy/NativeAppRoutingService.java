@@ -249,6 +249,7 @@ public final class NativeAppRoutingService extends VpnService {
                     serviceRunning=false;if(currentService==this)currentService=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
                 }
             }
+            android.util.Log.i("WonheeAppRouting","START SOURCE="+(persistentSession?"saved-persistent":"manual-draft")+"; requested="+(manualRetry?"saved-retry":automaticStart?"system":"connect"));
             run(chosen);
         },"WonheeAppRoutingWorker");worker.start();
         return restartPolicy();
@@ -567,6 +568,11 @@ public final class NativeAppRoutingService extends VpnService {
         if(code==-5)return "NATIVE_DEVICE_START_FAILED";
         if(code==-6)return "HANDLE_ALLOCATION_FAILED";
         if(code==-7)return "ROUTE_SCOPE_REJECTED";
+        if(code==-31)return "ROUTE_LOCAL_IPV4_REJECTED";
+        if(code==-32)return "ROUTE_PEER_CONFIG_REJECTED";
+        if(code==-33)return "ROUTE_ROLE_REJECTED";
+        if(code==-34)return "ROUTE_HOME_SCOPE_INVALID";
+        if(code==-35)return "ROUTE_ALLOWED_IPS_COVERAGE_MISSING";
         if(code==-21)return "BIND_OR_PROTECTOR_MISSING";
         if(code==-22)return "SOCKET_DESCRIPTOR_API_UNAVAILABLE";
         if(code==-23)return "UDP_BIND_OPEN_FAILED";
@@ -664,6 +670,9 @@ public final class NativeAppRoutingService extends VpnService {
     private void run(Intent intent){
         String stage="preflight";boolean captured=false;
         try{
+            // Explicit saved retry must not establish capture without both OS switches.
+            // OS-initiated starts retain their existing bounded verification path.
+            if(manualRetry&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_SWITCHES_NOT_ENABLED");
             if(persistentSession&&!NativeLockdownSnapshot.eligible(intent))throw new NativePeerProfiles.Rejected("LOCKDOWN_CONFIG_REQUIRED");
             standardPersistent=persistentSession&&NativeLockdownSnapshot.standard(intent);
             if(NativeEgressGuard.pending(this)&&(!persistentSession||standardPersistent))throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
@@ -685,7 +694,7 @@ public final class NativeAppRoutingService extends VpnService {
             if(persistentSession){
                 long waitUntil=SystemClock.elapsedRealtime()+60000;
                 while(underlay==null&&!stopping&&noVpn()&&SystemClock.elapsedRealtime()<waitUntil){
-                    Thread.sleep(500);underlay=initialNetwork();
+                    publishMetrics("STARTING");Thread.sleep(500);underlay=initialNetwork();
                 }
                 if(stopping)return;
             }
@@ -761,7 +770,7 @@ public final class NativeAppRoutingService extends VpnService {
                 report("STARTING — all-app capture held; verifying Android lockdown");
                 long until=SystemClock.elapsedRealtime()+20000;
                 while(!stopping&&!startupCaptureIntact()&&SystemClock.elapsedRealtime()<until){
-                    discardCaptured();Thread.sleep(100);
+                    discardCaptured();publishMetrics("STARTING");Thread.sleep(100);
                 }
                 if(stopping)return;
                 if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE");
@@ -789,6 +798,11 @@ public final class NativeAppRoutingService extends VpnService {
                 // Immutable session snapshot: recovery cannot silently load a newly
                 // imported profile or change a resolved endpoint. No disk persistence.
                 sessionConfigs=configs.clone();sessionAddresses=addresses.clone();
+                stage="route-scope-preflight";
+                for(int i=0;i<sessionConfigs.length;i++){
+                    int code=RootlessNativeBridge.validateRouteScope(NativePeerProfiles.IDS[i],sessionConfigs[i],sessionAddresses[i],i==2?sessionHomeCidr:"");
+                    if(code!=1)throw new NativePeerProfiles.Rejected(NativePeerProfiles.SLOTS[i]+"/"+nativeStartupReason(code)+" (code "+code+")");
+                }
                 stage="native-registration";
                 createPeers();
             }finally{resolver.close();bootstrap=null;if(configs!=null)Arrays.fill(configs,null);}

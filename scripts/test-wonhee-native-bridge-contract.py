@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(207)' in gradle
+assert 'versionCode.set(214)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.9-shared-lan-preview')" in gradle
+assert "versionName.set('0.35.0-customer-experience-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -666,7 +666,13 @@ assert 'no running service or guard journal. Android switches and stock device s
 standard_draft=ui_activity.split("private boolean canStageStandard(){",1)[1].split("private void prepareStockUpdate(){",1)[0]
 assert '!NativeAppRoutingService.running()&&!rootRecoveryBusy&&!disconnectInProgress' in standard_draft
 assert '!archiveBusy&&!NativeEgressGuard.pending(this)' in standard_draft
-assert standard_draft.count('if(!canStageStandard())')==2
+standard_only=standard_draft.split('private void chooseEverydayVpn(){',1)[1]
+enhanced_only=standard_draft.split('private void chooseEnhancedVpn(){',1)[1].split('private void chooseEverydayVpn(){',1)[0]
+assert standard_only.count('if(!canStageStandard())')==2
+assert 'if(!canStageStandard())' in enhanced_only
+assert 'if(!canStageStandard()||!NativeRecoveryMonitor.pauseForDisconnect(this))' in enhanced_only
+assert 'protectionMode.setSelection(index+PROTECT_DNS)' in enhanced_only
+assert enhanced_only.index('NativeRecoveryMonitor.pauseForDisconnect(this)') < enhanced_only.index('protectionMode.setSelection(index+PROTECT_DNS)')
 assert 'NativeRecoveryMonitor.pauseForDisconnect(this)' in standard_draft
 assert 'protectionMode.setSelection(PROTECT_OFF)' in standard_draft
 assert 'updateSwitchesOff' not in standard_draft and 'Settings.Secure' not in standard_draft
@@ -685,7 +691,7 @@ assert 'if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.
 assert 'continue; // never fall through to an Internet exit or Home' in app_routing
 assert 'retireLocalLan();' in app_routing and 'relay.linkChanged(n,true)' in app_routing
 assert 'native' in (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanBridge.java").read_text()
-assert 'private static final int LIMIT=48' in lan_relay and 'NativeLocalLanPolicy.permits' in lan_relay
+assert 'private static final int LIMIT=96' in lan_relay and 'NativeLocalLanPolicy.permits' in lan_relay
 assert 'service.protectLocal(fd.getFd(),link.network)' in lan_relay and 'f.key.equals(NativeAppRoutingPolicy.key(b,true))' in lan_relay
 assert 'route.hasGateway()' in lan_link and 'NetworkCapabilities.NET_CAPABILITY_VALIDATED' in lan_link
 assert 'net.Dial(' not in lan_native and 'DialContext' not in lan_native
@@ -716,7 +722,7 @@ current=lan_relay.split('private boolean current(){',1)[1].split('private long o
 assert 'verifyLink()' not in current and 'live.getAsBoolean()' not in current and 'proof.valid(now)' in current
 assert 'if(!lan.replyAllowed())break;' in app_routing
 
-assert 'if len(lanFlows)>=48{return -1}' in (root / 'native/cmd/wonhee-jni/dns_jni.go').read_text()
+assert 'if len(lanFlows)>=96{return -1}' in (root / 'native/cmd/wonhee-jni/dns_jni.go').read_text()
 assert 'peakFlows=Math.max(peakFlows,flows.size())' in lan_relay
 
 lan_shared=(root / 'native/local_lan_shared.go').read_text()
@@ -729,3 +735,42 @@ assert 'NativeLocalLanBridge.create(nativeSession,fd.getFd(),' in lan_relay
 assert 'DrainPackets(' in lan_native and 'len>n-offset' in lan_relay
 assert 'roleWork&&sessionUsable(underlay)&&protectedSockets()' in app_routing
 assert 'lastPacketWork>=50?8:2' in app_routing
+
+# Bounded per-flow idle polling; outbound traffic immediately re-arms polling.
+assert 'MAX_EMPTY_POLL_DELAY_MS=8' in lan_relay
+assert 'now<f.nextPoll' in lan_relay and 'f.nextPoll=0;f.emptyPollDelay=0' in lan_relay
+assert 'f.nextPoll=now+f.emptyPollDelay' in lan_relay
+
+# Route validation uses the same native parser before peer creation.
+assert 'stage="route-scope-preflight"' in app_routing
+assert app_routing.index('stage="route-scope-preflight"') < app_routing.index('stage="native-registration"')
+assert "RootlessNativeBridge.validateRouteScope(" in app_routing
+
+# Profile import and audit safety contracts (source-level, not device persistence proof).
+assert profiles.index('if(pair.equals(identity(other)))') < profiles.index('new SecureTunnelProfileStore(context).save(')
+assert 'DUPLICATE_SLOT_NAME' in profiles
+assert 'Verify saved profiles' in ui_activity and 'NativePeerProfiles.audit(this,' in ui_activity
+assert 'SETUP REFUSED' in ui_activity and 'Select Enhanced Mode' in ui_activity
+
+# Shared offline validation must not silently replace the persistent snapshot.
+assert 'NativePeerProfiles.validateOffline(this,config)' in ui_activity
+assert 'NativePeerProfiles.validateOffline(this,saved)' in ui_activity
+assert ui_activity.count('button(root,"Verify saved profiles",this::showProfileAudit)')==2
+assert 'START SOURCE=' in app_routing
+assert 'if(persistentSession){' in app_routing and 'chosen=NativeLockdownSnapshot.restore(this)' in app_routing
+
+# Explicit retry must refuse before capture if OS lockdown is absent.
+startup=app_routing.split('private void run(Intent intent){',1)[1]
+assert startup.index('if(manualRetry&&!lockdownActive())') < startup.index('tun=establishCapture(')
+assert 'discardCaptured();publishMetrics("STARTING");Thread.sleep(100);' in startup
+assert 'publishMetrics("STARTING");Thread.sleep(500);underlay=initialNetwork();' in startup
+assert 'LOCKDOWN_SWITCHES_NOT_ENABLED' in ui_activity
+
+# Customer dashboard must not infer peer verification from the draft.
+assert 'int ready=active?prefs.getInt("readyPeerMask",0):0' in ui_activity
+assert 'int total=active?prefs.getInt("activePeerCount",0):0' in ui_activity
+assert 'shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));shell.addView(nav);' in ui_activity
+assert 'styleInputs(shell);setContentView(shell);wireDraftAutosave();' in ui_activity
+assert 'this::connectFromDashboard' in ui_activity and 'this::disconnectFromDashboard' in ui_activity
+assert 'NativeAppRoutingService.running()||disconnectInProgress||rootRecoveryBusy||archiveBusy||approvedLan!=null' in ui_activity
+assert 'appearance_v1' in ui_activity and 'PRIMARY_TEXT' in ui_activity
