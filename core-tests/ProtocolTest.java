@@ -14,6 +14,12 @@ public final class ProtocolTest {
             RequestFrame f=new RequestFrame(op,2,1,op==2?new byte[16]:sid,op==3||op==4?-1L:0,p);
             check(Arrays.equals(f.encode(),RequestFrame.decode(f.encode()).encode()));
         }
+        for(int mask=0;mask<4;mask++)check(CapabilityOffer.decode(CapabilityOffer.encode(mask))==mask);
+        byte[] positive=CapabilityOffer.encode(3);
+        positive[21]=1;
+        try{CapabilityOffer.decode(positive);throw new AssertionError("duplicate accepted");}catch(IllegalArgumentException expected){}
+        byte[] unknown=CapabilityOffer.encode(1);unknown[19]=2;
+        try{CapabilityOffer.decode(unknown);throw new AssertionError("unknown schema");}catch(IllegalArgumentException expected){}
         byte[] offer=CapabilityOffer.encodeDisabled();check(CapabilityOffer.isDisabledOffer(offer));
         for(int i=0;i<offer.length;i++){byte[] v=offer.clone();v[i]^=1;check(!CapabilityOffer.isDisabledOffer(v));}
     }
