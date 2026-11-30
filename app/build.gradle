@@ -20,8 +20,10 @@ android {
             }
         }
     }
+    buildFeatures { buildConfig true }
     buildTypes {
         debug {
+            buildConfigField 'boolean', 'YS_RESEARCH', (providers.gradleProperty('ysResearch').orNull == 'true').toString()
             // Side-by-side experiment; never replace the user's signed stable app.
             applicationIdSuffix '.rootlab01562triple1native160'
         }
@@ -38,6 +40,7 @@ android {
     }
 
     defaultConfig {
+        buildConfigField 'boolean', 'YS_RESEARCH', 'false'
         applicationId 'com.yooshastan.wonheeproxy'
         minSdk 26
         targetSdk 35
