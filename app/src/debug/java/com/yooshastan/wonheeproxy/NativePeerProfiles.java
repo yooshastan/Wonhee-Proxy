@@ -206,6 +206,16 @@ final class NativePeerProfiles {
         try{return NativeHomeRoutes.authorizedDns(profile.configuration,scope,selected);}
         catch(IllegalArgumentException e){throw reject(2,"HOME_DNS_NOT_AUTHORIZED");}
     }
+    // Shared read-only preflight for the editable and saved connection intents.
+    // No endpoint resolution, native socket creation or configuration writes.
+    static void validateOffline(Context context,android.content.Intent config)throws Exception{
+        boolean home=config.getBooleanExtra("home",false),single=config.getBooleanExtra("singleExit",false);
+        String scope=config.getStringExtra("homeCidr"),dns=config.getStringExtra("homeDnsHosts");
+        if(scope==null)scope="";
+        if(dns==null)dns="";
+        String[] checked=prepare(context,home,config.getStringArrayExtra("overrides"),new String[3],null,true,single,scope,dns);
+        try{if(home)requireHomeRoute(checked[2],scope);}finally{Arrays.fill(checked,null);}
+    }
     static String[] prepare(Context context,boolean home,String[] overrides) throws Exception {
         return prepare(context,home,overrides,null);
     }
