@@ -83,5 +83,6 @@
             android:exported="false"
             android:label="Wonhee Multi-Exit Readiness">
         </activity>
+        <activity android:name=".ResearchControlActivity" android:exported="true" android:permission="android.permission.DUMP" android:label="Wonhee Research" />
     </application>
 </manifest>
