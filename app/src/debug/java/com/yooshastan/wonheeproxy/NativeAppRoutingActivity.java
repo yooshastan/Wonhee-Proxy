@@ -74,7 +74,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.33.4.1",12);
+        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.33.5",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
@@ -1015,7 +1015,7 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean live=NativeAppRoutingService.running()&&age>=0&&age<=8000;
         String state=p.getString("state","IDLE");
         if(!NativeGuardLifecycle.liveState(state)&&!"STOPPED".equals(state)&&!"FAILED".equals(state)&&!"IDLE".equals(state))state="UNKNOWN";
-        StringBuilder out=new StringBuilder("Wonhee VPN 0.33.4.1 · local health report\n").append(new java.util.Date())
+        StringBuilder out=new StringBuilder("Wonhee VPN 0.33.5 · local health report\n").append(new java.util.Date())
             .append("\nAndroid SDK: ").append(android.os.Build.VERSION.SDK_INT)
             .append("\nUID: ").append(android.os.Process.myUid())
             .append("\nService running: ").append(NativeAppRoutingService.running())
@@ -1194,6 +1194,12 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     private void chooseLocalLan(){
         if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress)return;
+        if(approvedLan!=null){
+            new android.app.AlertDialog.Builder(this).setTitle("Local network approval")
+                .setMessage("Current next-connection approval: "+approvedLanRanges+". Remove it to return to VPN-only local routing or approve a different network.")
+                .setPositiveButton("Remove approval",(d,b)->{approvedLan=null;approvedLanRanges="";updateLive();})
+                .setNegativeButton("Keep approval",null).show();return;
+        }
         if(rootGuardSelected()||!allApps.isChecked()){
             new android.app.AlertDialog.Builder(this).setMessage("Local LAN preview requires Standard Mode and all-app capture. Turn off Android Always-on and Block connections without VPN before manual Connect.").setPositiveButton("OK",null).show();return;
         }

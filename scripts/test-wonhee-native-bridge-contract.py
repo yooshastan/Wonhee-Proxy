@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(202)' in gradle
+assert 'versionCode.set(203)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.4.1-mode-selection-preview')" in gradle
+assert "versionName.set('0.33.5-local-lan-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -672,3 +672,23 @@ assert 'protectionMode.setSelection(PROTECT_OFF)' in standard_draft
 assert 'updateSwitchesOff' not in standard_draft and 'Settings.Secure' not in standard_draft
 assert 'NativeEgressGuard.recover' not in standard_draft and 'startService(' not in standard_draft
 assert 'NativeLockdownSnapshot.forget' not in standard_draft and 'NativeLockdownSnapshot.save' not in standard_draft
+
+# Local LAN is a separate, explicit, bounded, session-only captured-flow path.
+lan_relay=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanRelay.java").read_text()
+lan_link=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanLink.java").read_text()
+lan_native=(root / "native/local_lan.go").read_text()
+assert 'builder.excludeRoute(' not in app_routing and '.allowBypass(' not in app_routing
+assert 'LAN_MANUAL_STANDARD_ONLY' in app_routing and 'LAN_SCOPE_REFUSED' in app_routing
+assert 'if(persistentSession||rootGuard||isAlwaysOn()||isLockdownEnabled()||!intent.getBooleanExtra("allApps",false))' in app_routing
+assert 'localLanLive(n)||!super.protect(fd)' in app_routing and 'n.bindSocket(copy.getFileDescriptor());return localLanLive(n)' in app_routing
+assert 'if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.stream().noneMatch(h->h.contains(key.remote)))' in app_routing
+assert 'continue; // never fall through to an Internet exit or Home' in app_routing
+assert 'retireLocalLan();' in app_routing and 'relay.linkChanged(n,true)' in app_routing
+assert 'native' in (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanBridge.java").read_text()
+assert 'private static final int LIMIT=16' in lan_relay and 'NativeLocalLanPolicy.admits' in lan_relay
+assert 'service.protectLocal(fd.getFd(),link.network)' in lan_relay and 'f.key.equals(NativeAppRoutingPolicy.key(b,true))' in lan_relay
+assert 'route.hasGateway()' in lan_link and 'NetworkCapabilities.NET_CAPABILITY_VALIDATED' in lan_link
+assert 'net.Dial(' not in lan_native and 'DialContext' not in lan_native
+assert 'return src==0x0afd0001&&dst==f.ip&&sp==f.lp&&dp==f.rp' in lan_native
+assert 'intent.hasExtra("localLanRanges")' in lockdown
+assert 'approvedLan=null;approvedLanRanges="";notice.setText("Starting…")' in ui_activity

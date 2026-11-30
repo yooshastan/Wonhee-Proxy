@@ -24,8 +24,9 @@ final class NativeLocalLanRelay implements AutoCloseable {
     private long sent,received,denied,failed;
     private static final class Flow{
         final NativeAppRoutingPolicy.Key key;final int uid;
+        final int initialSequence;
         long at,handle;Closeable socket;boolean retired;
-        Flow(NativeAppRoutingPolicy.Key k,int u,long now){key=k;uid=u;at=now;}
+        Flow(NativeAppRoutingPolicy.Key k,int u,long now,int seq){key=k;uid=u;at=now;initialSequence=seq;}
     }
     NativeLocalLanRelay(NativeAppRoutingService service,NativeLocalLanLink link,NativeLocalLanPolicy.Scope scope,NativeAppRoutingPolicy policy,BooleanSupplier live){
         this.service=service;this.link=link;this.scope=scope;this.policy=policy;this.live=live;
@@ -40,6 +41,11 @@ final class NativeLocalLanRelay implements AutoCloseable {
     synchronized boolean submit(byte[] packet,NativeAppRoutingPolicy.Key key,int uid,NativeAppRoutingPolicy.App app,long now){
         if(!allowed(key,app)||uid<10000){denied++;return false;}
         Flow f=flows.get(key);
+        int seq=key.proto==6?NativeAppRoutingPolicy.ip(packet,24):0;
+        if(f!=null&&key.proto==6&&NativeAppRoutingPolicy.syn(packet)&&seq!=f.initialSequence){
+            if(f.uid!=uid){denied++;return false;}
+            flows.remove(key);retire(f);f=null;
+        }
         if(f!=null){
             if(f.uid!=uid||f.retired){denied++;return false;}
             f.at=now;
@@ -48,7 +54,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
             failed++;return false;
         }
         if(flows.size()>=LIMIT||(key.proto==6&&!NativeAppRoutingPolicy.syn(packet))){denied++;return false;}
-        f=new Flow(key,uid,now);flows.put(key,f);
+        f=new Flow(key,uid,now,seq);flows.put(key,f);
         final Flow pending=f;
         try{workers.execute(()->open(pending,packet,app));return true;}
         catch(RejectedExecutionException e){flows.remove(key);failed++;return false;}
