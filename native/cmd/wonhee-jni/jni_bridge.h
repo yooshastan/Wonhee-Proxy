@@ -11,6 +11,7 @@ int WNCloseSession(uint64_t handle);
 int WNValidatePeerProfile(char *config);
 int64_t WNCreateProbeSession(char *name,char *config,char *local,char *target,char *stream,int port);
 int WNPollProbePacket(uint64_t handle,char *data,int capacity);
+int WNValidateRouteScope(char *name,char *config,char *local,char *home);
 int64_t WNCreateRouteSession(char *name,char *config,char *local,char *home);
 int WNPollRoutePacket(uint64_t handle,char *data,int capacity);
 int WNRegisterProbePorts(uint64_t handle,int a,int b,int c,int d,int udp);
