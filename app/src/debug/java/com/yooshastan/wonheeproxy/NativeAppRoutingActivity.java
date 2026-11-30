@@ -35,7 +35,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private int BG=0xfffbf7ff, INK=0xff30233e, ACCENT=0xff68449b, SURFACE=0xffefe6fa, PINK=0xfff9e0ed, MUTED=0xff62546e, CARD=0xffffffff;
     private int PRIMARY_TEXT=0xffffffff;
     private boolean darkAppearance;
-    private TextView connectionMode, tunnelOverview;
+    private TextView connectionMode, tunnelOverview, tunnelImportStatus;
     private void applyAppearance(){
         int appearance=draft.getInt("appearance_v1",0);
         boolean dark=appearance==2||(appearance==0&&(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES);
@@ -153,6 +153,7 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"2 · Import your encrypted WireGuard profiles",18);
         label(root,"Importing a profile saves it. Only the connection type you choose determines which tunnels are enabled. You can keep unused profiles for later.",14);
         profiles=label(root,"",14);
+        tunnelImportStatus=label(root,"",14);
         button(root,"Verify saved profiles",this::showProfileAudit);
         for(int i=0;i<3;i++){
             final int slot=i;
@@ -1457,18 +1458,20 @@ public final class NativeAppRoutingActivity extends Activity {
             },"WonheeHostsImport").start();return;
         }
         if(request>=IMPORT&&request<IMPORT+3&&data!=null&&data.getData()!=null){
+            // Document picker may recreate the Activity. Always restore the import destination.
+            showPage(1);
             try(InputStream in=getContentResolver().openInputStream(data.getData())){
                 NativePeerProfiles.save(this,request-IMPORT,in);
                 if(request==IMPORT+2){
                     // Imported credentials are saved, not activated; leave
                     // chosen topology intact and require Home confirmation.
                     if(!draft.edit().putBoolean(HOME_RECONFIRM,true).remove(CONFIRMED_HOME).remove(HOME_DNS).commit())throw new java.io.IOException("Home confirmation state not saved");
-                    refresh();notice.setText("Home profile saved. Confirm destinations to finish setup.");pickHomeRoute();
+                    refresh();notice.setText("Home profile saved. Confirm destinations to finish setup.");tunnelImportStatus.setText("Home profile saved. Confirm destinations to finish setup.");pickHomeRoute();
                 }else{
-                    refresh();notice.setText(NativePeerProfiles.SLOTS[request-IMPORT]+" profile saved. Connection type unchanged.");
+                    refresh();String receipt=NativePeerProfiles.SLOTS[request-IMPORT]+" profile saved. Connection type unchanged.";notice.setText(receipt);tunnelImportStatus.setText(receipt);
                 }
-            }catch(NativePeerProfiles.Rejected e){android.util.Log.i("WonheeAppRouting","IMPORT REFUSED — "+(e.code.matches("[A-Za-z0-9_/-]{1,160}")?e.code:"PROFILE_VALIDATION_REFUSED"));notice.setText("Import refused: "+e.code);showPage(0);}
-            catch(Exception|LinkageError e){notice.setText("Import refused");showPage(0);}
+            }catch(NativePeerProfiles.Rejected e){android.util.Log.i("WonheeAppRouting","IMPORT REFUSED — "+(e.code.matches("[A-Za-z0-9_/-]{1,160}")?e.code:"PROFILE_VALIDATION_REFUSED"));notice.setText("Import refused: "+e.code);tunnelImportStatus.setText("Import refused: "+e.code);}
+            catch(Exception|LinkageError e){notice.setText("Import refused");tunnelImportStatus.setText("Import refused. Review the selected profile.");}
         }
     }
 }
