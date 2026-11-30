@@ -465,7 +465,7 @@ assert "NativeUnderlayPolicy.healthLabel" in app_routing
 assert "proof.publish(began)" in egress and "proof.fresh(android.os.SystemClock.elapsedRealtime())" in egress
 assert "EGRESS_CHANGED_DURING_AUDIT" in egress_runtime and "ownedView(listing(p,f),chain,tag)" in egress_runtime
 assert "NativeGuardProof.waitExpired(guardWaitStarted,awake)" in app_routing
-assert "if(egressGuard!=null&&!egressGuard.proofFresh())return;" in app_routing
+assert "if(egressGuard!=null&&!egressGuard.proofFresh())return false;" in app_routing
 assert "root-egress-proof-timeout" in app_routing
 
 assert "repairAfwallDisplacement(plan)" in egress and "MAX_ANCHOR_REPAIRS=2" in egress
@@ -486,7 +486,7 @@ assert "isAlwaysOn()&&isLockdownEnabled()" in app_routing
 assert "NativeLockdownSnapshot.restore(this)" in app_routing
 assert "NativeGuardLifecycle.keepSticky(started.get(),persistentSession,stopping,explicitStop,revoked)?START_STICKY:START_NOT_STICKY" in app_routing
 assert "NativeEgressGuard.reconcileUnderLockdown(this)" in app_routing
-assert "if(persistentSession&&!lockdownActive())return;" in app_routing
+assert "if(persistentSession&&!lockdownActive())return false;" in app_routing
 assert "NativeLockdownSnapshot.save(this,config)" in ui_activity
 assert "profileFingerprint" in lockdown and "MessageDigest.isEqual" in lockdown
 assert "strict(intent)" in lockdown and "getSharedPreferences" in lockdown
@@ -599,7 +599,7 @@ assert 'relay.invalidateWeb()' in app_routing and 'webEpoch==epoch' not in prote
 assert 'schemaMatches(schema,mode(intent))' in lockdown
 assert 'if(standardPersistent&&NativeEgressGuard.pending(this))throw' in app_routing
 assert 'if(persistentSession&&!standardPersistent&&NativeEgressGuard.pending(this))' in app_routing
-assert 'if(standardPersistent&&!standardLockdownProof())return;' in app_routing
+assert 'if(standardPersistent&&!standardLockdownProof())return false;' in app_routing
 assert 'saveGuidedPersistentProtection(false);return;' in ui_activity
 assert 'standardMonitorAllowed(' in app_routing
 
