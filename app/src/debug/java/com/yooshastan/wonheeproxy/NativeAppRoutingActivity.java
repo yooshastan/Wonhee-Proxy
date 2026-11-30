@@ -74,7 +74,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.34.2",12);
+        label(header,"WONHEE VPN  ·  MULTI-TUNNEL  ·  PREVIEW 0.34.3",12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));shell.addView(nav);
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
@@ -135,7 +135,7 @@ public final class NativeAppRoutingActivity extends Activity {
             button(tunnelCard,"Import or replace profile",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot));
             EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;LinearLayout endpointOptions=fold(tunnelCard,"Advanced endpoint override");endpointOptions.addView(ip);
         }
-        button(root,"Verify saved profiles",()->{String audit=NativePeerProfiles.audit(this);android.util.Log.i("WonheeProfileAudit",audit);new android.app.AlertDialog.Builder(this).setTitle("Saved profile integrity").setMessage(audit).setPositiveButton("OK",null).show();});
+        button(root,"Verify saved profiles",()->{String audit=NativePeerProfiles.audit(this,draft.getBoolean(HOME_RECONFIRM,false)?"":draft.getString(CONFIRMED_HOME,""));android.util.Log.i("WonheeProfileAudit",audit);new android.app.AlertDialog.Builder(this).setTitle("Saved profile integrity").setMessage(audit).setPositiveButton("OK",null).show();});
         // Keep legacy preference/intent representation, but do not expose
         // conflicting independent checkboxes to customers.
         singleExit=new CheckBox(this);singleExit.setChecked(draft.getBoolean("singleExit",!draft.contains("home")));singleExit.setVisibility(View.GONE);root.addView(singleExit);
@@ -1029,7 +1029,7 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean live=NativeAppRoutingService.running()&&age>=0&&age<=8000;
         String state=p.getString("state","IDLE");
         if(!NativeGuardLifecycle.liveState(state)&&!"STOPPED".equals(state)&&!"FAILED".equals(state)&&!"IDLE".equals(state))state="UNKNOWN";
-        StringBuilder out=new StringBuilder("Wonhee VPN 0.34.2 · local health report\n").append(new java.util.Date())
+        StringBuilder out=new StringBuilder("Wonhee VPN 0.34.3 · local health report\n").append(new java.util.Date())
             .append("\nAndroid SDK: ").append(android.os.Build.VERSION.SDK_INT)
             .append("\nUID: ").append(android.os.Process.myUid())
             .append("\nService running: ").append(NativeAppRoutingService.running())
