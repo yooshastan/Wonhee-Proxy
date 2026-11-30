@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(211)' in gradle
+assert 'versionCode.set(212)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.34.3-profile-integrity-preview')" in gradle
+assert "versionName.set('0.34.4-startup-consistency-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -751,3 +751,10 @@ assert profiles.index('if(pair.equals(identity(other)))') < profiles.index('new 
 assert 'DUPLICATE_SLOT_NAME' in profiles
 assert 'Verify saved profiles' in ui_activity and 'NativePeerProfiles.audit(this,' in ui_activity
 assert 'SETUP REFUSED' in ui_activity and 'Select Enhanced Mode' in ui_activity
+
+# Shared offline validation must not silently replace the persistent snapshot.
+assert 'NativePeerProfiles.validateOffline(this,config)' in ui_activity
+assert 'NativePeerProfiles.validateOffline(this,saved)' in ui_activity
+assert ui_activity.count('button(root,"Verify saved profiles",this::showProfileAudit)')==2
+assert 'START SOURCE=' in app_routing
+assert 'if(persistentSession){' in app_routing and 'chosen=NativeLockdownSnapshot.restore(this)' in app_routing
