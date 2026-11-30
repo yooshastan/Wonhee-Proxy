@@ -54,3 +54,46 @@ func (s *Session) duplicateRoleDescriptors() (*roleDescriptorPair,bool) {
     if s.closed || !s.started || !s.configured || !s.protected || s.configurationFailed || s.bind==nil {return nil,false}
     return s.bind.duplicateRoleDescriptors()
 }
+
+// roleDescriptorBatch is an internal all-or-nothing diagnostic capture. The
+// slot mask uses A4,A6,B4,B6,Home4,Home6; an absent session leaves both bits off.
+// This staging API does not enable any IPC or change the dual-family invariant.
+type roleDescriptorBatch struct {
+    pairs [3]*roleDescriptorPair
+    mask uint8
+}
+func (b *roleDescriptorBatch) close() {
+    for i,p:=range b.pairs {if p!=nil {p.close();b.pairs[i]=nil}}
+    b.mask=0
+}
+func collectRoleDescriptors(sessions [3]*Session) (*roleDescriptorBatch,bool) {
+    batch:=&roleDescriptorBatch{}
+    cookies:=map[uint64]bool{}
+    for i,s:=range sessions {
+        if s==nil {continue}
+        for j:=0;j<i;j++ {if sessions[j]==s {batch.close();return nil,false}}
+        p,ok:=s.duplicateRoleDescriptors()
+        if !ok {batch.close();return nil,false}
+        batch.pairs[i]=p
+        for j,fd:=range p.fds {
+            family:=unix.AF_INET;if j==1 {family=unix.AF_INET6}
+            cookie,ok:=readRoleCookie(fd,family)
+            if !ok||cookies[cookie] {batch.close();return nil,false}
+            cookies[cookie]=true
+        }
+        batch.mask|=3<<uint(2*i)
+    }
+    if batch.mask==0 {return nil,false}
+    // Recheck live original bind snapshots. A successful check is only a
+    // point-in-time claim; the transport must invalidate on later migration.
+    for i,p:=range batch.pairs {
+        if p==nil {continue}
+        live,ok:=sessions[i].sessionRoleSnapshot()
+        a,aok:=readRoleCookie(p.fds[0],unix.AF_INET)
+        b,bok:=readRoleCookie(p.fds[1],unix.AF_INET6)
+        if !ok||!aok||!bok||live.generation!=p.generation||live.v4!=a||live.v6!=b {
+            batch.close();return nil,false
+        }
+    }
+    return batch,true
+}
