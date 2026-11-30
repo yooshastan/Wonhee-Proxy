@@ -1,0 +1,13 @@
+# Batch I consolidated 0.33.5 target
+Baseline: 0.33.4.1 user-reported same-Pixel Standard success (Moka, both exit browser checks, Wi-Fi retained); prior Samsung baseline. No independent leak capture or persistent Standard proof inferred. PR #102 comment 7265152783. Enhanced validation remains experimental.
+
+## Consolidated scope
+Standard-first, optional direct local LAN distinct from remote Home; profile display names; startup/shutdown/recovery acceptance; UI status clarity and compatibility. No extra diagnostic APK. Preserve package, signer, encrypted profile bytes, settings, routing and A–I sequence. IPv6 and unproven Enhanced validation remain independent gates; no claim of completed dual-stack support.
+
+## Implemented in this commit
+Local-only editable display labels on tunnel cards, bound to the exact profile identity. No endpoint/filename inference, no change to encrypted profile or snapshots, no inclusion in routing/settings/profile archive exports or health logs. If profile changes the old label is not shown. Names are user-entered, not automatic location claims. Labels use private app preferences and are not part of the encrypted profile store.
+
+Local LAN admission policy and tests, not runtime forwarding. Default remains blocked. Require an explicitly approved current Wi-Fi session/network and generation, canonical private CIDRs wholly contained in observed connected routes, no remote Home overlap, known app and explicit app/category/protocol blocks honored. Deny network/broadcast, public and multicast, arbitrary direct DNS/853, discovery ports and IPv6. Manual Standard first; persistent and Enhanced denied until independently proven. No route exclusions or allowBypass. Runtime still must establish trusted current link evidence, bind/protect sockets before send, enforce exact destination/port and ownership, retire on physical change/stop/hold, verify return packet tuple and no direct fallback. Captured TCP requires bounded userspace stack (existing in-memory DNS stack is precedent, not a general relay); UDP requires bounded connected sockets and reply framing. No relay in this commit. Do not expose a nonfunctional LAN toggle.
+
+## Acceptance before next functional APK
+Prove current-link identity and invalidation, bidirectional TCP and UDP with approved unicast, unauthorized app/subnet and overlap denial, public IP identities, Home/Moka and DNS, Wi-Fi retained, five stop cycles, restoration and settings on Pixel and Samsung. Prove Android lockdown separately or explicitly keep LAN unavailable with lockdown; no silent downgrade. Enhanced requires exact owned rules and genuine validation; keep separate gates. Current CI builds still use 0.33.4.1; no version bump until real transport integrated and passing CI.

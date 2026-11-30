@@ -28,3 +28,6 @@ Retain original sequence and existing regression gates. Home profile import acce
 
 ## Guided connection setup correction (H/I)
 Separate profile import, explicit topology selection, Home confirmation and connection. One mutually exclusive topology selector with readiness checks and actionable refusal messages, including direct visibility of runtime failure reasons. Preserve legacy draft values and require explicit correction of incompatible combinations. No silent fallback, protection downgrade or auto-activation. Shared Standard/Enhanced UI; physical Samsung and Pixel acceptance required.
+
+## Standard-first local network and consolidated polish (I)
+See [consolidated 0.33.5 target](PRODUCT_BATCH_I_0335_CONSOLIDATED.md). Optional direct LAN is separate from remote Home; retain original security and product gates. Local display labels and admission groundwork are not evidence of completed LAN forwarding. No diagnostic-only APK.

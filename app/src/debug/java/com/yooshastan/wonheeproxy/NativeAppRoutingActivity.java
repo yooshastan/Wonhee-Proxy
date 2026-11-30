@@ -49,6 +49,8 @@ public final class NativeAppRoutingActivity extends Activity {
     private TextView homeHealth,maintenanceStatus,webTestStatus;
     private Button webTestButton;
     private final TextView[] profileReceipts=new TextView[3];
+    private final String[] profileIdentities=new String[3],profileLabels=new String[3];
+    private final Button[] profileRename=new Button[3];
     private volatile boolean archiveBusy;
     private String maintenanceReceipt="No update preparation performed";
     private TextView guidedStatusHome,guidedStatus;
@@ -125,6 +127,7 @@ public final class NativeAppRoutingActivity extends Activity {
             LinearLayout tunnelCard=panel(root,CARD);
             label(tunnelCard,NativePeerProfiles.SLOTS[i],18);
             profileReceipts[i]=label(tunnelCard,"Checking encrypted profile…",14);
+            profileRename[i]=button(tunnelCard,"Name saved profile",()->renameProfile(slot));
             button(tunnelCard,"Import or replace profile",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot));
             EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;LinearLayout endpointOptions=fold(tunnelCard,"Advanced endpoint override");endpointOptions.addView(ip);
         }
@@ -482,7 +485,9 @@ public final class NativeAppRoutingActivity extends Activity {
                 boolean held=heldRole==i&&holdSeconds>0;
                 receipt+="\nCurrent session · "+(i>=activeCount?"Not enabled":held?"Held / blocked":(readyMask&(1<<i))!=0?"Peer authenticated":"Peer unavailable / blocked");
             }
+            if(profilePresent[i]&&profileLabels[i]!=null&&!profileLabels[i].isEmpty())receipt=profileLabels[i]+"\n"+receipt;
             profileReceipts[i].setText(receipt);
+            if(profileRename[i]!=null){profileRename[i].setEnabled(profileInventoryReady&&profilePresent[i]&&!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);profileRename[i].setText(profileLabels[i]==null||profileLabels[i].isEmpty()?"Name saved profile":"Rename saved profile");}
         }
         if(!busy)startButton.setText(problem.isEmpty()?"Connect":"Continue setup");
         if(topologyButton!=null){topologyButton.setText("Connection type · "+topologyName());topologyButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy);}
@@ -1245,14 +1250,44 @@ public final class NativeAppRoutingActivity extends Activity {
         return e instanceof IllegalArgumentException?"Check Home CIDR, routing and DNS selections.":e.getClass().getSimpleName();
     }
     private void launch(){if(rootRecoveryBusy||disconnectInProgress)return;try{Intent config=makeIntent();if(!NativeRecoveryMonitor.resumeAfterExplicitConnect(this))throw new IllegalStateException("Recovery resume not saved");startForegroundService(config);notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
+    private void renameProfile(int slot){
+        if(slot<0||slot>=3||!profileInventoryReady||!profilePresent[slot]||NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress)return;
+        final String identity=profileIdentities[slot];
+        if(identity==null)return;
+        EditText name=new EditText(this);name.setSingleLine(true);name.setSaveEnabled(false);
+        name.setHint("Example: Netherlands");name.setText(profileLabels[slot]);
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(NativeTunnelLabels.MAX)});
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Name "+NativePeerProfiles.SLOTS[slot])
+            .setMessage("Optional local display name. Do not enter keys or endpoints. This does not change the WireGuard profile, routing, or backup. Leave empty to remove the name.")
+            .setView(name).setPositiveButton("Save",null).setNegativeButton("Cancel",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress)throw new IllegalStateException();
+                SecureTunnelProfileStore.Profile current=NativePeerProfiles.load(this)[slot];
+                if(current==null||!identity.equals(NativeTunnelLabels.identity(current.configuration)))throw new IllegalStateException();
+                String value=NativeTunnelLabels.normalize(name.getText().toString());
+                android.content.SharedPreferences.Editor e=draft.edit();
+                if(value.isEmpty())e.remove("displayIdentity:"+slot).remove("displayLabel:"+slot);
+                else e.putString("displayIdentity:"+slot,identity).putString("displayLabel:"+slot,value);
+                if(!e.commit())throw new IllegalStateException();
+                profileLabels[slot]=value;updateLive();dialog.dismiss();
+            }catch(IllegalArgumentException e){name.setError("Use a short printable name, without control or formatting characters.");}
+            catch(Exception e){name.setError("Profile changed or maintenance is active. Close and review the saved profile.");}
+        }));
+        dialog.show();if(dialog.getWindow()!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+    }
     private void refresh(){
         try{
             SecureTunnelProfileStore.Profile[] p=NativePeerProfiles.load(this);StringBuilder s=new StringBuilder();
-            for(int i=0;i<3;i++)profilePresent[i]=p[i]!=null;
+            for(int i=0;i<3;i++){
+                profilePresent[i]=p[i]!=null;
+                profileIdentities[i]=p[i]==null?null:NativeTunnelLabels.identity(p[i].configuration);
+                profileLabels[i]=NativeTunnelLabels.boundLabel(profileIdentities[i],draft.getString("displayIdentity:"+i,""),draft.getString("displayLabel:"+i,""));
+            }
             profileInventoryReady=true;
             for(int i=0;i<3;i++){String receipt=p[i]==null?"Not configured":"Encrypted profile saved";s.append(NativePeerProfiles.SLOTS[i]).append(": ").append(receipt).append('\n');profileReceipts[i].setText(receipt);}
             profiles.setText(s.toString());
-        }catch(Exception e){profileInventoryReady=false;Arrays.fill(profilePresent,false);profiles.setText("Encrypted profile store unavailable");for(TextView receipt:profileReceipts)receipt.setText("Profile status unavailable");}
+        }catch(Exception e){profileInventoryReady=false;Arrays.fill(profilePresent,false);Arrays.fill(profileIdentities,null);Arrays.fill(profileLabels,null);profiles.setText("Encrypted profile store unavailable");for(TextView receipt:profileReceipts)receipt.setText("Profile status unavailable");}
         final long generation=++hostsGeneration;
         new Thread(()->{
             String result;try{RootBlocklistStore.Snapshot snapshot=RootBlocklistStore.current(getFilesDir());result=snapshot==null?"No imported hosts list":snapshot.summary();}
