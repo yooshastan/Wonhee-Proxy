@@ -48,11 +48,23 @@ try:
         m = re.search(r"peak/cap (\d+)/(\d+)", lan)
         if m:
             report["metrics"]["lan_peak"], report["metrics"]["lan_cap"] = map(int, m.groups())
+        record("lan_metrics", "PASS" if "lan_cap" in report["metrics"] else "SKIP",
+               reason="LAN counters present" if "lan_cap" in report["metrics"] else "no fresh LAN counters; approval may be inactive")
         for role in ("Exit A", "Exit B"):
             dns = latest("role=" + role + " queries=")
             record("dns_" + role.replace(" ", "_"), "PASS" if "DNS health=Verified" in dns else "SKIP")
     else:
         record("current_peer_evidence", "SKIP")
+        record("lan_metrics", "SKIP", reason="no active process evidence")
+    # Read-only process memory snapshot, not a battery benchmark.
+    try:
+        mem = adb("shell", "dumpsys", "meminfo", PKG)
+        m = re.search(r"TOTAL PSS:\s*(\d+)", mem)
+        if m:
+            report["metrics"]["pss_kib"] = int(m.group(1))
+        record("memory_snapshot", "PASS" if m else "SKIP")
+    except (subprocess.SubprocessError, OSError):
+        record("memory_snapshot", "SKIP", reason="memory evidence unavailable")
     for name in ("startup_shutdown", "configuration_preservation", "independent_leak_check", "navidrome_playback", "network_transition"):
         record(name, "SKIP", reason="requires independent or controlled device test")
 except (subprocess.SubprocessError, OSError, ValueError):
