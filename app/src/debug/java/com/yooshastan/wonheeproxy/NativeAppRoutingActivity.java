@@ -135,6 +135,7 @@ public final class NativeAppRoutingActivity extends Activity {
             button(tunnelCard,"Import or replace profile",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot));
             EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;LinearLayout endpointOptions=fold(tunnelCard,"Advanced endpoint override");endpointOptions.addView(ip);
         }
+        button(root,"Verify saved profiles",()->{String audit=NativePeerProfiles.audit(this);android.util.Log.i("WonheeProfileAudit",audit);new android.app.AlertDialog.Builder(this).setTitle("Saved profile integrity").setMessage(audit).setPositiveButton("OK",null).show();});
         // Keep legacy preference/intent representation, but do not expose
         // conflicting independent checkboxes to customers.
         singleExit=new CheckBox(this);singleExit.setChecked(draft.getBoolean("singleExit",!draft.contains("home")));singleExit.setVisibility(View.GONE);root.addView(singleExit);
@@ -162,6 +163,7 @@ public final class NativeAppRoutingActivity extends Activity {
         guidedStatus=label(root,"Set up Android lockdown and recovery for your chosen protection mode.",14);
         guidedProtectionButton=button(root,"Set up persistent protection",this::guidePersistentProtection);
         everydayButton=button(root,"Use Standard Mode (no root guard)",this::chooseEverydayVpn);
+        button(root,"Select Enhanced Mode (requires root)",this::chooseEnhancedVpn);
         prepareUpdateProtection=button(root,"Prepare for update",this::prepareForUpdate);
         button(root,"Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
         button(root,"Retry persistent connection",this::retryPersistentConnection);
@@ -939,6 +941,18 @@ public final class NativeAppRoutingActivity extends Activity {
         return !NativeAppRoutingService.running()&&!rootRecoveryBusy&&!disconnectInProgress
             &&!archiveBusy&&!NativeEgressGuard.pending(this);
     }
+    private void chooseEnhancedVpn(){
+        if(!canStageStandard()){
+            new android.app.AlertDialog.Builder(this).setMessage("Stop Wonhee and resolve any retained firewall journal before changing mode.").setPositiveButton("OK",null).show();return;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Enhanced protection for next connection")
+            .setItems(new String[]{"DNS / IPv6 guard","DNS / IPv6 + Wi-Fi recovery","Strict IP (advanced)"},(d,index)->{
+                if(!canStageStandard()||!NativeRecoveryMonitor.pauseForDisconnect(this)){notice.setText("Mode selection refused");return;}
+                protectionMode.setSelection(index+PROTECT_DNS);
+                save();updateLive();
+                notice.setText("Enhanced selected for next Connect. Requires root and compatible routing; saved persistent configuration unchanged.");
+            }).setNegativeButton("Cancel",null).show();
+    }
     private void chooseEverydayVpn(){
         if(!canStageStandard()){
             String reason=NativeEgressGuard.pending(this)?"A retained firewall journal must be resolved with Finish disconnect.":"Stop the current connection and finish any maintenance first.";
@@ -1173,6 +1187,8 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     private void showSetupFailure(Exception e){
         String reason=preflightReason(e);
+        String diagnostic=e instanceof NativePeerProfiles.Rejected?((NativePeerProfiles.Rejected)e).code:"SETUP_VALIDATION_REFUSED";
+        android.util.Log.i("WonheeAppRouting","SETUP REFUSED — "+(diagnostic.matches("[A-Za-z0-9_/-]{1,160}")?diagnostic:"SETUP_VALIDATION_REFUSED"));
         notice.setText("Connection refused · "+reason);
         android.app.AlertDialog.Builder dialog=new android.app.AlertDialog.Builder(this).setTitle("Connection needs attention").setMessage(reason);
         if(e instanceof NativePeerProfiles.Rejected&&((NativePeerProfiles.Rejected)e).code.equals("PRIVATE_DNS_NOT_OFF"))
@@ -1391,7 +1407,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 }else{
                     refresh();notice.setText(NativePeerProfiles.SLOTS[request-IMPORT]+" profile saved. Connection type unchanged.");
                 }
-            }catch(NativePeerProfiles.Rejected e){notice.setText("Import refused: "+e.code);showPage(0);}
+            }catch(NativePeerProfiles.Rejected e){android.util.Log.i("WonheeAppRouting","IMPORT REFUSED — "+(e.code.matches("[A-Za-z0-9_/-]{1,160}")?e.code:"PROFILE_VALIDATION_REFUSED"));notice.setText("Import refused: "+e.code);showPage(0);}
             catch(Exception|LinkageError e){notice.setText("Import refused");showPage(0);}
         }
     }
