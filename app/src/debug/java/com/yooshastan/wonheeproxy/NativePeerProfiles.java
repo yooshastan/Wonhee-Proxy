@@ -54,21 +54,23 @@ final class NativePeerProfiles {
     }
     static byte[] archivePayload(Context context)throws Exception{
         SecureTunnelProfileStore.Profile[] slots=load(context);
-        if(slots[0]==null||slots[1]==null)throw new IllegalArgumentException();
+        int schema=NativeProfileArchive.payloadSchema(slots[0]!=null,slots[1]!=null,slots[2]!=null);
         org.json.JSONArray profiles=new org.json.JSONArray();
         for(int i=0;i<slots.length;i++)if(slots[i]!=null){
             profiles.put(new org.json.JSONObject().put("slot",IDS[i]).put("configuration",slots[i].configuration));
         }
-        byte[] payload=new org.json.JSONObject().put("schema",1).put("profiles",profiles).toString().getBytes(StandardCharsets.UTF_8);
+        byte[] payload=new org.json.JSONObject().put("schema",schema).put("profiles",profiles).toString().getBytes(StandardCharsets.UTF_8);
         if(payload.length>NativeProfileArchive.MAX_CLEAR){Arrays.fill(payload,(byte)0);throw new IllegalArgumentException();}
         return payload;
     }
     static void restoreArchive(Context context,byte[] payload,java.util.function.BooleanSupplier allowed)throws Exception{
         if(payload==null||payload.length>NativeProfileArchive.MAX_CLEAR||!allowed.getAsBoolean())throw new IllegalArgumentException();
         org.json.JSONObject doc=new org.json.JSONObject(new String(payload,StandardCharsets.UTF_8));
-        if(doc.length()!=2||!(doc.get("schema") instanceof Integer)||doc.getInt("schema")!=1)throw new IllegalArgumentException();
+        if(doc.length()!=2||!(doc.get("schema") instanceof Integer) )throw new IllegalArgumentException();
+        int schema=doc.getInt("schema");
+        if(schema!=1&&schema!=2)throw new IllegalArgumentException();
         org.json.JSONArray items=doc.getJSONArray("profiles");
-        if(items.length()<2||items.length()>3)throw new IllegalArgumentException();
+        if(items.length()<1||items.length()>3)throw new IllegalArgumentException();
         SecureTunnelProfileStore.Profile[] slots=new SecureTunnelProfileStore.Profile[3];
         Set<String> pairs=new HashSet<>();
         for(int i=0;i<items.length();i++){
@@ -83,7 +85,7 @@ final class NativePeerProfiles {
             if(!pairs.add(pair))throw new IllegalArgumentException();
             slots[slot]=new SecureTunnelProfileStore.Profile(SLOTS[slot],config.toWgQuickString());
         }
-        if(slots[0]==null||slots[1]==null||!allowed.getAsBoolean())throw new IllegalArgumentException();
+        if(!NativeProfileArchive.validPayloadSchema(schema,slots[0]!=null,slots[1]!=null,slots[2]!=null)||!allowed.getAsBoolean())throw new IllegalArgumentException();
         // All profile parsing and identity validation precede the single encrypted store write.
         new SecureTunnelProfileStore(context).replaceNamedProfiles(Arrays.asList(SLOTS),Arrays.asList(slots));
     }
@@ -144,6 +146,14 @@ final class NativePeerProfiles {
         if(profile==null)throw reject(2,"PROFILE_MISSING");
         requireHomeRoute(profile.configuration,cidr);
     }
+    static java.util.Set<Integer> requireSavedHomeDns(Context context,String scope,String selected)throws Exception{
+        if(selected==null||selected.isEmpty())return java.util.Collections.emptySet();
+        SecureTunnelProfileStore.Profile profile;
+        try{profile=load(context)[2];}catch(Exception e){throw new Rejected("ENCRYPTED_STORE_UNAVAILABLE");}
+        if(profile==null)throw reject(2,"PROFILE_MISSING");
+        try{return NativeHomeRoutes.authorizedDns(profile.configuration,scope,selected);}
+        catch(IllegalArgumentException e){throw reject(2,"HOME_DNS_NOT_AUTHORIZED");}
+    }
     static String[] prepare(Context context,boolean home,String[] overrides) throws Exception {
         return prepare(context,home,overrides,null);
     }
@@ -151,10 +161,17 @@ final class NativePeerProfiles {
         return prepare(context,home,overrides,localAddresses,null,true);
     }
     static String[] prepare(Context context,boolean home,String[] overrides,String[] localAddresses,NativeEndpointBootstrap resolver,boolean offline) throws Exception {
+        return prepare(context,home,overrides,localAddresses,resolver,offline,false);
+    }
+    static String[] prepare(Context context,boolean home,String[] overrides,String[] localAddresses,NativeEndpointBootstrap resolver,boolean offline,boolean single) throws Exception {
+        return prepare(context,home,overrides,localAddresses,resolver,offline,single,"","");
+    }
+    static String[] prepare(Context context,boolean home,String[] overrides,String[] localAddresses,NativeEndpointBootstrap resolver,boolean offline,boolean single,String homeScope,String homeDns) throws Exception {
         SecureTunnelProfileStore.Profile[] slots;
         try { slots=load(context); }
         catch(Exception failure) { throw new Rejected("ENCRYPTED_STORE_UNAVAILABLE"); }
-        int count=home?3:2;
+        if(!home&&!homeDns.isEmpty())throw new Rejected("HOME_DNS_NOT_AUTHORIZED");
+        int count=NativeRoutingSafety.peerCount(single,home,false);
         String[] configs=new String[count];
         java.util.Map<String,Integer> pairs=new java.util.HashMap<>();
         for(int i=0;i<count;i++) {
@@ -177,6 +194,10 @@ final class NativePeerProfiles {
                 }
                 if(address==null) throw reject(i,"IPV4_ADDRESS_MISSING");
                 localAddresses[i]=address;
+            }
+            if(i==2&&!homeDns.isEmpty()){
+                try{NativeHomeRoutes.authorizedDns(c.toWgQuickString(),homeScope,homeDns);}
+                catch(IllegalArgumentException e){throw reject(i,"HOME_DNS_NOT_AUTHORIZED");}
             }
             String canonical=checkedCanonical(c,i,true);
             String override=overrides!=null&&i<overrides.length?overrides[i]:null;

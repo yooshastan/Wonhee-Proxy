@@ -34,7 +34,27 @@ public final class NativeRoutingSafetyTest {
         check(!NativeRoutingSafety.peerTrafficAllowed(2,2,partial));
         check(!NativeRoutingSafety.internetReady(3,new long[]{-1,0,0}));
         check(!NativeRoutingSafety.peerTrafficAllowed(2,3,new long[]{0,-1,0}));
-        check(!NativeRoutingSafety.internetReady(1,new long[]{0,0,0}));
+        check(NativeRoutingSafety.internetReady(1,new long[]{0,0,0}));
+        check(NativeRoutingSafety.internetReady(1,new long[]{0}));
+        check(!NativeRoutingSafety.internetReady(1,new long[]{-1,0,0}));
+        check(!NativeRoutingSafety.verifiedRole(1,1,new long[]{0,0,0}));
+        check(!NativeRoutingSafety.peerTrafficAllowed(2,1,new long[]{0,0,0}));
+        check(NativeRoutingSafety.peerCount(true,false,false)==1);
+        check(NativeRoutingSafety.peerCount(false,false,true)==2);
+        check(NativeRoutingSafety.peerCount(false,true,true)==3);
+        for(int i=1;i<=3;i++)try{
+            NativeRoutingSafety.peerCount(true,(i&1)!=0,(i&2)!=0);throw new AssertionError("invalid single scope");
+        }catch(IllegalArgumentException expected){}
+        for(int mask=0;mask<8;mask++){
+            boolean a=(mask&1)!=0,b=(mask&2)!=0,h=(mask&4)!=0;
+            check(NativeRoutingSafety.setupProblem(true,false,false,a,b,h,false,0,0).equals(a?"":"exit-a/PROFILE_MISSING"));
+            check(NativeRoutingSafety.setupProblem(false,false,false,a,b,h,false,0,0).equals(!a?"exit-a/PROFILE_MISSING":!b?"exit-b/PROFILE_MISSING":""));
+            check(NativeRoutingSafety.setupProblem(false,true,true,a,b,h,true,0,0).equals(!a?"exit-a/PROFILE_MISSING":!b?"exit-b/PROFILE_MISSING":!h?"home/PROFILE_MISSING":""));
+        }
+        check(NativeRoutingSafety.setupProblem(true,true,false,true,true,true,true,0,0).equals("CHOOSE_ONE_TOPOLOGY"));
+        check(NativeRoutingSafety.setupProblem(true,false,true,true,true,true,true,0,0).equals("SINGLE_REQUIRES_STANDARD"));
+        check(NativeRoutingSafety.setupProblem(false,true,false,true,true,true,false,0,0).equals("HOME_CONFIRMATION_REQUIRED"));
+        check(NativeRoutingSafety.setupProblem(true,false,false,true,true,true,true,1,0).equals("SINGLE_REQUIRES_STANDARD_EXIT_A"));
         check(!NativeRoutingSafety.internetReady(3,null));
         check(!NativeRoutingSafety.internetReady(3,new long[]{0,0}));
         partial[2]=0;

@@ -111,3 +111,47 @@ func WNAnswerDnsTcp(id C.uint64_t,token C.uint64_t,answer *C.char,size C.int) C.
  s:=tcpStack(id);if s==nil||answer==nil||size<12||size>dualwg.MaxDnsReply{return -1}
  if s.Answer(uint64(token),C.GoBytes(unsafe.Pointer(answer),size)){return 1};return -1
 }
+
+var lanMu sync.Mutex
+var lanNext atomic.Uint64
+var lanFlows=map[uint64]*dualwg.LanFlow{}
+var lanTCPPool dualwg.LanTCPPool
+//export WNCreateLanFlow
+func WNCreateLanFlow(session C.uint64_t,fd C.int,ip C.uint32_t,lp,rp,proto C.int) C.int64_t{
+ if session==0||fd<0||lp<1||lp>65535||rp<1||rp>65535||(proto!=6&&proto!=17){return -1}
+ dup,err:=unix.FcntlInt(uintptr(fd),unix.F_DUPFD_CLOEXEC,0);if err!=nil{return -1}
+ file:=os.NewFile(uintptr(dup),"wonhee-local-lan");if file==nil{unix.Close(dup);return -1}
+ conn,err:=net.FileConn(file);file.Close();if err!=nil{return -1}
+ keep:=false;defer func(){if !keep{conn.Close()}}()
+ target:=net.IPv4(byte(ip>>24),byte(ip>>16),byte(ip>>8),byte(ip))
+ switch remote:=conn.RemoteAddr().(type){
+ case *net.TCPAddr:if proto!=6||!remote.IP.Equal(target)||remote.Port!=int(rp){return -1}
+ case *net.UDPAddr:if proto!=17||!remote.IP.Equal(target)||remote.Port!=int(rp){return -1}
+ default:return -1
+ }
+ lanMu.Lock();defer lanMu.Unlock()
+ if len(lanFlows)>=48{return -1}
+ flow,err:=lanTCPPool.NewFlow(uint64(session),conn,uint32(ip),uint16(lp),uint16(rp),byte(proto));if err!=nil{return -1}
+ id:=lanNext.Add(1);lanFlows[id]=flow;keep=true;return C.int64_t(id)
+}
+func lanFlow(id C.uint64_t)*dualwg.LanFlow{lanMu.Lock();defer lanMu.Unlock();return lanFlows[uint64(id)]}
+//export WNCloseLanFlow
+func WNCloseLanFlow(id C.uint64_t){
+ lanMu.Lock();flow:=lanFlows[uint64(id)];delete(lanFlows,uint64(id));lanMu.Unlock()
+ if flow!=nil{flow.Close()}
+}
+//export WNFeedLanFlow
+func WNFeedLanFlow(id C.uint64_t,p *C.char,n C.int) C.int{
+ f:=lanFlow(id);if f==nil||p==nil||n<28||n>1280{return -1}
+ if f.Feed(C.GoBytes(unsafe.Pointer(p),n)){return 1};return -1
+}
+//export WNPollLanFlow
+func WNPollLanFlow(id C.uint64_t,out *C.char,cap C.int) C.int{
+ f:=lanFlow(id);if f==nil||out==nil||cap<1280||cap>32768{return -1}
+ n:=f.DrainPackets(unsafe.Slice((*byte)(unsafe.Pointer(out)),int(cap)))
+ if n==0{
+  if drops:=f.TakeQueueDrops();drops>0{if drops>1000000000{drops=1000000000};return C.int(-100-int64(drops))}
+  if reason:=f.ReclaimReason();reason!=0{return C.int(-reason)}
+ }
+ return C.int(n)
+}

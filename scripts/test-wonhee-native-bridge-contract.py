@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(196)' in gradle
+assert 'versionCode.set(207)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.32.0-batch-h')" in gradle
+assert "versionName.set('0.33.9-shared-lan-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -246,7 +246,7 @@ assert 'if(!allApps)for(String app:apps)builder.addAllowedApplication(app)' in a
 assert 'if(resolveOwner(uid))return uid' in app_routing and 'common.same(a)' in app_routing
 assert 'uid==android.os.Process.myUid()' in app_routing
 assert 'NativeAppCategorySuggestions.suggest' in app_routing and 'NativeAppCategorySuggestions.suggest' in ui_activity
-assert 'allApps.isChecked()' in ui_activity and 'draft.getBoolean("allApps",false)' in ui_activity
+assert 'allApps.isChecked()' in ui_activity and 'draft.getBoolean("allApps",!draft.contains("home"))' in ui_activity
 assert 'Port flows ' in app_routing and 'portFlows[selector][role]++' in app_routing
 assert 'InvalidQuicResponse' in protected_dns and 'if(e instanceof InvalidQuicResponse)ok=true' in protected_dns
 assert 'android.permission.QUERY_ALL_PACKAGES' in manifest and 'android.permission.QUERY_ALL_PACKAGES' not in (root / "app/src/main/AndroidManifest.xml").read_text()
@@ -290,7 +290,7 @@ egress_plan = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgres
 egress_runtime = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardRuntime.java").read_text()
 assert 'getBooleanExtra("rootEgressGuard",false)' in app_routing
 assert app_routing.index('if(!captured){tun=establishCapture(') < app_routing.index('egressGuard.install(') < app_routing.index('stage="dns-relay";')
-assert 'egressGuard.failed()' in app_routing and 'egressGuard.retain()' in app_routing and 'egressGuard.remove()' in app_routing
+assert 'egressGuard.failed()' in app_routing and 'egressGuard.retain()' in app_routing and 'egressGuard.remove(()->NativeGuardLifecycle.intentionalRelease' in app_routing
 assert 'EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE' in app_routing
 assert 'rootEgressGuard' in ui_activity and 'Recover owned root guard (offline)' in ui_activity
 assert 'putString(KEY,encoded).putInt(BOOT,boot).commit()' in egress and 'runtime.remove(plan)' in egress
@@ -305,13 +305,13 @@ assert 'static boolean activationPaused() { return true; }' in (root / "app/src/
 
 # 0.26.1: validation loss alone is not a physical failure under the root guard.
 assert 'private Network preferredNetwork(){return pickNetwork(false,false);}' in app_routing
-assert 'NativeUnderlayPolicy.sessionCandidate(eligibleLink(n),usable(n),guardedSession())' in app_routing
+assert 'NativeUnderlayPolicy.sessionCandidate(eligibleLink(n),usable(n),guardedSession()||standardLockdownProof())' in app_routing
 assert 'NET_CAPABILITY_CAPTIVE_PORTAL' in app_routing
 assert 'if(!sessionUsable(underlay))reason="physical-underlay-lost"' in app_routing
 assert 'else if(!socketProof||(!internetReady()&&(!autoRecovery||!peerReady)))reason="peer-health"' in app_routing
 assert 'NativeUnderlayPolicy.retainUnvalidated' in app_routing and 'Network next=recoveryCandidate(attempt)' in app_routing
 assert 'FAILED_TRIAL_COOLDOWN_MS' in app_routing and 'UNDERLAY TRIAL — ' in app_routing
-assert 'if(!captureIntact()||!dnsOff()||!sessionUsable(next)||!protectedSockets()' in app_routing
+assert 'if(!captureIntact()||(persistentSession&&!lockdownActive())||(standardPersistent&&!standardLockdownProof())||!dnsOff()||!sessionUsable(next)||!protectedSockets()' in app_routing
 assert 'isolationRole=-1;isolationUntil=0;' not in app_routing[app_routing.index('if(recoveryTest||reason!=null)'):app_routing.index('if(dnsTest.getAndSet(false))')]
 assert 'retained "+NativePeerProfiles.SLOTS[isolationRole]+" through recovery; original deadline unchanged' in app_routing
 assert 'UNDERLAY PROBE — encrypted DNS through non-held exits; diagnostic only' in app_routing
@@ -391,7 +391,7 @@ assert 'void installStrict(NativeEgressGuardPlan p)' in egress_runtime
 assert 'p.mode!=NativeEgressGuardPlan.STRICT_IP||p.localDiscovery||p.validationPort!=0' in egress_runtime
 assert 'String offlineState(OwnedPlan p)' in egress_runtime and 'if(!any)return "Absent"' in egress_runtime
 assert 'static String inspectOffline(Context c)' in egress and 'Inspect owned guard (offline)' in ui_activity
-assert 'if(explicitStop){if(!egressGuard.remove())ok=false;}' in app_routing and 'else{egressGuard.retain();ok=false;}' in app_routing
+assert 'if(NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,isAlwaysOn()||isLockdownEnabled()))' in app_routing and 'else{egressGuard.retain();ok=false;}' in app_routing
 
 # 0.27.1: exclusive protection modes, retained journal and boot evidence.
 assert 'protectionMode=spinner(root,PROTECTION_MODES,previousMode)' in ui_activity
@@ -400,7 +400,12 @@ assert 'return protection()==PROTECT_DNS||protection()==PROTECT_WIFI' in ui_acti
 assert 'if(!discoveryAllowed())rootLocalDiscovery.setChecked(false)' in ui_activity
 assert 'draft.getBoolean("validationCompat",false)?PROTECT_WIFI' in ui_activity
 assert 'Wi-Fi recovery mode requires Strict DNS under Protection.' in ui_activity
-assert 'Guard recovery required · protection unconfirmed' in ui_activity
+# Offline retained guard is still a distinct blocked state; it is not a clean stop.
+assert 'if(!busy&&NativeEgressGuard.pending(this))headline.setText' in ui_activity
+assert 'VPN stopped · firewall cleanup needed' in ui_activity
+assert 'Finishing disconnect…' in ui_activity
+assert 'startButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress&&!NativeEgressGuard.pending(this))' in ui_activity
+assert 'rootRecoverButton=button(root,"Recover owned root guard (offline)",this::finishDisconnect)' in ui_activity
 assert 'Settings.Global.BOOT_COUNT' in egress and 'String encoded=plan.encode();int boot=bootCount(context);' in egress and '.putInt(BOOT,boot).commit()' in egress
 assert '.remove(KEY).remove(BOOT).putString(RECEIPT,receipt)' in egress
 assert 'Explicit offline recovery: prior filter ' in egress and 'Explicit Stop: owned rules absent after cleanup' in egress
@@ -460,7 +465,7 @@ assert "NativeUnderlayPolicy.healthLabel" in app_routing
 assert "proof.publish(began)" in egress and "proof.fresh(android.os.SystemClock.elapsedRealtime())" in egress
 assert "EGRESS_CHANGED_DURING_AUDIT" in egress_runtime and "ownedView(listing(p,f),chain,tag)" in egress_runtime
 assert "NativeGuardProof.waitExpired(guardWaitStarted,awake)" in app_routing
-assert "if(egressGuard!=null&&!egressGuard.proofFresh())return;" in app_routing
+assert "if(egressGuard!=null&&!egressGuard.proofFresh())return false;" in app_routing
 assert "root-egress-proof-timeout" in app_routing
 
 assert "repairAfwallDisplacement(plan)" in egress and "MAX_ANCHOR_REPAIRS=2" in egress
@@ -481,7 +486,7 @@ assert "isAlwaysOn()&&isLockdownEnabled()" in app_routing
 assert "NativeLockdownSnapshot.restore(this)" in app_routing
 assert "NativeGuardLifecycle.keepSticky(started.get(),persistentSession,stopping,explicitStop,revoked)?START_STICKY:START_NOT_STICKY" in app_routing
 assert "NativeEgressGuard.reconcileUnderLockdown(this)" in app_routing
-assert "if(persistentSession&&!lockdownActive())return;" in app_routing
+assert "if(persistentSession&&!lockdownActive())return false;" in app_routing
 assert "NativeLockdownSnapshot.save(this,config)" in ui_activity
 assert "profileFingerprint" in lockdown and "MessageDigest.isEqual" in lockdown
 assert "strict(intent)" in lockdown and "getSharedPreferences" in lockdown
@@ -552,8 +557,8 @@ assert 'else{egressGuard.retain();ok=false;}' in app_routing
 # H1/H2: explicit maintenance and local health report. No network authority.
 assert 'android:label="Wonhee VPN Preview"' in manifest
 assert 'this::prepareForUpdate' in ui_activity and 'NativeRecoveryMonitor.disable(this)' in ui_activity
-assert 'if(NativeAppRoutingService.running()||!updateSwitchesOff())throw' in ui_activity
-assert 'NativeEgressGuard.recover(this);\n                NativeEgressGuard.verifyUpdateFirewallClean(this);' in ui_activity
+assert 'NativeEgressGuard.rootMaintenanceSwitchesOff(this)' in ui_activity
+assert 'NativeEgressGuard.verifyUpdateFirewallClean(this);' in ui_activity and 'NativeEgressGuard.recoverForDisconnect(this,' in ui_activity
 assert 'static void verifyUpdateFirewallClean' in egress and 'new String[]{"iptables-save","ip6tables-save"}' in egress
 assert 'EXPORT_DIAGNOSTICS' in ui_activity and 'out.write(healthReport().getBytes' in ui_activity
 assert 'No tunnel keys, endpoints, raw packet data, app inventory or raw status included.' in ui_activity
@@ -589,3 +594,138 @@ assert 'network.bindSocket(raw)' in protected_dns and 'registerWeb(raw,target,ep
 assert 'NativeProtectedWebProbe.require204(tls.getInputStream())' in protected_dns
 assert 'if(Build.VERSION.SDK_INT<30)return "Unknown"' in app_routing
 assert 'relay.invalidateWeb()' in app_routing and 'webEpoch==epoch' not in protected_dns or 'epoch==webEpoch' in protected_dns
+
+# Issue #101: separate Standard snapshot, no root journal reconciliation or privileged setup.
+assert 'schemaMatches(schema,mode(intent))' in lockdown
+assert 'if(standardPersistent&&NativeEgressGuard.pending(this))throw' in app_routing
+assert 'if(persistentSession&&!standardPersistent&&NativeEgressGuard.pending(this))' in app_routing
+assert 'if(standardPersistent&&!standardLockdownProof())return false;' in app_routing
+assert 'saveGuidedPersistentProtection(false);return;' in ui_activity
+assert 'standardMonitorAllowed(' in app_routing
+
+# Explicit single-peer scope. Unavailable assigned exits cannot be silently remapped, including managed DNS.
+assert 'NativeRoutingSafety.peerCount(single,home,rootGuard)' in app_routing
+assert 'Math.min(2,count)' in app_routing
+assert 'activeRole(role,count)?role:DROP' in app_policy
+assert 'schema==3' in lockdown and 'intent.putExtra("singleExit",single)' in lockdown
+assert 'protectedUnderlayTrials()' in app_routing
+
+# Home scope is separate from imported peer permissions, enforced in both languages.
+assert 'NativeAppRoutingPolicy.forHomeRanges(home?homeCidr:null' in app_routing
+assert 'NativeHomeRoutes.normalize(homeCidr).split(",")' in app_routing
+assert 'Configure your home network' in ui_activity and 'NativeHomeRoutes.dnsHostSuggestions' in ui_activity
+assert 'homeCovered[i]' in native_route and 'for _,p:=range s.home' in native_route
+
+# Guided topology keeps internal legacy flags but exposes one explicit choice.
+assert 'this::chooseTopology' in ui_activity and 'this::guidedConnection' in ui_activity
+assert 'NativeRoutingSafety.setupProblem' in ui_activity and 'HOME_CONFIRMATION_REQUIRED' in ui_activity
+assert 'this::connectFromDashboard' in ui_activity and 'failureGuidance(report)' in ui_activity
+assert 'Confirming networks does not enable Home' in ui_activity
+
+# Guided preview status is a local receipt, not inferred from imported profiles.
+assert 'putInt("activePeerCount"' in app_routing and 'putInt("readyPeerMask",readyMask)' in app_routing
+assert 'prefs.getInt("readyPeerMask",0)' in ui_activity and 'homeCidr.setKeyListener(null)' in ui_activity
+assert 'if(!setupProblem().isEmpty()){guidedConnection();return;}' in ui_activity
+
+# Intentional stop wakes the worker without interrupting final cleanup; unexpected loss retains the guard.
+assert 'if(worker!=null&&!teardownStarted)worker.interrupt()' in app_routing
+assert 'synchronized(stopSignalLock){teardownStarted=true;Thread.interrupted();}' in app_routing
+assert 'retryOwnedCleanup(reason,attempt)' in egress and 'runtime.requireRebootAbsence(plan)' in egress
+assert 'this::finishDisconnect' in ui_activity and 'this::disconnectFromDashboard' in ui_activity
+
+assert 'key.remotePort==53&&key.fixedDns()' in app_routing
+assert 'policy.homeDnsExit(key,owners.get(owner),homeDnsHosts)' in app_routing
+assert 'NativePeerProfiles.requireSavedHomeDns(this,homeCidr,homeDns)' in app_routing
+assert 'homeDnsHosts' in lockdown and 'confirmedHomeDnsHosts_v1' in ui_activity
+
+# Hidden Settings.Secure reads are diagnostic only; draft selection is not a shutdown authorization.
+assert 'NativeGuardLifecycle.switchState(' in ui_activity
+assert 'private boolean updateSwitchesOff()' not in ui_activity
+assert 'boolean allowed=pending?NativeEgressGuard.rootDisconnectSwitchesOff(this):"OFF".equals(live)' in ui_activity
+assert 'NativeAppRoutingService.running()||!NativeRecoveryMonitor.pausedForDisconnect(this)||!NativeEgressGuard.rootMaintenanceSwitchesOff(this)' in ui_activity
+assert 'NativeRecoveryMonitor.pauseForDisconnect(this)' in ui_activity
+assert 'continueDisconnect(false)' in ui_activity and 'recoverForDisconnect(this,' in ui_activity
+assert 'pausedForDisconnect(context)' in monitor and 'pausedForDisconnect(this)' in app_routing
+assert 'resumeAfterExplicitConnect(this)' in ui_activity
+
+assert 'NativeAppRoutingService.disconnectState()' in ui_activity
+assert 'pending?NativeEgressGuard.rootDisconnectSwitchesOff(this)' in ui_activity
+assert 'settings --user 0 get secure always_on_vpn_app' in egress
+assert 'NativeGuardLifecycle.rootSwitchesOff' in egress
+assert 'recoverForDisconnect(this,()->!NativeAppRoutingService.running()' in ui_activity
+
+# Shutdown and rooted maintenance use independent live/privileged evidence.
+assert 'NativeAppRoutingService.liveLockdownProof()' in monitor
+assert 'static boolean rootMaintenanceSwitchesOff(Context c)' in egress
+assert 'return pending(c)&&rootMaintenanceSwitchesOff(c)' in egress
+assert 'Recovery suspension not persisted' in ui_activity
+assert 'this::finishDisconnect' in ui_activity
+assert 'no running service or guard journal. Android switches and stock device state must be checked by workstation installer.' in ui_activity
+
+# Draft-only Standard selection does not infer Android VPN state or remove guard rules.
+standard_draft=ui_activity.split("private boolean canStageStandard(){",1)[1].split("private void prepareStockUpdate(){",1)[0]
+assert '!NativeAppRoutingService.running()&&!rootRecoveryBusy&&!disconnectInProgress' in standard_draft
+assert '!archiveBusy&&!NativeEgressGuard.pending(this)' in standard_draft
+assert standard_draft.count('if(!canStageStandard())')==2
+assert 'NativeRecoveryMonitor.pauseForDisconnect(this)' in standard_draft
+assert 'protectionMode.setSelection(PROTECT_OFF)' in standard_draft
+assert 'updateSwitchesOff' not in standard_draft and 'Settings.Secure' not in standard_draft
+assert 'NativeEgressGuard.recover' not in standard_draft and 'startService(' not in standard_draft
+assert 'NativeLockdownSnapshot.forget' not in standard_draft and 'NativeLockdownSnapshot.save' not in standard_draft
+
+# Local LAN is a separate, explicit, bounded, session-only captured-flow path.
+lan_relay=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanRelay.java").read_text()
+lan_link=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanLink.java").read_text()
+lan_native=(root / "native/local_lan.go").read_text()
+assert 'builder.excludeRoute(' not in app_routing and '.allowBypass(' not in app_routing
+assert 'LAN_MANUAL_STANDARD_ONLY' in app_routing and 'LAN_SCOPE_REFUSED' in app_routing
+assert 'if(persistentSession||rootGuard||isAlwaysOn()||isLockdownEnabled()||!intent.getBooleanExtra("allApps",false))' in app_routing
+assert 'localLanLive(n)||!super.protect(fd)' in app_routing and 'n.bindSocket(copy.getFileDescriptor());return localLanLive(n)' in app_routing
+assert 'if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.stream().noneMatch(h->h.contains(key.remote)))' in app_routing
+assert 'continue; // never fall through to an Internet exit or Home' in app_routing
+assert 'retireLocalLan();' in app_routing and 'relay.linkChanged(n,true)' in app_routing
+assert 'native' in (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanBridge.java").read_text()
+assert 'private static final int LIMIT=48' in lan_relay and 'NativeLocalLanPolicy.permits' in lan_relay
+assert 'service.protectLocal(fd.getFd(),link.network)' in lan_relay and 'f.key.equals(NativeAppRoutingPolicy.key(b,true))' in lan_relay
+assert 'route.hasGateway()' in lan_link and 'NetworkCapabilities.NET_CAPABILITY_VALIDATED' in lan_link
+assert 'net.Dial(' not in lan_native and 'DialContext' not in lan_native
+assert 'return src==0x0afd0001&&dst==f.ip&&sp==f.lp&&dp==f.rp' in lan_native
+assert 'intent.hasExtra("localLanRanges")' in lockdown
+assert 'approvedLan=null;approvedLanRanges="";notice.setText("Starting…")' in ui_activity
+
+# Shutdown must signal before heavy cleanup and not depend on capture visibility.
+disconnect=app_routing.split('static String disconnectState(){',1)[1].split('static boolean liveLockdownProof()',1)[0]
+assert 's.isAlwaysOn()||s.isLockdownEnabled()' in disconnect and 'captureIntact()' not in disconnect
+stop=app_routing.split('private void requestStop(){',1)[1].split('@Override public void onRevoke()',1)[0]
+assert 'stopping=true;' in stop and 'worker.interrupt()' in stop and 'retireLocalLan()' not in stop
+assert 'STOP CLEANUP — LAN and DNS retired' in app_routing and 'STOP CLEANUP — TUN descriptor released' in app_routing
+assert 'if(n==-2||n==-3||n==-4)' in lan_relay and 'capacityDenied' in lan_relay
+assert 'if(!current())return Collections.emptyList();' in lan_relay
+assert 'Reclaimable()bool' in lan_native
+
+assert 'key.proto==6&&!syn?lan.tcpOwner(key,now):-1' in app_routing
+assert 'if(owner<0&&(syn||key.proto==17))' in app_routing
+assert 'scheduleWithFixedDelay(this::refreshProof,0,30,TimeUnit.MILLISECONDS)' in lan_relay
+assert 'proof.invalidate();' in lan_relay and 'proof.expired(now)' in lan_relay
+assert 'if(!openingAllowed(f,app,generation)||!service.protectLocal' in lan_relay
+assert 'long generation=openingProof();' in lan_relay
+assert 'localLan.startVerifier()' in app_routing
+assert 'relay.capabilitiesChanged(n,c)' in app_routing and 'relay.propertiesChanged(n,p)' in app_routing
+assert 'if(n<=-100)' in lan_relay and 'TakeQueueDrops()' in lan_native
+current=lan_relay.split('private boolean current(){',1)[1].split('private long openingProof()',1)[0]
+assert 'verifyLink()' not in current and 'live.getAsBoolean()' not in current and 'proof.valid(now)' in current
+assert 'if(!lan.replyAllowed())break;' in app_routing
+
+assert 'if len(lanFlows)>=48{return -1}' in (root / 'native/cmd/wonhee-jni/dns_jni.go').read_text()
+assert 'peakFlows=Math.max(peakFlows,flows.size())' in lan_relay
+
+lan_shared=(root / 'native/local_lan_shared.go').read_text()
+assert 'session uint64;ip uint32;port uint16' in lan_shared
+assert 'duplicate LAN tuple' in lan_shared and 'g.used[lp/64]&mask!=0' in lan_shared
+assert 'f.matches(p,true)' in lan_shared and 'remote.IP.Equal(net.IPv4(10,253,0,1))' in lan_shared
+assert 'net.Dial(' not in lan_shared and 'DialContext' not in lan_shared
+assert 'NativeLocalLanBridge.create(nativeSession,fd.getFd(),' in lan_relay
+
+assert 'DrainPackets(' in lan_native and 'len>n-offset' in lan_relay
+assert 'roleWork&&sessionUsable(underlay)&&protectedSockets()' in app_routing
+assert 'lastPacketWork>=50?8:2' in app_routing

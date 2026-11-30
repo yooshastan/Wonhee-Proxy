@@ -17,6 +17,18 @@ public class NativeRoutingUiModelsTest {
   if(!NativeHomeRoutes.restoreSelection(wider,"","10.0.0.169/32").isEmpty())throw new AssertionError("Subnet auto-selected");
   if(!NativeHomeRoutes.restoreSelection(both,"","").isEmpty())throw new AssertionError("Ambiguous route auto-selected");
   if(!NativeHomeRoutes.restoreSelection("[Peer]\nAllowedIPs = 0.0.0.0/0\n","","").isEmpty())throw new AssertionError("Default route auto-selected");
+  String asus="[Interface]\nAddress = 10.6.0.4/32\nDNS = 10.6.0.1\n[Peer]\nAllowedIPs = 0.0.0.0/0,::/0\n";
+  String scope="10.0.0.0/24,10.6.0.0/24";
+  if(!NativeHomeRoutes.broadInternet(asus)||!NativeHomeRoutes.covers(asus,scope)||!NativeHomeRoutes.fromConfig(asus).isEmpty())throw new AssertionError("router defaults");
+  if(!NativeHomeRoutes.dnsHostSuggestions(asus).equals(Arrays.asList("10.6.0.1/32")))throw new AssertionError("DNS host evidence");
+  if(!NativeHomeRoutes.authorizedDns(asus,scope,"").isEmpty()||!NativeHomeRoutes.authorizedDns(asus,scope,"10.6.0.1/32").contains(MultiTunnelIpv4Rewriter.parseIpv4("10.6.0.1")))throw new AssertionError("Home DNS opt-in");
+  for(String bad:new String[]{"10.6.0.2/32","8.8.8.8/32","10.6.0.1/32,10.6.0.1/32","10.6.0.0/24"})try{NativeHomeRoutes.authorizedDns(asus,scope,bad);throw new AssertionError("unauthorized DNS");}catch(IllegalArgumentException expected){}
+  try{NativeHomeRoutes.authorizedDns(asus,"10.0.0.0/24","10.6.0.1/32");throw new AssertionError("DNS outside scope");}catch(IllegalArgumentException expected){}
+  if(!NativeHomeRoutes.normalize("10.0.0.0/24, 10.6.0.0/24").equals(scope))throw new AssertionError("normalization");
+  if(!NativeHomeRoutes.restoreSelection(asus,scope,"").equals(scope))throw new AssertionError("multi-range restore");
+  for(String bad:new String[]{"0.0.0.0/0","::/0","10.0.0.0/24,fd00::/64","10.0.0.0/24,10.0.0.1/32","10.253.0.0/24","10.0.0.0/24,","10.0.0.0/24,8.8.8.8/32"})
+      if(NativeHomeRoutes.covers(asus,bad))throw new AssertionError("invalid scope accepted");
+  if(NativeHomeRoutes.covers("[Peer]\nAllowedIPs = 10.0.0.0/24\n",scope))throw new AssertionError("partial coverage");
   if(NativeRoutingMetrics.perSecond(1000,3048,2000)!=1024||NativeRoutingMetrics.perSecond(200,100,1000)!=0||NativeRoutingMetrics.perSecond(0,1,0)!=0)throw new AssertionError();
   if(!NativeRoutingMetrics.rate(1024).equals("1.0 KiB/s"))throw new AssertionError();
   System.out.println("Home route suggestions and live rate metrics PASS");

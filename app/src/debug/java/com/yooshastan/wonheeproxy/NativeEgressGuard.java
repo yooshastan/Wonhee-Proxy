@@ -179,19 +179,36 @@ final class NativeEgressGuard {
             status=pending(context)?"Guard journal retained · kernel protection unconfirmed · inspect or recover offline":"Not installed";
         }
     }
-    boolean remove(){
+    boolean remove(java.util.function.BooleanSupplier releaseAllowed){
         closing=true;proof.clear();auditor.shutdown();
         synchronized(LOCK){
-            try{
-                // Never clear a mismatching or unreadable persistent record.
-                String data=prefs(context).getString(KEY,null);
-                if(data==null){status="Not installed";return true;}
-                if(plan==null||!plan.encode().equals(data))throw new IllegalStateException("EGRESS_JOURNAL_MISMATCH");
-                if(plan.validationPlan()!=null)runtime.remove(plan.validationPlan());
-                runtime.remove(plan);
-                if(!clearJournal(context,"Explicit Stop: owned rules absent after cleanup"))throw new IllegalStateException("EGRESS_JOURNAL_CLEAR_FAILED");
-                status="Removed · exact-owned cleanup verified";plan=null;return true;
-            }catch(Exception e){status="Cleanup unconfirmed · use offline guard recovery";return false;}
+            for(int attempt=0;attempt<2;attempt++){
+                try{
+                    if(!releaseAllowed.getAsBoolean())throw new IllegalStateException("EGRESS_RELEASE_NOT_AUTHORIZED");
+                    // Never mutate against a mismatching or unreadable persistent record.
+                    String data=prefs(context).getString(KEY,null);
+                    if(data==null){
+                        if(plan!=null)runtime.requireRebootAbsence(plan);
+                        status="Not installed · owned rules absent";return true;
+                    }
+                    if(plan==null||!plan.encode().equals(data)||plan.uid!=android.os.Process.myUid())throw new IllegalStateException("EGRESS_JOURNAL_MISMATCH");
+                    if(plan.validationPlan()!=null)runtime.remove(plan.validationPlan());
+                    runtime.remove(plan);
+                    runtime.requireRebootAbsence(plan);
+                    if(!releaseAllowed.getAsBoolean()||!data.equals(prefs(context).getString(KEY,null)))throw new IllegalStateException("EGRESS_JOURNAL_MISMATCH");
+                    if(!clearJournal(context,"Explicit Stop: owned rules absent after cleanup"))throw new IllegalStateException("EGRESS_JOURNAL_CLEAR_FAILED");
+                    status="Removed · exact-owned cleanup verified";plan=null;return true;
+                }catch(Exception e){
+                    String reason=auditReason(e);
+                    if(!releaseAllowed.getAsBoolean()||!NativeGuardLifecycle.retryOwnedCleanup(reason,attempt)){
+                        android.util.Log.w("WonheeAppRouting","GUARD STOP — cleanup unconfirmed: "+reason);
+                        status="Cleanup unconfirmed · "+reason+" · finish disconnect or inspect offline";return false;
+                    }
+                    Thread.interrupted();
+                    android.util.Log.i("WonheeAppRouting","GUARD STOP — bounded exact-owned cleanup retry: "+reason);
+                }
+            }
+            return false;
         }
     }
     static String inspectOffline(Context c)throws Exception{
@@ -258,6 +275,41 @@ final class NativeEgressGuard {
             if(!clearJournal(service,"Android lockdown restart: previous exact owned strict rules absent"))
                 throw new IllegalStateException("EGRESS_JOURNAL_CLEAR_FAILED");
             android.util.Log.i("WonheeAppRouting","LOCKDOWN — previous strict guard reconciled under Android lockdown");
+        }
+    }
+    // Android 16 restricts normal app reads of the always-on owner.
+    // Existing owned journal only; background thread; no settings writes.
+    static boolean rootDisconnectSwitchesOff(Context c){
+        return pending(c)&&rootMaintenanceSwitchesOff(c);
+    }
+    // Explicit rooted maintenance may audit even after the journal was cleared.
+    // Never call from ordinary Standard connection/stop or UI polling.
+    static boolean rootMaintenanceSwitchesOff(Context c){
+        if(android.os.Process.myUid()/100000!=0)return false;
+        try{
+            RootShell shell=new RootShell(c.getApplicationContext());
+            List<String> values=new ArrayList<>();
+            if(shell.run(values,"am get-current-user && settings --user 0 get secure always_on_vpn_app && settings --user 0 get secure always_on_vpn_lockdown")!=0||values.size()!=3)return false;
+            boolean off=NativeGuardLifecycle.rootSwitchesOff(values.get(0).trim(),values.get(1).trim(),values.get(2).trim());
+            android.util.Log.i("WonheeAppRouting","DISCONNECT ROOT SETTINGS — "+(off?"both off":"not confirmed off"));
+            return off;
+        }catch(Exception e){android.util.Log.w("WonheeAppRouting","DISCONNECT ROOT SETTINGS — "+e.getClass().getSimpleName());return false;}
+    }
+    static String recoverForDisconnect(Context c,java.util.function.BooleanSupplier authorized)throws Exception{
+        synchronized(LOCK){
+            if(!authorized.getAsBoolean()||NativeAppRoutingService.running())throw new IllegalStateException("EGRESS_RELEASE_NOT_AUTHORIZED");
+            String data=prefs(c).getString(KEY,null);
+            if(data==null)return "No owned guard journal";
+            NativeEgressGuardPlan p=NativeEgressGuardPlan.decode(data);
+            if(p.uid!=android.os.Process.myUid())throw new IllegalStateException("EGRESS_JOURNAL_MISMATCH");
+            NativeEgressGuardRuntime runtime=new NativeEgressGuardRuntime(new RootShell(c.getApplicationContext())::run);
+            if(!authorized.getAsBoolean())throw new IllegalStateException("EGRESS_RELEASE_NOT_AUTHORIZED");
+            if(p.validationPlan()!=null)runtime.remove(p.validationPlan());
+            runtime.remove(p);
+            runtime.requireRebootAbsence(p);
+            if(!authorized.getAsBoolean()||!data.equals(prefs(c).getString(KEY,null)))throw new IllegalStateException("EGRESS_JOURNAL_MISMATCH");
+            if(!clearJournal(c,"Intentional disconnect: retained owned rules absent"))throw new IllegalStateException("EGRESS_JOURNAL_CLEAR_FAILED");
+            return "Owned guard removed and verified";
         }
     }
     static String recover(Context c)throws Exception{

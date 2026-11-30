@@ -18,15 +18,19 @@ func TestRouteScopeLedger(t *testing.T){
  if s.incoming(routePacket(remote,17,true,false),now.Add(61*time.Second)){t.Fatal("UDP expiry")}
  if s.outgoing(routePacket([4]byte{10,0,0,1},6,false,true),now){t.Fatal("private through exit")}
  if s.incoming(routePacket(remote,6,true,false),now.Add(301*time.Second)){t.Fatal("TCP expiry")}
- home:=&RouteScope{local:s.local,isHome:true,home:netip.MustParsePrefix("10.0.0.0/24"),flows:make(map[RouteTuple]time.Time)}
- if !home.outgoing(routePacket([4]byte{10,0,0,169},6,false,true),now)||home.outgoing(routePacket(remote,6,false,true),now){t.Fatal("Home scope")}
+ home:=&RouteScope{local:s.local,isHome:true,home:[]netip.Prefix{netip.MustParsePrefix("10.0.0.0/24"),netip.MustParsePrefix("10.6.0.0/24")},flows:make(map[RouteTuple]time.Time)}
+ if !home.outgoing(routePacket([4]byte{10,0,0,169},6,false,true),now)||!home.outgoing(routePacket([4]byte{10,6,0,7},17,false,false),now)||home.outgoing(routePacket(remote,6,false,true),now)||home.outgoing(routePacket([4]byte{10,7,0,7},17,false,false),now){t.Fatal("Home scope")}
+ if !home.incoming(routePacket([4]byte{10,6,0,7},17,true,false),now)||home.incoming(routePacket([4]byte{10,7,0,7},17,true,false),now){t.Fatal("Home reply scope")}
 }
 func TestRouteScopeAllowedIPs(t *testing.T){
  a,_:=ecdh.X25519().GenerateKey(rand.Reader);b,_:=ecdh.X25519().GenerateKey(rand.Reader);enc:=base64.StdEncoding.EncodeToString
  cfg:="[Interface]\nPrivateKey = "+enc(a.Bytes())+"\n[Peer]\nPublicKey = "+enc(b.PublicKey().Bytes())+"\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = 192.0.2.1:1637\n"
  if _,ipc,e:=NewRouteScope("exit-a",cfg,"10.1.2.3","");e!=nil||!strings.Contains(ipc,"allowed_ip=0.0.0.0/0"){t.Fatal("exit config")}
  if _,ipc,e:=NewRouteScope("home",cfg,"10.1.2.3","10.0.0.0/24");e!=nil||!strings.Contains(ipc,"allowed_ip=10.0.0.0/24")||strings.Contains(ipc,"allowed_ip=0.0.0.0/0"){t.Fatal("home narrowing")}
+ if _,ipc,e:=NewRouteScope("home",cfg,"10.1.2.3","10.0.0.0/24,10.6.0.0/24");e!=nil||!strings.Contains(ipc,"allowed_ip=10.6.0.0/24")||strings.Contains(ipc,"allowed_ip=0.0.0.0/0")||strings.Contains(ipc,"allowed_ip=::/0"){t.Fatal("multiple Home narrowing")}
+ for _,bad:=range []string{"0.0.0.0/0","::/0","10.0.0.0/24,fd00::/64","10.0.0.0/24,10.0.0.1/32","10.253.0.0/24","10.0.0.0/24,","10.0.0.0/24,8.8.8.8/32"}{if _,_,e:=NewRouteScope("home",cfg,"10.1.2.3",bad);e==nil{t.Fatalf("accepted invalid scope %s",bad)}}
  limited:=strings.Replace(cfg,"0.0.0.0/0","10.0.0.0/24",1)
  if _,_,e:=NewRouteScope("exit-a",limited,"10.1.2.3","");e==nil{t.Fatal("expanded provider permission")}
  if _,_,e:=NewRouteScope("home",limited,"10.1.2.3","10.0.0.0/16");e==nil{t.Fatal("expanded home permission")}
+ if _,_,e:=NewRouteScope("home",limited,"10.1.2.3","10.0.0.0/24,10.6.0.0/24");e==nil{t.Fatal("partially unauthorized Home scope")}
 }

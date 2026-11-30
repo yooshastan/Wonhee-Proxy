@@ -39,26 +39,64 @@ final class NativeAppRoutingPolicy {
             &&(ip&0xffffff00)!=0xc0000000&&(ip&0xffffff00)!=0xc0000200&&(ip&0xfffe0000)!=0xc6120000&&(ip&0xffffff00)!=0xc6336400&&(ip&0xffffff00)!=0xcb007100;
     }
     static boolean choice(int r){return r==DROP||r==A||r==B||r==INHERIT;}
-    final Prefix home;
-    final int fallback;
+    // Keep this pure policy independently compilable for the standalone routing tests.
+    private static boolean activeRole(int role,int count){return count>=1&&count<=3&&role>=0&&role<count;}
+    static final int MAX_HOME_RANGES=16,MAX_HOME_SCOPE_LENGTH=512;
+    static List<Prefix> homeRanges(String value){
+        if(value==null||value.isEmpty()||value.length()>MAX_HOME_SCOPE_LENGTH)throw new IllegalArgumentException("Invalid Home ranges");
+        String[] parts=value.split(",",-1);
+        if(parts.length>MAX_HOME_RANGES)throw new IllegalArgumentException("Too many Home ranges");
+        List<Prefix> result=new ArrayList<>();
+        for(String part:parts){
+            Prefix prefix=new Prefix(part.trim());
+            for(Prefix existing:result)if(existing.contains(prefix.network)||prefix.contains(existing.network))
+                throw new IllegalArgumentException("Overlapping Home ranges");
+            result.add(prefix);
+        }
+        return Collections.unmodifiableList(result);
+    }
+    final List<Prefix> home;
+    final int fallback, count;
     final int[] categories,protocols;
     NativeAppRoutingPolicy(Prefix home,int fallback,int[] categories,int[] protocols){
-        if(fallback!=A&&fallback!=B||categories.length!=AppUseCategories.LABELS.length||protocols.length!=SELECTORS.length)throw new IllegalArgumentException();
-        this.home=home;this.fallback=fallback;this.categories=categories.clone();this.protocols=protocols.clone();
+        this(home,fallback,categories,protocols,home==null?2:3);
+    }
+    NativeAppRoutingPolicy(Prefix home,int fallback,int[] categories,int[] protocols,int count){
+        this(home==null?Collections.emptyList():Collections.singletonList(home),fallback,categories,protocols,count);
+    }
+    static NativeAppRoutingPolicy forHomeRanges(String ranges,int fallback,int[] categories,int[] protocols,int count){
+        return new NativeAppRoutingPolicy(ranges==null?Collections.emptyList():homeRanges(ranges),fallback,categories,protocols,count);
+    }
+    private NativeAppRoutingPolicy(List<Prefix> home,int fallback,int[] categories,int[] protocols,int count){
+        if(count<1||count>3||(!home.isEmpty())!=(count==3)||!activeRole(fallback,count)||fallback==HOME||categories.length!=AppUseCategories.LABELS.length||protocols.length!=SELECTORS.length)throw new IllegalArgumentException();
+        this.home=home;this.fallback=fallback;this.count=count;this.categories=categories.clone();this.protocols=protocols.clone();
         for(int r:categories)if(!choice(r))throw new IllegalArgumentException();
         for(int r:protocols)if(!choice(r))throw new IllegalArgumentException();
     }
     static int selector(Key key){for(int i=0;i<SELECTORS.length;i++)if(SELECTORS[i][0]==key.proto&&SELECTORS[i][1]==key.remotePort)return i;return -1;}
     int choose(Key key,App app,boolean systemDns){
+        int role=assigned(key,app,systemDns);
+        return activeRole(role,count)?role:DROP;
+    }
+    private int assigned(Key key,App app,boolean systemDns){
         // Only explicitly configured private Home ranges can reach Home.
         if(app==null&&(!systemDns||!key.fixedDns()))return DROP;
         if(app!=null&&(app.role==DROP||categories[app.category]==DROP))return DROP;
-        if(privateIp(key.remote))return app!=null&&home!=null&&home.contains(key.remote)?HOME:DROP;
+        if(privateIp(key.remote)){
+            if(app!=null)for(Prefix prefix:home)if(prefix.contains(key.remote))return HOME;
+            return DROP;
+        }
         if(!publicIp(key.remote))return DROP;
         for(int i=0;i<SELECTORS.length;i++)if(SELECTORS[i][0]==key.proto&&SELECTORS[i][1]==key.remotePort&&protocols[i]!=INHERIT)return protocols[i];
         if(app==null)return fallback; // fixed resolver only, no other unidentified traffic
         if(app.role!=INHERIT)return app.role;
         int role=categories[app.category];return role==INHERIT?fallback:role;
+    }
+    int homeDnsExit(Key key,App app,Set<Integer> authorized){
+        if(key==null||app==null||key.remotePort!=53||(key.proto!=6&&key.proto!=17)||key.fixedDns()
+            ||!authorized.contains(key.remote)||choose(key,app,false)!=HOME)return DROP;
+        int selector=selector(key);
+        return selector>=0&&protocols[selector]!=DROP?HOME:DROP;
     }
     // Global preserves the previous setting. Follow mode has an explicitly
     // configured resolver for unattributed system queries; strict denies them.
@@ -68,7 +106,8 @@ final class NativeAppRoutingPolicy {
         if(unattributed&&strategy==DNS_STRICT)return DROP;
         int eligible=choose(key,app,unattributed);
         if(eligible!=A&&eligible!=B)return DROP;
-        return strategy==DNS_GLOBAL||unattributed?configured:eligible;
+        int role=strategy==DNS_GLOBAL||unattributed?configured:eligible;
+        return activeRole(role,count)?role:DROP;
     }
     static final class Key {
         final int remote,localPort,remotePort,proto;

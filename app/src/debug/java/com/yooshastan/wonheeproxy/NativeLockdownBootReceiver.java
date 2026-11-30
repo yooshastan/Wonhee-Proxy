@@ -12,6 +12,10 @@ public final class NativeLockdownBootReceiver extends BroadcastReceiver {
         UserManager user=context.getSystemService(UserManager.class);
         if(user==null||!user.isUserUnlocked())return;
         try{
+            if(NativeRecoveryMonitor.pausedForDisconnect(context)){
+                NativeBootAudit.record(context,"boot","BOOT_COMPLETED · intentional disconnect; app recovery suspended");
+                return;
+            }
             if(!NativeLockdownSnapshot.present(context)){
                 NativeBootAudit.record(context,"boot","BOOT_COMPLETED · no saved opt-in");
                 return;

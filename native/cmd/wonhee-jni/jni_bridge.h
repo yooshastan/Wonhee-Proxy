@@ -29,4 +29,8 @@ void WNCloseDnsTcp(uint64_t id);
 int WNFeedDnsTcp(uint64_t id,char *packet,int size);
 int WNPollDnsTcp(uint64_t id,int kind,char *out,int capacity);
 int WNAnswerDnsTcp(uint64_t id,uint64_t token,char *answer,int size);
+int64_t WNCreateLanFlow(uint64_t session,int fd,uint32_t ip,int lp,int rp,int proto);
+void WNCloseLanFlow(uint64_t id);
+int WNFeedLanFlow(uint64_t id,char *p,int n);
+int WNPollLanFlow(uint64_t id,char *out,int cap);
 #endif
