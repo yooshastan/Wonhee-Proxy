@@ -392,8 +392,8 @@ public final class NativeAppRoutingService extends VpnService {
         physicalCallback=new ConnectivityManager.NetworkCallback(){
             @Override public void onAvailable(Network n){networkDirty.set(true);}
             @Override public void onLost(Network n){networkDirty.set(true);NativeLocalLanRelay relay=localLan;if(relay!=null)relay.linkChanged(n,true);}
-            @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){networkDirty.set(true);NativeLocalLanRelay relay=localLan;if(relay!=null)relay.linkChanged(n,false);}
-            @Override public void onLinkPropertiesChanged(Network n,LinkProperties p){networkDirty.set(true);NativeLocalLanRelay relay=localLan;if(relay!=null)relay.linkChanged(n,false);}
+            @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){networkDirty.set(true);NativeLocalLanRelay relay=localLan;if(relay!=null)relay.capabilitiesChanged(n,c);}
+            @Override public void onLinkPropertiesChanged(Network n,LinkProperties p){networkDirty.set(true);NativeLocalLanRelay relay=localLan;if(relay!=null)relay.propertiesChanged(n,p);}
         };
         try{cm().registerNetworkCallback(request,physicalCallback);callbacksRegistered=true;}
         catch(RuntimeException e){Log.i(TAG,"UNDERLAY WATCH — callback unavailable; polling retained");}
@@ -840,6 +840,7 @@ public final class NativeAppRoutingService extends VpnService {
                 if(!callbacksRegistered||!lanLink.same(NativeLocalLanLink.read(cm(),approved))||!localLanLive(approved))
                     throw new NativePeerProfiles.Rejected("LAN_LINK_CHANGED");
                 localLan=new NativeLocalLanRelay(this,lanLink,lanScope,policy,()->localLanLive(approved),()->localLanFast(approved));
+                localLan.startVerifier();
             }
             lastVerifiedUnderlay=physicalLabel(underlay);lastAndroidValidated=usable(underlay);
             validationProbePending=guardedSession()&&!lastAndroidValidated;

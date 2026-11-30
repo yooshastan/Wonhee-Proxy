@@ -14,10 +14,18 @@ final class NativeLocalLanLink {
         if(cm==null||n==null)return null;
         try{
             NetworkCapabilities caps=cm.getNetworkCapabilities(n);LinkProperties lp=cm.getLinkProperties(n);
-            if(caps==null||lp==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                ||caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)||!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                ||!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)||!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
-                ||!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)||lp.getInterfaceName()==null)return null;
+            return validCapabilities(caps)?fromProperties(n,lp):null;
+        }catch(Exception e){return null;}
+    }
+    static boolean validCapabilities(NetworkCapabilities caps){
+        return caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                &&!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                &&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+                &&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED);
+    }
+    static NativeLocalLanLink fromProperties(Network n,LinkProperties lp){
+        if(n==null||lp==null||lp.getInterfaceName()==null)return null;
+        try{
             String local=null;TreeSet<String> ranges=new TreeSet<>();
             for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress() instanceof Inet4Address){
                 String host=a.getAddress().getHostAddress();int ip=MultiTunnelIpv4Rewriter.parseIpv4(host),bits=a.getPrefixLength();

@@ -13,3 +13,9 @@ javac -d "$DIR" \
   core-tests/NativeLocalLanPolicyTest.java
 java -cp "$DIR" com.yooshastan.wonheeproxy.NativeTunnelLabelsTest
 java -cp "$DIR" com.yooshastan.wonheeproxy.NativeLocalLanPolicyTest
+
+# Monotonic proof epoch and expiry regression (pure JVM).
+PROOF_OUT=$(mktemp -d)
+trap 'rm -rf "$PROOF_OUT"' EXIT
+javac -d "$PROOF_OUT" app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanProof.java core-tests/NativeLocalLanProofTest.java
+java -cp "$PROOF_OUT" com.yooshastan.wonheeproxy.NativeLocalLanProofTest

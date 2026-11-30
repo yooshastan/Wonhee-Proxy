@@ -34,6 +34,8 @@ type LanFlow struct{
  created time.Time
  accepted atomic.Bool
  finishedAt atomic.Int64
+ streamError atomic.Bool
+ queueDrops atomic.Uint64
 }
 func lanPrivate(ip uint32)bool{return ip>>24==10||ip&0xfff00000==0xac100000||ip&0xffff0000==0xc0a80000}
 func lanPort(p uint16)bool{return p!=0&&p!=53&&p!=853&&p!=5353&&p!=1900}
@@ -70,7 +72,7 @@ func(f *LanFlow) Feed(p []byte)bool{
 func(f *LanFlow) emit(p []byte){
  if !f.matches(p,true){return}
  select{case <-f.done:return;default:}
- select{case f.packets<-p:default:}
+ select{case f.packets<-p:default:f.queueDrops.Add(1)}
 }
 func(f *LanFlow) Poll()[]byte{
  select{case <-f.done:return nil;default:}
@@ -80,11 +82,16 @@ func(f *LanFlow) Poll()[]byte{
 // time to drain, or the virtual client never completed its handshake.
 // The caller owns Close and removes the exact tuple; no live flow eviction.
 func(f *LanFlow) markFinished(){f.finishedAt.CompareAndSwap(0,int64(time.Since(f.created))+1)}
-func(f *LanFlow) Reclaimable()bool{
- if f.proto==6&&!f.accepted.Load()&&time.Since(f.created)>=15*time.Second{return true}
+func(f *LanFlow) ReclaimReason()int{
+ if f.proto==6&&!f.accepted.Load()&&time.Since(f.created)>=15*time.Second{return 3}
  end:=f.finishedAt.Load()
- return end>0&&len(f.packets)==0&&time.Since(f.created)-time.Duration(end-1)>=3*time.Second
+ if end>0&&len(f.packets)==0&&time.Since(f.created)-time.Duration(end-1)>=3*time.Second{
+  if f.streamError.Load(){return 4};return 2
+ }
+ return 0
 }
+func(f *LanFlow) Reclaimable()bool{return f.ReclaimReason()!=0}
+func(f *LanFlow) TakeQueueDrops()uint64{return f.queueDrops.Swap(0)}
 func(f *LanFlow) readTCP(){
  defer f.wg.Done()
  buf:=make([]byte,1280);sizes:=make([]int,1)
@@ -96,7 +103,7 @@ func halfClose(c net.Conn){if w,ok:=c.(interface{CloseWrite()error});ok{_ = w.Cl
 func(f *LanFlow) serveTCP(){
  defer f.wg.Done()
  defer f.markFinished()
- c,e:=f.listener.Accept();if e!=nil{return}
+ c,e:=f.listener.Accept();if e!=nil{f.streamError.Store(true);return}
  f.accepted.Store(true)
  defer c.Close()
  f.mu.Lock()
@@ -106,7 +113,7 @@ func(f *LanFlow) serveTCP(){
  _=f.listener.Close()
  _=c.SetDeadline(time.Now().Add(5*time.Minute));_=f.conn.SetDeadline(time.Now().Add(5*time.Minute))
  finished:=make(chan struct{})
- go func(){defer close(finished);if _,err:=io.Copy(f.conn,c);err!=nil{_=f.conn.Close();_=c.Close();return};halfClose(f.conn)}()
+ go func(){defer close(finished);if _,err:=io.Copy(f.conn,c);err!=nil{f.streamError.Store(true);_=f.conn.Close();_=c.Close();return};halfClose(f.conn)}()
  if _,err:=io.Copy(c,f.conn);err!=nil{_=f.conn.Close();_=c.Close()}else{halfClose(c)}
  <-finished
  _=f.conn.Close()
@@ -116,7 +123,7 @@ func(f *LanFlow) readUDP(){
  defer f.markFinished()
  buf:=make([]byte,1253)
  for{
-  n,e:=f.conn.Read(buf);if e!=nil{return};if n>1252{continue}
+  n,e:=f.conn.Read(buf);if e!=nil{f.streamError.Store(true);return};if n>1252{continue}
   b:=make([]byte,28+n);b[0]=0x45;b[8]=64;b[9]=17
   binary.BigEndian.PutUint16(b[2:4],uint16(len(b)))
   binary.BigEndian.PutUint32(b[12:16],f.ip);binary.BigEndian.PutUint32(b[16:20],0x0afd0001)
@@ -131,7 +138,7 @@ func(f *LanFlow) writeUDP(){
  defer f.wg.Done()
  defer f.markFinished()
  for{select{case <-f.done:return;case b:=<-f.writes:
-  _=f.conn.SetWriteDeadline(time.Now().Add(2*time.Second));if n,e:=f.conn.Write(b);e!=nil||n!=len(b){return}
+  _=f.conn.SetWriteDeadline(time.Now().Add(2*time.Second));if n,e:=f.conn.Write(b);e!=nil||n!=len(b){f.streamError.Store(true);return}
  }}
 }
 func(f *LanFlow) Close(){

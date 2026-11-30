@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(205)' in gradle
+assert 'versionCode.set(206)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.7-lan-performance-preview')" in gradle
+assert "versionName.set('0.33.8-lan-fastpath-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -699,15 +699,21 @@ assert 's.isAlwaysOn()||s.isLockdownEnabled()' in disconnect and 'captureIntact(
 stop=app_routing.split('private void requestStop(){',1)[1].split('@Override public void onRevoke()',1)[0]
 assert 'stopping=true;' in stop and 'worker.interrupt()' in stop and 'retireLocalLan()' not in stop
 assert 'STOP CLEANUP — LAN and DNS retired' in app_routing and 'STOP CLEANUP — TUN descriptor released' in app_routing
-assert 'if(n==-2){finished=true;break;}' in lan_relay and 'capacityDenied' in lan_relay
-assert 'if(!current()){close();return Collections.emptyList();}' in lan_relay
+assert 'if(n==-2||n==-3||n==-4)' in lan_relay and 'capacityDenied' in lan_relay
+assert 'if(!current())return Collections.emptyList();' in lan_relay
 assert 'Reclaimable()bool' in lan_native
 
 assert 'key.proto==6&&!syn?lan.tcpOwner(key,now):-1' in app_routing
 assert 'if(owner<0&&(syn||key.proto==17))' in app_routing
-assert 'private static final long PROOF_MS=20' in lan_relay and 'proofAt=-1;' in lan_relay
-assert 'currentFresh()||!allowed(f.key,app)||!service.protectLocal' in lan_relay
-assert 'currentFresh()||!allowed(f.key,app))return false;\n        long h=' in lan_relay
+assert 'scheduleWithFixedDelay(this::refreshProof,0,30,TimeUnit.MILLISECONDS)' in lan_relay
+assert 'proof.invalidate();' in lan_relay and 'proof.expired(now)' in lan_relay
+assert 'if(!openingAllowed(f,app,generation)||!service.protectLocal' in lan_relay
+assert 'long generation=openingProof();' in lan_relay
+assert 'localLan.startVerifier()' in app_routing
+assert 'relay.capabilitiesChanged(n,c)' in app_routing and 'relay.propertiesChanged(n,p)' in app_routing
+assert 'if(n<=-100)' in lan_relay and 'TakeQueueDrops()' in lan_native
+current=lan_relay.split('private boolean current(){',1)[1].split('private long openingProof()',1)[0]
+assert 'verifyLink()' not in current and 'live.getAsBoolean()' not in current and 'proof.valid(now)' in current
 assert 'if(!lan.replyAllowed())break;' in app_routing
 
 assert 'if len(lanFlows)>=48{return -1}' in (root / 'native/cmd/wonhee-jni/dns_jni.go').read_text()

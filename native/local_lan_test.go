@@ -133,3 +133,15 @@ func TestLanConcurrentTCPFlows(t *testing.T){
   }
  }
 }
+
+func TestLanQueuePressureAndReclaimReasons(t *testing.T){
+ f:=&LanFlow{proto:6,created:time.Now().Add(-20*time.Second),packets:make(chan []byte,1)}
+ if f.ReclaimReason()!=3{t.Fatal("handshake reason")}
+ f.accepted.Store(true)
+ f.finishedAt.Store(int64(15*time.Second)+1)
+ if f.ReclaimReason()!=2{t.Fatal("completion reason")}
+ f.streamError.Store(true)
+ if f.ReclaimReason()!=4{t.Fatal("stream error reason")}
+ f.queueDrops.Add(7)
+ if f.TakeQueueDrops()!=7||f.TakeQueueDrops()!=0{t.Fatal("queue drop accounting")}
+}
