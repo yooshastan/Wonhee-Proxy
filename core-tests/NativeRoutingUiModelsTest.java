@@ -25,6 +25,10 @@ public class NativeRoutingUiModelsTest {
   for(String bad:new String[]{"10.6.0.2/32","8.8.8.8/32","10.6.0.1/32,10.6.0.1/32","10.6.0.0/24"})try{NativeHomeRoutes.authorizedDns(asus,scope,bad);throw new AssertionError("unauthorized DNS");}catch(IllegalArgumentException expected){}
   try{NativeHomeRoutes.authorizedDns(asus,"10.0.0.0/24","10.6.0.1/32");throw new AssertionError("DNS outside scope");}catch(IllegalArgumentException expected){}
   if(!NativeHomeRoutes.normalize("10.0.0.0/24, 10.6.0.0/24").equals(scope))throw new AssertionError("normalization");
+  if(!NativeHomeRoutes.normalizeUserInput("10.77.0.1, 192.168.50.0/24").equals("10.77.0.1/32,192.168.50.0/24"))throw new AssertionError("bare host normalization");
+  if(!NativeHomeRoutes.covers(asus,NativeHomeRoutes.normalizeUserInput("10.77.0.1")))throw new AssertionError("ASUS host coverage");
+  for(String bad:new String[]{"8.8.8.8","0.0.0.0/0","::/0","10.77.0.1,10.77.0.0/24","10.77.0.1,"})
+      try{NativeHomeRoutes.normalizeUserInput(bad);throw new AssertionError("unsafe host input accepted");}catch(IllegalArgumentException expected){}
   if(!NativeHomeRoutes.restoreSelection(asus,scope,"").equals(scope))throw new AssertionError("multi-range restore");
   for(String bad:new String[]{"0.0.0.0/0","::/0","10.0.0.0/24,fd00::/64","10.0.0.0/24,10.0.0.1/32","10.253.0.0/24","10.0.0.0/24,","10.0.0.0/24,8.8.8.8/32"})
       if(NativeHomeRoutes.covers(asus,bad))throw new AssertionError("invalid scope accepted");
