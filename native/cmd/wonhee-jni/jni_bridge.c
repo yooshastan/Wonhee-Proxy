@@ -326,8 +326,8 @@ Java_com_yooshastan_wonheeproxy_NativeAdvancedDnsBridge_answerTcp(JNIEnv *env,jc
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_yooshastan_wonheeproxy_NativeLocalLanBridge_create(JNIEnv *env,jclass cls,jint fd,jint ip,jint lp,jint rp,jint proto){
- (void)env;(void)cls;return WNCreateLanFlow(fd,(uint32_t)ip,lp,rp,proto);
+Java_com_yooshastan_wonheeproxy_NativeLocalLanBridge_create(JNIEnv *env,jclass cls,jlong session,jint fd,jint ip,jint lp,jint rp,jint proto){
+ (void)env;(void)cls;return WNCreateLanFlow((uint64_t)session,fd,(uint32_t)ip,lp,rp,proto);
 }
 JNIEXPORT void JNICALL
 Java_com_yooshastan_wonheeproxy_NativeLocalLanBridge_close(JNIEnv *env,jclass cls,jlong id){(void)env;(void)cls;WNCloseLanFlow((uint64_t)id);}

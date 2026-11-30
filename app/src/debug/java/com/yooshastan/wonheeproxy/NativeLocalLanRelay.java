@@ -12,6 +12,8 @@ import java.util.function.BooleanSupplier;
  * No hostname resolution, route exclusions, arbitrary listener or direct fallback. */
 final class NativeLocalLanRelay implements AutoCloseable {
     private static final int LIMIT=48;
+    private static final java.util.concurrent.atomic.AtomicLong NEXT_SESSION=new java.util.concurrent.atomic.AtomicLong();
+    private final long nativeSession=NEXT_SESSION.incrementAndGet();
     private final NativeAppRoutingService service;
     final NativeLocalLanLink link;
     private final NativeLocalLanPolicy.Scope scope;
@@ -160,7 +162,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
     private boolean activate(Flow f,ParcelFileDescriptor fd,byte[] first,NativeAppRoutingPolicy.App app){
         long generation=openingProof();
         if(!openingAllowed(f,app,generation))return false;
-        long h=NativeLocalLanBridge.create(fd.getFd(),f.key.remote,f.key.localPort,f.key.remotePort,f.key.proto);
+        long h=NativeLocalLanBridge.create(nativeSession,fd.getFd(),f.key.remote,f.key.localPort,f.key.remotePort,f.key.proto);
         if(h<=0)return false;
         boolean attached=false;
         try{

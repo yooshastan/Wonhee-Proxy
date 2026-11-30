@@ -72,6 +72,7 @@ func TestLanCompletedFlowReclaimGate(t *testing.T){
 }
 
 func TestLanConcurrentTCPFlows(t *testing.T){
+ var pool LanTCPPool
  const count=24
  const payloadSize=64*1024
  dev,network,err:=netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.253.0.1")},nil,1280)
@@ -104,7 +105,7 @@ func TestLanConcurrentTCPFlows(t *testing.T){
    if f==nil{
     if p[33]&0x17!=2||len(flows)>=count{t.Fatal("unexpected tuple")}
     a,b:=net.Pipe();peers=append(peers,b)
-    f,err=NewLanFlow(a,0xc0a8320a,port,8080,6);if err!=nil{a.Close();t.Fatal(err)}
+    f,err=pool.NewFlow(1,a,0xc0a8320a,port,8080,6);if err!=nil{a.Close();t.Fatal(err)}
     flows[port]=f
     go func(c net.Conn){defer c.Close();buf:=make([]byte,payloadSize);if _,e:=io.ReadFull(c,buf);e==nil{_,_=c.Write(buf)}}(b)
    }
@@ -116,6 +117,8 @@ func TestLanConcurrentTCPFlows(t *testing.T){
   }
  }
  if len(flows)!=count{t.Fatal("concurrent tuple count")}
+ if len(pool.groups)!=1{t.Fatal("expected one shared stack")}
+ for _,f:=range flows{if f.shared==nil{t.Fatal("not sharing TCP stack")}}
  replies:=make(chan error,count)
  for i,c:=range clients{go func(i int,c net.Conn){
   _=c.SetDeadline(time.Now().Add(15*time.Second));q:=bytes.Repeat([]byte{byte(i),0xaa,0x55,byte(i)},payloadSize/4)
@@ -147,4 +150,27 @@ func TestLanQueuePressureAndReclaimReasons(t *testing.T){
  if f.ReclaimReason()!=4{t.Fatal("stream error reason")}
  f.queueDrops.Add(7)
  if f.TakeQueueDrops()!=7||f.TakeQueueDrops()!=0{t.Fatal("queue drop accounting")}
+}
+
+func TestLanSharedSessionAndTupleIsolation(t *testing.T){
+ var p LanTCPPool
+ a,b:=net.Pipe();defer b.Close()
+ f,e:=p.NewFlow(1,a,0xc0a8320a,23456,8080,6);if e!=nil{t.Fatal(e)};defer f.Close()
+ x,y:=net.Pipe();defer y.Close()
+ g,e:=p.NewFlow(1,x,0xc0a8320a,23457,8080,6);if e!=nil{t.Fatal(e)};defer g.Close()
+ if f.shared!=g.shared{t.Fatal("same endpoint not shared")}
+ x2,y2:=net.Pipe();defer x2.Close();defer y2.Close()
+ if h,e:=p.NewFlow(1,x2,0xc0a8320a,23456,8080,6);e==nil{h.Close();t.Fatal("duplicate tuple")}
+ x3,y3:=net.Pipe();defer y3.Close()
+ h,e:=p.NewFlow(2,x3,0xc0a8320a,23456,8080,6);if e!=nil{t.Fatal(e)};defer h.Close()
+ if h.shared==f.shared{t.Fatal("cross session shared")}
+ x4,y4:=net.Pipe();defer y4.Close()
+ k,e:=p.NewFlow(1,x4,0xc0a8320b,23456,8080,6);if e!=nil{t.Fatal(e)};defer k.Close()
+ if k.shared==f.shared{t.Fatal("cross destination shared")}
+ f.Close()
+ x5,y5:=net.Pipe();defer y5.Close()
+ reused,e:=p.NewFlow(1,x5,0xc0a8320a,23456,8080,6);if e!=nil{t.Fatal(e)};defer reused.Close()
+ if reused.shared!=nil{t.Fatal("retired port reused in shared stack")}
+ g.Close();h.Close();k.Close();reused.Close()
+ if len(p.groups)!=0{t.Fatal("shared stack retained after last owner")}
 }

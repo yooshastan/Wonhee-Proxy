@@ -15,13 +15,15 @@ import (
 
 // LanFlow owns a previously connected, physically bound socket supplied by
 // Android. It never dials, resolves names, or chooses an upstream destination.
-// A separate in-memory endpoint is scoped to one captured IPv4 tuple.
+// Every flow is scoped to one captured IPv4 tuple; TCP may share an
+// in-memory stack with other independently admitted tuples at its endpoint.
 type LanFlow struct{
  conn net.Conn
  ip uint32
  lp,rp uint16
  proto byte
  dev tun.Device
+ shared *lanSharedEndpoint
  listener net.Listener
  packets chan []byte
  writes chan []byte
@@ -104,17 +106,21 @@ func(f *LanFlow) serveTCP(){
  defer f.wg.Done()
  defer f.markFinished()
  c,e:=f.listener.Accept();if e!=nil{f.streamError.Store(true);return}
+ _=f.listener.Close()
+ f.serveTCPConn(c)
+}
+func(f *LanFlow) serveTCPConn(c net.Conn){
+ defer f.markFinished()
  f.accepted.Store(true)
  defer c.Close()
  f.mu.Lock()
  select{case <-f.done:f.mu.Unlock();return;default:}
  f.client=c;f.mu.Unlock()
  // Only one virtual client and one preconnected upstream per tuple.
- _=f.listener.Close()
  _=c.SetDeadline(time.Now().Add(5*time.Minute));_=f.conn.SetDeadline(time.Now().Add(5*time.Minute))
  finished:=make(chan struct{})
  go func(){defer close(finished);if _,err:=io.Copy(f.conn,c);err!=nil{f.streamError.Store(true);_=f.conn.Close();_=c.Close();return};halfClose(f.conn)}()
- if _,err:=io.Copy(c,f.conn);err!=nil{_=f.conn.Close();_=c.Close()}else{halfClose(c)}
+ if _,err:=io.Copy(c,f.conn);err!=nil{f.streamError.Store(true);_=f.conn.Close();_=c.Close()}else{halfClose(c)}
  <-finished
  _=f.conn.Close()
 }
@@ -146,7 +152,7 @@ func(f *LanFlow) Close(){
   close(f.done);_=f.conn.Close()
   if f.listener!=nil{_=f.listener.Close()}
   f.mu.Lock();if f.client!=nil{_=f.client.Close()};f.mu.Unlock()
-  f.feedMu.Lock();if f.dev!=nil{_=f.dev.Close()};f.feedMu.Unlock()
+  f.feedMu.Lock();if f.shared!=nil{f.shared.pool.remove(f)}else if f.dev!=nil{_=f.dev.Close()};f.feedMu.Unlock()
   f.wg.Wait()
  })
 }

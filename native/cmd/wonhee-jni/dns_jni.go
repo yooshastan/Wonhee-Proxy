@@ -115,9 +115,10 @@ func WNAnswerDnsTcp(id C.uint64_t,token C.uint64_t,answer *C.char,size C.int) C.
 var lanMu sync.Mutex
 var lanNext atomic.Uint64
 var lanFlows=map[uint64]*dualwg.LanFlow{}
+var lanTCPPool dualwg.LanTCPPool
 //export WNCreateLanFlow
-func WNCreateLanFlow(fd C.int,ip C.uint32_t,lp,rp,proto C.int) C.int64_t{
- if fd<0||lp<1||lp>65535||rp<1||rp>65535||(proto!=6&&proto!=17){return -1}
+func WNCreateLanFlow(session C.uint64_t,fd C.int,ip C.uint32_t,lp,rp,proto C.int) C.int64_t{
+ if session==0||fd<0||lp<1||lp>65535||rp<1||rp>65535||(proto!=6&&proto!=17){return -1}
  dup,err:=unix.FcntlInt(uintptr(fd),unix.F_DUPFD_CLOEXEC,0);if err!=nil{return -1}
  file:=os.NewFile(uintptr(dup),"wonhee-local-lan");if file==nil{unix.Close(dup);return -1}
  conn,err:=net.FileConn(file);file.Close();if err!=nil{return -1}
@@ -130,7 +131,7 @@ func WNCreateLanFlow(fd C.int,ip C.uint32_t,lp,rp,proto C.int) C.int64_t{
  }
  lanMu.Lock();defer lanMu.Unlock()
  if len(lanFlows)>=48{return -1}
- flow,err:=dualwg.NewLanFlow(conn,uint32(ip),uint16(lp),uint16(rp),byte(proto));if err!=nil{return -1}
+ flow,err:=lanTCPPool.NewFlow(uint64(session),conn,uint32(ip),uint16(lp),uint16(rp),byte(proto));if err!=nil{return -1}
  id:=lanNext.Add(1);lanFlows[id]=flow;keep=true;return C.int64_t(id)
 }
 func lanFlow(id C.uint64_t)*dualwg.LanFlow{lanMu.Lock();defer lanMu.Unlock();return lanFlows[uint64(id)]}

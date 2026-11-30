@@ -718,3 +718,10 @@ assert 'if(!lan.replyAllowed())break;' in app_routing
 
 assert 'if len(lanFlows)>=48{return -1}' in (root / 'native/cmd/wonhee-jni/dns_jni.go').read_text()
 assert 'peakFlows=Math.max(peakFlows,flows.size())' in lan_relay
+
+lan_shared=(root / 'native/local_lan_shared.go').read_text()
+assert 'session uint64;ip uint32;port uint16' in lan_shared
+assert 'duplicate LAN tuple' in lan_shared and 'g.used[lp/64]&mask!=0' in lan_shared
+assert 'f.matches(p,true)' in lan_shared and 'remote.IP.Equal(net.IPv4(10,253,0,1))' in lan_shared
+assert 'net.Dial(' not in lan_shared and 'DialContext' not in lan_shared
+assert 'NativeLocalLanBridge.create(nativeSession,fd.getFd(),' in lan_relay
