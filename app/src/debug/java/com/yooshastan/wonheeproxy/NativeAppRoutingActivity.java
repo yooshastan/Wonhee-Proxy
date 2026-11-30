@@ -169,7 +169,8 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Select Enhanced Mode (requires root)",this::chooseEnhancedVpn);
         prepareUpdateProtection=button(root,"Prepare for update",this::prepareForUpdate);
         button(root,"Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
-        button(root,"Retry persistent connection",this::retryPersistentConnection);
+        button(root,"Retry Android lockdown connection",this::retryPersistentConnection);
+        label(root,"Saving persistent protection does not enable Android lockdown. Enable both Android VPN switches before retrying. For everyday VPN without lockdown, use Connect.",14);
         LinearLayout protectionRoot=root;
         root=fold(protectionRoot,"Protection modes & firewall");
         label(root,"Advanced protection and diagnostics",18);
@@ -469,7 +470,7 @@ public final class NativeAppRoutingActivity extends Activity {
             +"\nSaved startup · "+(NativeLockdownSnapshot.present(this)?"Present":"None"));
         if(webTestStatus!=null){webTestStatus.setVisibility(active?View.VISIBLE:View.GONE);webTestStatus.setText("Protected internet · "+(active?prefs.getString("protectedWebTest","Not tested"):"Not active"));}
         if(webTestButton!=null){webTestButton.setVisibility(active?View.VISIBLE:View.GONE);webTestButton.setEnabled(freshGuard);}
-        if(homeRetry!=null){homeRetry.setVisibility(!busy&&NativeLockdownSnapshot.present(this)&&!NativeEgressGuard.pending(this)?View.VISIBLE:View.GONE);homeRetry.setEnabled(!rootRecoveryBusy&&!disconnectInProgress);}
+        if(homeRetry!=null){homeRetry.setText("Retry Android lockdown connection");homeRetry.setVisibility(!busy&&NativeLockdownSnapshot.present(this)&&!NativeEgressGuard.pending(this)?View.VISIBLE:View.GONE);homeRetry.setEnabled(!rootRecoveryBusy&&!disconnectInProgress);}
         if(prepareUpdateHome!=null)prepareUpdateHome.setEnabled(!rootRecoveryBusy);
         if(prepareUpdateProtection!=null)prepareUpdateProtection.setEnabled(!rootRecoveryBusy);
         if(everydayButton!=null)everydayButton.setEnabled(canStageStandard());
@@ -1221,6 +1222,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(report.contains("PEER_HANDSHAKE_TIMEOUT"))return "One or more required Internet tunnels did not authenticate. Check the peer status, endpoint, connection and router/server configuration. Home alone may be unavailable without blocking the Internet exits.";
         if(report.contains("SECURE_BOOTSTRAP_FAILED"))return "Secure endpoint lookup failed. Check the network and the configured endpoint; no insecure lookup or fallback was used.";
         if(report.contains("NO_ELIGIBLE_PHYSICAL_NETWORK"))return "No eligible Wi-Fi or cellular network was found. Check connectivity and firewall permissions.";
+        if(report.contains("LOCKDOWN_SWITCHES_NOT_ENABLED"))return "Saved persistent protection requires Android Always-on VPN and Block connections without VPN. Enable both in Android VPN settings, or use ordinary Connect with both off. No persistent capture was started.";
         if(report.contains("saved lockdown configuration")||report.contains("LOCKDOWN"))return "Check the saved configuration and Android Always-on VPN / Block connections without VPN settings. Do not disable protection to bypass a failure.";
         if(report.contains("EGRESS")||report.contains("root-egress"))return "Root firewall protection could not be verified. Inspect the owned guard under Protection; do not clear app data or bypass the guard.";
         if(report.contains("HOME_CIDR")||report.contains("home-route"))return "Check the confirmed Home networks and imported Home profile under Tunnels.";
