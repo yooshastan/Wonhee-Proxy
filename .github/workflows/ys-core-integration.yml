@@ -1,0 +1,31 @@
+name: Wonhee YS Core integration native-only checks
+on:
+  push:
+    branches: [feature/ys-core-060-role-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.5'
+          cache: false
+      - name: Verify dependencies and native regressions
+        working-directory: native
+        run: |
+          go mod verify
+          go test -race -count=1 ./...
+      - name: Android ARM64 compile only
+        working-directory: native
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: '0'
+        run: go build ./...
