@@ -105,6 +105,8 @@ public final class NativeAppRoutingActivity extends Activity {
         webTestStatus=label(root,"Protected internet check · not tested",13);
         webTestButton=button(root,"Check protected internet",()->new android.app.AlertDialog.Builder(this).setTitle("Check protected internet?").setMessage("Sends a fixed DNS query and authenticated HTTPS request to connectivitycheck.gstatic.com through each configured active DNS exit, only with a verified root guard. Does not change Android Wi-Fi validation, routing, or lockdown. No direct fallback.").setPositiveButton("Check",(d,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.WEB_TEST))).setNegativeButton("Cancel",null).show());
         homeRetry=button(root,"Retry saved persistent connection",this::retryPersistentConnection);
+        button(root,"Verify saved profiles",this::showProfileAudit);
+        button(root,"Protection mode · Standard / Enhanced",()->showPage(3));
         guidedProtectionHome=button(root,"Set up persistent protection",this::guidePersistentProtection);
         LinearLayout homeTools=fold(root,"Settings, backup & maintenance");
         prepareUpdateHome=button(homeTools,"Prepare for update",this::prepareForUpdate);
@@ -126,6 +128,7 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"2 · Import your encrypted WireGuard profiles",18);
         label(root,"Importing a profile saves it. Only the connection type you choose determines which tunnels are enabled. You can keep unused profiles for later.",14);
         profiles=label(root,"",14);
+        button(root,"Verify saved profiles",this::showProfileAudit);
         for(int i=0;i<3;i++){
             final int slot=i;
             LinearLayout tunnelCard=panel(root,CARD);
@@ -135,7 +138,7 @@ public final class NativeAppRoutingActivity extends Activity {
             button(tunnelCard,"Import or replace profile",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT+slot));
             EditText ip=new EditText(this);ip.setSingleLine(true);ip.setSaveEnabled(false);ip.setHint("Hostname only: numeric override; blank = secure DNS");ip.setText(draft.getString("endpointOverride"+i,""));overrides[i]=ip;LinearLayout endpointOptions=fold(tunnelCard,"Advanced endpoint override");endpointOptions.addView(ip);
         }
-        button(root,"Verify saved profiles",()->{String audit=NativePeerProfiles.audit(this,draft.getBoolean(HOME_RECONFIRM,false)?"":draft.getString(CONFIRMED_HOME,""));android.util.Log.i("WonheeProfileAudit",audit);new android.app.AlertDialog.Builder(this).setTitle("Saved profile integrity").setMessage(audit).setPositiveButton("OK",null).show();});
+        
         // Keep legacy preference/intent representation, but do not expose
         // conflicting independent checkboxes to customers.
         singleExit=new CheckBox(this);singleExit.setChecked(draft.getBoolean("singleExit",!draft.contains("home")));singleExit.setVisibility(View.GONE);root.addView(singleExit);
@@ -1185,6 +1188,20 @@ public final class NativeAppRoutingActivity extends Activity {
             Intent consent=VpnService.prepare(this);if(consent!=null)startActivityForResult(consent,VPN);else launch();
         }catch(Exception e){showSetupFailure(e);}
     }
+    private void showProfileAudit(){
+        String audit=NativePeerProfiles.audit(this,draft.getBoolean(HOME_RECONFIRM,false)?"":draft.getString(CONFIRMED_HOME,""));
+        String draftStatus="Current setup: ";
+        try{makeIntent();draftStatus+="valid (offline)";}
+        catch(Exception e){String code=e instanceof NativePeerProfiles.Rejected?((NativePeerProfiles.Rejected)e).code:"SETUP_VALIDATION_REFUSED";draftStatus+=code.matches("[A-Za-z0-9_/-]{1,160}")?code:"SETUP_VALIDATION_REFUSED";}
+        String savedStatus="Saved persistent setup: not configured";
+        if(NativeLockdownSnapshot.present(this)){
+            try{Intent saved=NativeLockdownSnapshot.restore(this);NativePeerProfiles.validateOffline(this,saved);savedStatus="Saved persistent setup: valid (offline)";}
+            catch(Exception|LinkageError e){String code=e instanceof NativePeerProfiles.Rejected?((NativePeerProfiles.Rejected)e).code:"SAVED_CONFIGURATION_REFUSED";savedStatus="Saved persistent setup: "+(code.matches("[A-Za-z0-9_/-]{1,160}")?code:"SAVED_CONFIGURATION_REFUSED");}
+        }
+        String report=audit+"\n\n"+draftStatus+"\n"+savedStatus+"\nOffline checks only; no network or configuration changes.";
+        android.util.Log.i("WonheeProfileAudit",report);
+        new android.app.AlertDialog.Builder(this).setTitle("Saved profile integrity").setMessage(report).setPositiveButton("OK",null).show();
+    }
     private void showSetupFailure(Exception e){
         String reason=preflightReason(e);
         String diagnostic=e instanceof NativePeerProfiles.Rejected?((NativePeerProfiles.Rejected)e).code:"SETUP_VALIDATION_REFUSED";
@@ -1194,7 +1211,9 @@ public final class NativeAppRoutingActivity extends Activity {
         if(e instanceof NativePeerProfiles.Rejected&&((NativePeerProfiles.Rejected)e).code.equals("PRIVATE_DNS_NOT_OFF"))
             dialog.setPositiveButton("Network settings",(d,b)->startActivity(new Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)));
         else dialog.setPositiveButton("Review setup",(d,b)->showPage(1));
-        dialog.setNeutralButton("Protection",(d,b)->showPage(3)).setNegativeButton("Close",null).show();
+        if(NativeLockdownSnapshot.present(this)&&!NativeEgressGuard.pending(this)&&!NativeAppRoutingService.running())dialog.setNeutralButton("Retry saved connection",(d,b)->retryPersistentConnection());
+        else dialog.setNeutralButton("Protection",(d,b)->showPage(3));
+        dialog.setNegativeButton("Close",null).show();
     }
     private static String failureGuidance(String report){
         if(report.contains("PRIVATE_DNS_NOT_OFF")||report.contains("PRIVATE_DNS_CHANGED")||report.contains("private-dns-changed"))return "Android Private DNS must be Off for this preview. Open Android network settings, then retry.";
@@ -1282,14 +1301,13 @@ public final class NativeAppRoutingActivity extends Activity {
                 for(String member:shared){int j=Arrays.asList(names).indexOf(member);if(!included.contains(member)||j<0||appCat[j]!=appCat[i]||appRole[j]!=appRole[i])throw new NativePeerProfiles.Rejected("SHARED_UID_REQUIRES_ALL_MEMBERS_SAME_RULE_OR_ALL_APP_MODE");}
             }
         }
-        String[] checked=NativePeerProfiles.prepare(this,useHome,ips,new String[3],null,true,single);
-        try{if(useHome)NativePeerProfiles.requireHomeRoute(checked[2],cidr);}finally{Arrays.fill(checked,null);}
         Intent config=new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.START)
             .putExtra("singleExit",single).putExtra("home",useHome).putExtra("homeCidr",cidr).putExtra("homeDnsHosts",homeDns).putExtra("default",def).putExtra("categories",cat).putExtra("protocols",proto)
             .putExtra("autoRecovery",autoRecovery.isChecked()).putExtra("networkPreference",networkPreference.getSelectedItemPosition()).putExtra("rootEgressGuard",rootGuardSelected()).putExtra("rootLocalDiscovery",discoverySelected()).putExtra("validationCompat",bridgeSelected()).putExtra("strictIpGuard",strictSelected()).putExtra("dnsStrategy",dnsStrategy.getSelectedItemPosition()).putExtra("dnsMode",dnsMode.getSelectedItemPosition()).putExtra("dnsProvider",dnsProvider.getSelectedItemPosition()).putExtra("dnsRole",dnsRole.getSelectedItemPosition()).putExtra("dnsAlternate",dnsAlternate.getSelectedItemPosition()).putExtra("hostsEnabled",hostsEnabled.isChecked()).putExtra("blockExternal853",blockExternal853.isChecked())
             .putExtra("bootstrapOption",bootstrapOption.getSelectedItemPosition()).putExtra("allApps",allApps.isChecked()).putExtra("apps",names).putExtra("appCategories",appCat).putExtra("appRoles",appRole).putExtra("overrides",ips);
         if(approvedLan!=null)config.putExtra("localLanRanges",approvedLanRanges).putExtra("localLanNetwork",approvedLan.network.getNetworkHandle())
             .putExtra("localLanConnected",approvedLan.ranges).putExtra("localLanAddress",approvedLan.local).putExtra("localLanInterface",approvedLan.iface);
+        NativePeerProfiles.validateOffline(this,config);
         return config;
     }
     private static String preflightReason(Exception e){
