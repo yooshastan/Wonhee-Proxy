@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(204)' in gradle
+assert 'versionCode.set(205)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.6-lan-reliability-preview')" in gradle
+assert "versionName.set('0.33.7-lan-performance-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -685,7 +685,7 @@ assert 'if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.
 assert 'continue; // never fall through to an Internet exit or Home' in app_routing
 assert 'retireLocalLan();' in app_routing and 'relay.linkChanged(n,true)' in app_routing
 assert 'native' in (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanBridge.java").read_text()
-assert 'private static final int LIMIT=16' in lan_relay and 'NativeLocalLanPolicy.permits' in lan_relay
+assert 'private static final int LIMIT=48' in lan_relay and 'NativeLocalLanPolicy.permits' in lan_relay
 assert 'service.protectLocal(fd.getFd(),link.network)' in lan_relay and 'f.key.equals(NativeAppRoutingPolicy.key(b,true))' in lan_relay
 assert 'route.hasGateway()' in lan_link and 'NetworkCapabilities.NET_CAPABILITY_VALIDATED' in lan_link
 assert 'net.Dial(' not in lan_native and 'DialContext' not in lan_native
@@ -709,3 +709,6 @@ assert 'private static final long PROOF_MS=20' in lan_relay and 'proofAt=-1;' in
 assert 'currentFresh()||!allowed(f.key,app)||!service.protectLocal' in lan_relay
 assert 'currentFresh()||!allowed(f.key,app))return false;\n        long h=' in lan_relay
 assert 'if(!lan.replyAllowed())break;' in app_routing
+
+assert 'if len(lanFlows)>=48{return -1}' in (root / 'native/cmd/wonhee-jni/dns_jni.go').read_text()
+assert 'peakFlows=Math.max(peakFlows,flows.size())' in lan_relay

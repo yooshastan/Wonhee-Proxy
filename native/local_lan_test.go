@@ -2,6 +2,7 @@ package dualwg
 import (
  "context"
  "bytes"
+ "fmt"
  "encoding/binary"
  "io"
  "net"
@@ -68,4 +69,67 @@ func TestLanCompletedFlowReclaimGate(t *testing.T){
  if !f.Reclaimable(){t.Fatal("finished drained flow retained")}
  f.finishedAt.Store(int64(time.Since(f.created))+1)
  if f.Reclaimable(){t.Fatal("FIN grace skipped")}
+}
+
+func TestLanConcurrentTCPFlows(t *testing.T){
+ const count=24
+ dev,network,err:=netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.253.0.1")},nil,1280)
+ if err!=nil{t.Fatal(err)}
+ defer dev.Close()
+ ctx,cancel:=context.WithTimeout(context.Background(),25*time.Second)
+ defer cancel()
+ type dialResult struct{c net.Conn;err error}
+ results:=make(chan dialResult,count)
+ packets:=make(chan []byte,256)
+ go func(){
+  b:=make([]byte,1280);sizes:=make([]int,1)
+  for{n,e:=dev.Read([][]byte{b},sizes,0);if e!=nil{return};if n==1{p:=append([]byte(nil),b[:sizes[0]]...);select{case packets<-p:case <-ctx.Done():return}}}
+ }()
+ flows:=map[uint16]*LanFlow{}
+ peers:=[]net.Conn{}
+ defer func(){for _,p:=range peers{p.Close()};for _,f:=range flows{f.Close()}}()
+ for i:=0;i<count;i++{go func(){c,e:=network.DialContextTCP(ctx,&net.TCPAddr{IP:net.IP{192,168,50,10},Port:8080});results<-dialResult{c,e}}()}
+ tick:=time.NewTicker(time.Millisecond);defer tick.Stop()
+ clients:=[]net.Conn{}
+ defer func(){for _,c:=range clients{c.Close()}}()
+ // Hold all established connections open before allowing any request.
+ for len(clients)<count{
+  select{
+  case <-ctx.Done():t.Fatalf("only %d concurrent TCP connections established",len(clients))
+  case p:=<-packets:
+   if len(p)<40{continue}
+   port:=binary.BigEndian.Uint16(p[20:22])
+   f:=flows[port]
+   if f==nil{
+    if p[33]&0x17!=2||len(flows)>=count{t.Fatal("unexpected tuple")}
+    a,b:=net.Pipe();peers=append(peers,b)
+    f,err=NewLanFlow(a,0xc0a8320a,port,8080,6);if err!=nil{a.Close();t.Fatal(err)}
+    flows[port]=f
+    go func(c net.Conn){defer c.Close();buf:=make([]byte,4);if _,e:=io.ReadFull(c,buf);e==nil{_,_=c.Write(buf)}}(b)
+   }
+   if !f.Feed(p){t.Fatal("TCP feed rejected")}
+  case <-tick.C:
+   for _,f:=range flows{for i:=0;i<8;i++{p:=f.Poll();if p==nil{break};if _,e:=dev.Write([][]byte{p},0);e!=nil{t.Fatal(e)}}}
+  case result:=<-results:
+   if result.err!=nil{t.Fatal(result.err)};clients=append(clients,result.c)
+  }
+ }
+ if len(flows)!=count{t.Fatal("concurrent tuple count")}
+ replies:=make(chan error,count)
+ for i,c:=range clients{go func(i int,c net.Conn){
+  _=c.SetDeadline(time.Now().Add(10*time.Second));q:=[]byte{byte(i),0xaa,0x55,byte(i)}
+  if _,e:=c.Write(q);e!=nil{replies<-e;return}
+  b:=make([]byte,len(q));_,e:=io.ReadFull(c,b);if e==nil&&!bytes.Equal(q,b){e=fmt.Errorf("cross-flow reply %d",i)}
+  replies<-e
+ }(i,c)}
+ for remaining:=count;remaining>0;{
+  select{
+  case <-ctx.Done():t.Fatal("concurrent TCP replies timed out")
+  case e:=<-replies:if e!=nil{t.Fatal(e)};remaining--
+  case p:=<-packets:
+   if len(p)>=40{if f:=flows[binary.BigEndian.Uint16(p[20:22])];f!=nil{if !f.Feed(p){t.Fatal("TCP feed rejected")}}}
+  case <-tick.C:
+   for _,f:=range flows{for i:=0;i<8;i++{p:=f.Poll();if p==nil{break};if _,e:=dev.Write([][]byte{p},0);e!=nil{t.Fatal(e)}}}
+  }
+ }
 }

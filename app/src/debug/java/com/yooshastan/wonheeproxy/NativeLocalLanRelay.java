@@ -11,7 +11,7 @@ import java.util.function.BooleanSupplier;
 /** Bounded captured-flow relay. Only explicit session-approved local unicast.
  * No hostname resolution, route exclusions, arbitrary listener or direct fallback. */
 final class NativeLocalLanRelay implements AutoCloseable {
-    private static final int LIMIT=16;
+    private static final int LIMIT=48;
     private final NativeAppRoutingService service;
     final NativeLocalLanLink link;
     private final NativeLocalLanPolicy.Scope scope;
@@ -22,10 +22,11 @@ final class NativeLocalLanRelay implements AutoCloseable {
     // All socket opening stages still require a fresh full Android/link check.
     private static final long PROOF_MS=20;
     private long proofAt=-1,proofChecks,proofNanos,proofMaxNanos,ownerLookups,ownerNanos,ownerMaxNanos,ownerReuse;
-    private final ExecutorService workers=Executors.newFixedThreadPool(4);
+    private final ExecutorService workers=Executors.newFixedThreadPool(8);
     private final Map<NativeAppRoutingPolicy.Key,Flow> flows=new HashMap<>();
     private final byte[] output=new byte[1280];
     private boolean closed;
+    private int peakFlows;
     private long sent,received,denied,failed,completed,capacityDenied,ownerDenied,policyDenied,protectFailed,bindFailed,connectFailed,connectTimeout,nativeFailed,feedFailed;
     private static final class Flow{
         final NativeAppRoutingPolicy.Key key;final int uid;
@@ -84,7 +85,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
         }
         if(flows.size()>=LIMIT){denied++;capacityDenied++;return false;}
         if(key.proto==6&&!NativeAppRoutingPolicy.syn(packet)){denied++;ownerDenied++;return false;}
-        f=new Flow(key,uid,now,seq);flows.put(key,f);
+        f=new Flow(key,uid,now,seq);flows.put(key,f);peakFlows=Math.max(peakFlows,flows.size());
         final Flow pending=f;
         try{workers.execute(()->open(pending,packet,app));return true;}
         catch(RejectedExecutionException e){flows.remove(key);failed++;return false;}
@@ -165,7 +166,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
         if(lost||!link.same(NativeLocalLanLink.read(service.getSystemService(ConnectivityManager.class),n)))close();
     }
     synchronized boolean closed(){return closed;}
-    synchronized String status(){return (closed?"Suspended · approve again for next connection":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed+" · UID lookup/reuse "+ownerLookups+"/"+ownerReuse+" · UID total/max us "+ownerNanos/1000+"/"+ownerMaxNanos/1000+" · link proof checks "+proofChecks+" total/max us "+proofNanos/1000+"/"+proofMaxNanos/1000;}
+    synchronized String status(){return (closed?"Suspended · approve again for next connection":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed+" · peak/cap "+peakFlows+"/"+LIMIT+" · UID lookup/reuse "+ownerLookups+"/"+ownerReuse+" · UID total/max us "+ownerNanos/1000+"/"+ownerMaxNanos/1000+" · link proof checks "+proofChecks+" total/max us "+proofNanos/1000+"/"+proofMaxNanos/1000;}
     private void retire(Flow f){
         f.retired=true;
         if(f.handle>0){NativeLocalLanBridge.close(f.handle);f.handle=0;}

@@ -129,7 +129,7 @@ func WNCreateLanFlow(fd C.int,ip C.uint32_t,lp,rp,proto C.int) C.int64_t{
  default:return -1
  }
  lanMu.Lock();defer lanMu.Unlock()
- if len(lanFlows)>=16{return -1}
+ if len(lanFlows)>=48{return -1}
  flow,err:=dualwg.NewLanFlow(conn,uint32(ip),uint16(lp),uint16(rp),byte(proto));if err!=nil{return -1}
  id:=lanNext.Add(1);lanFlows[id]=flow;keep=true;return C.int64_t(id)
 }
