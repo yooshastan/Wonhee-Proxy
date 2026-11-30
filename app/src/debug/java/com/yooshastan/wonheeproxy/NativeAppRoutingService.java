@@ -794,6 +794,11 @@ public final class NativeAppRoutingService extends VpnService {
                 // Immutable session snapshot: recovery cannot silently load a newly
                 // imported profile or change a resolved endpoint. No disk persistence.
                 sessionConfigs=configs.clone();sessionAddresses=addresses.clone();
+                stage="route-scope-preflight";
+                for(int i=0;i<sessionConfigs.length;i++){
+                    int code=RootlessNativeBridge.validateRouteScope(NativePeerProfiles.IDS[i],sessionConfigs[i],sessionAddresses[i],i==2?sessionHomeCidr:"");
+                    if(code!=1)throw new NativePeerProfiles.Rejected(NativePeerProfiles.SLOTS[i]+"/"+nativeStartupReason(code)+" (code "+code+")");
+                }
                 stage="native-registration";
                 createPeers();
             }finally{resolver.close();bootstrap=null;if(configs!=null)Arrays.fill(configs,null);}
