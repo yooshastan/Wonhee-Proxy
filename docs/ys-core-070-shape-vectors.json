@@ -1,0 +1,104 @@
+{
+  "revision": 1,
+  "scope": "semantic shape only; not wire or authentication proof",
+  "slots": [
+    "A4",
+    "A6",
+    "B4",
+    "B6",
+    "Home4",
+    "Home6"
+  ],
+  "vectors": [
+    {
+      "mask": 63,
+      "count": 6,
+      "families": [
+        4,
+        6,
+        4,
+        6,
+        4,
+        6
+      ],
+      "valid": true
+    },
+    {
+      "mask": 21,
+      "count": 3,
+      "families": [
+        4,
+        4,
+        4
+      ],
+      "valid": true
+    },
+    {
+      "mask": 42,
+      "count": 3,
+      "families": [
+        6,
+        6,
+        6
+      ],
+      "valid": true
+    },
+    {
+      "mask": 9,
+      "count": 2,
+      "families": [
+        4,
+        6
+      ],
+      "valid": true
+    },
+    {
+      "mask": 32,
+      "count": 1,
+      "families": [
+        6
+      ],
+      "valid": true
+    },
+    {
+      "mask": 0,
+      "count": 0,
+      "families": [],
+      "valid": false
+    },
+    {
+      "mask": 64,
+      "count": 1,
+      "families": [
+        4
+      ],
+      "valid": false
+    },
+    {
+      "mask": 3,
+      "count": 1,
+      "families": [
+        4
+      ],
+      "valid": false
+    },
+    {
+      "mask": 3,
+      "count": 2,
+      "families": [
+        6,
+        4
+      ],
+      "valid": false
+    },
+    {
+      "mask": 1,
+      "count": 1,
+      "families": [
+        4,
+        6
+      ],
+      "valid": false
+    }
+  ]
+}
