@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(213)' in gradle
+assert 'versionCode.set(214)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.34.5-persistent-startup-preview')" in gradle
+assert "versionName.set('0.35.0-customer-experience-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -765,3 +765,12 @@ assert startup.index('if(manualRetry&&!lockdownActive())') < startup.index('tun=
 assert 'discardCaptured();publishMetrics("STARTING");Thread.sleep(100);' in startup
 assert 'publishMetrics("STARTING");Thread.sleep(500);underlay=initialNetwork();' in startup
 assert 'LOCKDOWN_SWITCHES_NOT_ENABLED' in ui_activity
+
+# Customer dashboard must not infer peer verification from the draft.
+assert 'int ready=active?prefs.getInt("readyPeerMask",0):0' in ui_activity
+assert 'int total=active?prefs.getInt("activePeerCount",0):0' in ui_activity
+assert 'shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));shell.addView(nav);' in ui_activity
+assert 'styleInputs(shell);setContentView(shell);wireDraftAutosave();' in ui_activity
+assert 'this::connectFromDashboard' in ui_activity and 'this::disconnectFromDashboard' in ui_activity
+assert 'NativeAppRoutingService.running()||disconnectInProgress||rootRecoveryBusy||archiveBusy||approvedLan!=null' in ui_activity
+assert 'appearance_v1' in ui_activity and 'PRIMARY_TEXT' in ui_activity
