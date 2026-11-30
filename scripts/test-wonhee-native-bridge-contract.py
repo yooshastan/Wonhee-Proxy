@@ -638,7 +638,11 @@ assert 'policy.homeDnsExit(key,owners.get(owner),homeDnsHosts)' in app_routing
 assert 'NativePeerProfiles.requireSavedHomeDns(this,homeCidr,homeDns)' in app_routing
 assert 'homeDnsHosts' in lockdown and 'confirmedHomeDnsHosts_v1' in ui_activity
 
-assert 'NativeGuardLifecycle.switchesOff(owner,lock)' in ui_activity
+# Hidden Settings.Secure reads are diagnostic only; draft selection is not a shutdown authorization.
+assert 'NativeGuardLifecycle.switchState(' in ui_activity
+assert 'private boolean updateSwitchesOff()' not in ui_activity
+assert 'boolean allowed=pending?NativeEgressGuard.rootDisconnectSwitchesOff(this):"OFF".equals(live)' in ui_activity
+assert 'NativeAppRoutingService.running()||!NativeRecoveryMonitor.pausedForDisconnect(this)||!NativeEgressGuard.rootMaintenanceSwitchesOff(this)' in ui_activity
 assert 'NativeRecoveryMonitor.pauseForDisconnect(this)' in ui_activity
 assert 'continueDisconnect(false)' in ui_activity and 'recoverForDisconnect(this,' in ui_activity
 assert 'pausedForDisconnect(context)' in monitor and 'pausedForDisconnect(this)' in app_routing
