@@ -567,6 +567,11 @@ public final class NativeAppRoutingService extends VpnService {
         if(code==-5)return "NATIVE_DEVICE_START_FAILED";
         if(code==-6)return "HANDLE_ALLOCATION_FAILED";
         if(code==-7)return "ROUTE_SCOPE_REJECTED";
+        if(code==-31)return "ROUTE_LOCAL_IPV4_REJECTED";
+        if(code==-32)return "ROUTE_PEER_CONFIG_REJECTED";
+        if(code==-33)return "ROUTE_ROLE_REJECTED";
+        if(code==-34)return "ROUTE_HOME_SCOPE_INVALID";
+        if(code==-35)return "ROUTE_ALLOWED_IPS_COVERAGE_MISSING";
         if(code==-21)return "BIND_OR_PROTECTOR_MISSING";
         if(code==-22)return "SOCKET_DESCRIPTOR_API_UNAVAILABLE";
         if(code==-23)return "UDP_BIND_OPEN_FAILED";
