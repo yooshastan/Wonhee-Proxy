@@ -16,9 +16,11 @@ jobs:
           java-version: '17'
       - run: |
           mkdir -p /tmp/ys070
-          javac -d /tmp/ys070 app/src/debug/java/com/yooshastan/yscore/integration/{BrokerTrust,ResponseFrame,RequestFrame,CapabilityOffer,RoleEvidence}.java core-tests/YSCoreDisabledTrustTest.java core-tests/ProtocolTest.java core-tests/RoleEvidenceTest.java
+          javac -d /tmp/ys070 app/src/debug/java/com/yooshastan/yscore/integration/{BrokerTrust,ResponseFrame,RequestFrame,CapabilityOffer,RoleEvidence,DiagnosticLifecycle}.java core-tests/YSCoreDisabledTrustTest.java core-tests/ProtocolTest.java core-tests/RoleEvidenceTest.java core-tests/DiagnosticLifecycleTest.java
           java -cp /tmp/ys070 com.yooshastan.yscore.integration.YSCoreDisabledTrustTest
 
           java -cp /tmp/ys070 com.yooshastan.yscore.integration.ProtocolTest
 
           java -cp /tmp/ys070 com.yooshastan.yscore.integration.RoleEvidenceTest
+
+          java -cp /tmp/ys070 com.yooshastan.yscore.integration.DiagnosticLifecycleTest
