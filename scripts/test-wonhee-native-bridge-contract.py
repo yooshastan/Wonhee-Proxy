@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(210)' in gradle
+assert 'versionCode.set(211)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.34.2-route-preflight-preview')" in gradle
+assert "versionName.set('0.34.3-profile-integrity-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -739,3 +739,9 @@ assert 'f.nextPoll=now+f.emptyPollDelay' in lan_relay
 assert 'stage="route-scope-preflight"' in app_routing
 assert app_routing.index('stage="route-scope-preflight"') < app_routing.index('stage="native-registration"')
 assert "RootlessNativeBridge.validateRouteScope(" in app_routing
+
+# Profile import and audit safety contracts (source-level, not device persistence proof).
+assert profiles.index('if(pair.equals(identity(other)))') < profiles.index('new SecureTunnelProfileStore(context).save(')
+assert 'DUPLICATE_SLOT_NAME' in profiles
+assert 'Verify saved profiles' in ui_activity and 'NativePeerProfiles.audit(this,' in ui_activity
+assert 'SETUP REFUSED' in ui_activity and 'Select Enhanced Mode' in ui_activity
