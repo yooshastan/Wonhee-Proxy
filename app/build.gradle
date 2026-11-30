@@ -60,8 +60,9 @@ android {
 androidComponents {
     onVariants(selector().withBuildType('debug')) { variant ->
         variant.outputs.forEach { output ->
-            output.versionCode.set(214)
-            output.versionName.set('0.35.0-customer-experience-preview')
+            def research = providers.gradleProperty('ysResearch').orNull == 'true'
+            output.versionCode.set(research ? 215 : 214)
+            output.versionName.set(research ? '0.35.0-kernel-tunes-research' : '0.35.0-customer-experience-preview')
         }
     }
 }
