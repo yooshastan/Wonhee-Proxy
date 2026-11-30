@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(209)' in gradle
+assert 'versionCode.set(210)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.34.1-home-setup-preview')" in gradle
+assert "versionName.set('0.34.2-route-preflight-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -734,3 +734,8 @@ assert 'lastPacketWork>=50?8:2' in app_routing
 assert 'MAX_EMPTY_POLL_DELAY_MS=8' in lan_relay
 assert 'now<f.nextPoll' in lan_relay and 'f.nextPoll=0;f.emptyPollDelay=0' in lan_relay
 assert 'f.nextPoll=now+f.emptyPollDelay' in lan_relay
+
+# Route validation uses the same native parser before peer creation.
+assert 'stage="route-scope-preflight"' in app_routing
+assert app_routing.index('stage="route-scope-preflight"') < app_routing.index('stage="native-registration"')
+assert "RootlessNativeBridge.validateRouteScope(" in app_routing
