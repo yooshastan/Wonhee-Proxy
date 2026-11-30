@@ -26,10 +26,10 @@ final class NativeLocalLanRelay implements AutoCloseable {
     private final ScheduledExecutorService verifier=Executors.newSingleThreadScheduledExecutor();
     private final java.util.concurrent.atomic.AtomicBoolean verificationStarted=new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.atomic.AtomicLong proofChecks=new java.util.concurrent.atomic.AtomicLong(),proofNanos=new java.util.concurrent.atomic.AtomicLong(),proofMaxNanos=new java.util.concurrent.atomic.AtomicLong();
-    private long ownerLookups,ownerNanos,ownerMaxNanos,ownerReuse,proofHeld,resetReclaimed,handshakeExpired,streamCompleted,streamFailed,idleReclaimed,replaced,policyReclaimed,queueDrops;
+    private long batchPolls,batchPackets,ownerLookups,ownerNanos,ownerMaxNanos,ownerReuse,proofHeld,resetReclaimed,handshakeExpired,streamCompleted,streamFailed,idleReclaimed,replaced,policyReclaimed,queueDrops;
     private final ExecutorService workers=Executors.newFixedThreadPool(8);
     private final Map<NativeAppRoutingPolicy.Key,Flow> flows=new HashMap<>();
-    private final byte[] output=new byte[1280];
+    private final byte[] output=new byte[8*(1280+2)];
     private volatile boolean closed;
     private int peakFlows;
     private long sent,received,denied,failed,completed,capacityDenied,ownerDenied,policyDenied,protectFailed,bindFailed,connectFailed,connectTimeout,nativeFailed,feedFailed;
@@ -185,14 +185,20 @@ final class NativeLocalLanRelay implements AutoCloseable {
             if(!allowed(f.key,owners.get(f.uid))){it.remove();retire(f);policyReclaimed++;continue;}
             if(f.handle<=0)continue;
             boolean finished=false;
-            for(int k=0;k<8;k++){
-                int n=NativeLocalLanBridge.poll(f.handle,output);
-                if(n<=-100){queueDrops+=-(long)n-100;break;}
-                if(n==-2||n==-3||n==-4){if(n==-2)streamCompleted++;else if(n==-3)handshakeExpired++;else streamFailed++;finished=true;break;}
-                if(n<=0){if(n<0){failed++;nativeFailed++;finished=true;}break;}
-                byte[] b=Arrays.copyOf(output,n);
-                if(!f.key.equals(NativeAppRoutingPolicy.key(b,true))){denied++;continue;}
-                replies.add(b);received++;f.at=now;
+            int n=NativeLocalLanBridge.poll(f.handle,output);batchPolls++;
+            if(n<=-100){queueDrops+=-(long)n-100;}
+            else if(n==-2||n==-3||n==-4){if(n==-2)streamCompleted++;else if(n==-3)handshakeExpired++;else streamFailed++;finished=true;}
+            else if(n<0||n>output.length){failed++;nativeFailed++;finished=true;}
+            else{
+                int offset=0,packets=0;
+                while(offset<n){
+                    if(n-offset<2||++packets>8){failed++;nativeFailed++;finished=true;break;}
+                    int len=((output[offset]&255)<<8)|(output[offset+1]&255);offset+=2;
+                    if(len<28||len>1280||len>n-offset){failed++;nativeFailed++;finished=true;break;}
+                    byte[] b=Arrays.copyOfRange(output,offset,offset+len);offset+=len;
+                    if(!f.key.equals(NativeAppRoutingPolicy.key(b,true))){denied++;continue;}
+                    replies.add(b);received++;batchPackets++;f.at=now;
+                }
             }
             if(finished){it.remove();retire(f);completed++;}
         }
@@ -214,7 +220,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
         if(!link.same(NativeLocalLanLink.fromProperties(n,properties)))close();
     }
     synchronized boolean closed(){return closed;}
-    synchronized String status(){return (closed?"Suspended · approve again for next connection":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed+" · peak/cap "+peakFlows+"/"+LIMIT+" · UID lookup/reuse "+ownerLookups+"/"+ownerReuse+" · UID total/max us "+ownerNanos/1000+"/"+ownerMaxNanos/1000+" · link proof checks "+proofChecks.get()+" total/max us "+proofNanos.get()/1000+"/"+proofMaxNanos.get()/1000+" · proof held "+proofHeld+" · reclaim reset/handshake/complete/error/idle/replaced/policy "+resetReclaimed+"/"+handshakeExpired+"/"+streamCompleted+"/"+streamFailed+"/"+idleReclaimed+"/"+replaced+"/"+policyReclaimed+" · native queue drops "+queueDrops;}
+    synchronized String status(){return (closed?"Suspended · approve again for next connection":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed+" · peak/cap "+peakFlows+"/"+LIMIT+" · UID lookup/reuse "+ownerLookups+"/"+ownerReuse+" · UID total/max us "+ownerNanos/1000+"/"+ownerMaxNanos/1000+" · link proof checks "+proofChecks.get()+" total/max us "+proofNanos.get()/1000+"/"+proofMaxNanos.get()/1000+" · proof held "+proofHeld+" · reclaim reset/handshake/complete/error/idle/replaced/policy "+resetReclaimed+"/"+handshakeExpired+"/"+streamCompleted+"/"+streamFailed+"/"+idleReclaimed+"/"+replaced+"/"+policyReclaimed+" · native queue drops "+queueDrops+" · batch polls/packets "+batchPolls+"/"+batchPackets;}
     private void retire(Flow f){
         f.retired=true;
         if(f.handle>0){NativeLocalLanBridge.close(f.handle);f.handle=0;}

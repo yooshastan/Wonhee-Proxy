@@ -35,9 +35,9 @@ assert 'stats[0] != 4L || stats[1] != 0L' in service
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
 assert 'tools:node="remove"' in manifest
-assert 'versionCode.set(206)' in gradle
+assert 'versionCode.set(207)' in gradle
 assert "applicationIdSuffix '.rootlab01562triple1native160'" in gradle
-assert "versionName.set('0.33.8-lan-fastpath-preview')" in gradle
+assert "versionName.set('0.33.9-shared-lan-preview')" in gradle
 assert "mergeDebugJniLibFolders" in gradle and "buildWonheeNativeAndroidArm64" in gradle
 
 assert 'WNCreatePacketTestSession' in go and 'WNInjectPacket' in go and 'WNPacketStats' in go
@@ -725,3 +725,7 @@ assert 'duplicate LAN tuple' in lan_shared and 'g.used[lp/64]&mask!=0' in lan_sh
 assert 'f.matches(p,true)' in lan_shared and 'remote.IP.Equal(net.IPv4(10,253,0,1))' in lan_shared
 assert 'net.Dial(' not in lan_shared and 'DialContext' not in lan_shared
 assert 'NativeLocalLanBridge.create(nativeSession,fd.getFd(),' in lan_relay
+
+assert 'DrainPackets(' in lan_native and 'len>n-offset' in lan_relay
+assert 'roleWork&&sessionUsable(underlay)&&protectedSockets()' in app_routing
+assert 'lastPacketWork>=50?8:2' in app_routing

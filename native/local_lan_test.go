@@ -75,6 +75,7 @@ func TestLanConcurrentTCPFlows(t *testing.T){
  var pool LanTCPPool
  const count=24
  const payloadSize=64*1024
+ const rounds=3
  dev,network,err:=netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.253.0.1")},nil,1280)
  if err!=nil{t.Fatal(err)}
  defer dev.Close()
@@ -107,7 +108,7 @@ func TestLanConcurrentTCPFlows(t *testing.T){
     a,b:=net.Pipe();peers=append(peers,b)
     f,err=pool.NewFlow(1,a,0xc0a8320a,port,8080,6);if err!=nil{a.Close();t.Fatal(err)}
     flows[port]=f
-    go func(c net.Conn){defer c.Close();buf:=make([]byte,payloadSize);if _,e:=io.ReadFull(c,buf);e==nil{_,_=c.Write(buf)}}(b)
+    go func(c net.Conn){defer c.Close();buf:=make([]byte,payloadSize);for round:=0;round<rounds;round++{if _,e:=io.ReadFull(c,buf);e!=nil{return};if _,e:=c.Write(buf);e!=nil{return}}}(b)
    }
    if !f.Feed(p){t.Fatal("TCP feed rejected")}
   case <-tick.C:
@@ -122,9 +123,14 @@ func TestLanConcurrentTCPFlows(t *testing.T){
  replies:=make(chan error,count)
  for i,c:=range clients{go func(i int,c net.Conn){
   _=c.SetDeadline(time.Now().Add(15*time.Second));q:=bytes.Repeat([]byte{byte(i),0xaa,0x55,byte(i)},payloadSize/4)
-  if _,e:=c.Write(q);e!=nil{replies<-e;return}
-  b:=make([]byte,len(q));_,e:=io.ReadFull(c,b);if e==nil&&!bytes.Equal(q,b){e=fmt.Errorf("cross-flow reply %d",i)}
-  replies<-e
+  b:=make([]byte,len(q))
+  for round:=0;round<rounds;round++{
+   q[0]=byte(round)
+   if _,e:=c.Write(q);e!=nil{replies<-e;return}
+   if _,e:=io.ReadFull(c,b);e!=nil{replies<-e;return}
+   if !bytes.Equal(q,b){replies<-fmt.Errorf("cross-flow reply %d",i);return}
+  }
+  replies<-nil
  }(i,c)}
  start:=time.Now()
  for remaining:=count;remaining>0;{
@@ -137,7 +143,7 @@ func TestLanConcurrentTCPFlows(t *testing.T){
    for _,f:=range flows{for i:=0;i<8;i++{p:=f.Poll();if p==nil{break};if _,e:=dev.Write([][]byte{p},0);e!=nil{t.Fatal(e)}}}
   }
  }
- t.Logf("concurrent LAN echo: %d flows, %d bytes each direction in %s",count,count*payloadSize,time.Since(start))
+ t.Logf("concurrent LAN echo: %d flows, %d bytes each direction in %s",count,count*payloadSize*rounds,time.Since(start))
 }
 
 func TestLanQueuePressureAndReclaimReasons(t *testing.T){
@@ -173,4 +179,15 @@ func TestLanSharedSessionAndTupleIsolation(t *testing.T){
  if reused.shared!=nil{t.Fatal("retired port reused in shared stack")}
  g.Close();h.Close();k.Close();reused.Close()
  if len(p.groups)!=0{t.Fatal("shared stack retained after last owner")}
+}
+
+func TestLanPacketBatchBounds(t *testing.T){
+ f:=&LanFlow{packets:make(chan []byte,10),done:make(chan struct{})}
+ for i:=0;i<10;i++{p:=make([]byte,1280);p[0]=byte(i);f.packets<-p}
+ out:=make([]byte,8*(1280+2))
+ if f.DrainPackets(out[:100])!=-1{t.Fatal("undersized batch accepted")}
+ if n:=f.DrainPackets(out);n!=len(out){t.Fatal("batch length",n)}
+ for i:=0;i<8;i++{at:=i*(1280+2);if binary.BigEndian.Uint16(out[at:at+2])!=1280||out[at+2]!=byte(i){t.Fatal("batch order")}}
+ if n:=f.DrainPackets(out);n!=2*(1280+2){t.Fatal("tail batch",n)}
+ if f.DrainPackets(out)!=0{t.Fatal("nonempty batch")}
 }

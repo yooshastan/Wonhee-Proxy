@@ -845,7 +845,7 @@ public final class NativeAppRoutingService extends VpnService {
             lastVerifiedUnderlay=physicalLabel(underlay);lastAndroidValidated=usable(underlay);
             validationProbePending=guardedSession()&&!lastAndroidValidated;
             stage="forwarding";report("ACTIVE — "+(homeUnavailable()?2:count)+" verified peers; "+(allApps?"all-app preview":apps.length+" selected apps")+"; configured "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel()+"; hosts="+blocklist.size()+"; IPv6 blocked");
-            long nextReport=0,nextHealth=0,guardWaitStarted=-1;
+            long nextReport=0,nextHealth=0,guardWaitStarted=-1,lastPacketWork=SystemClock.elapsedRealtime();
             while(!stopping){
                 long now=SystemClock.elapsedRealtime();
                 if(persistentSession&&!lockdownActive()){stage="android-lockdown-changed";throw new IllegalStateException();}
@@ -916,7 +916,8 @@ public final class NativeAppRoutingService extends VpnService {
                     if(roleRetry[roleRequest].pending&&!roleRetry[roleRequest].canAttempt()&&handles[roleRequest]==0)roleRetry[roleRequest].reset();
                     beginRoleRecovery(roleRequest,now);
                 }
-                if(autoRecovery&&sessionUsable(underlay)&&protectedSockets())advanceRoleRecovery(now);
+                boolean roleWork=false;for(int i=0;i<count;i++)if(roleRetry[i].pending||peerAge[i]<0){roleWork=true;break;}
+                if(autoRecovery&&roleWork&&sessionUsable(underlay)&&protectedSockets())advanceRoleRecovery(now);
                 // Diagnostic only: a resolver outage must not be mistaken for
                 // physical link loss. Probe fixed example.com inside active
                 // encrypted relays only, never a held exit or direct underlay.
@@ -934,13 +935,15 @@ public final class NativeAppRoutingService extends VpnService {
                 }
                 refreshValidationRelay(now);
                 if(localLan!=null&&!localLan.closed()&&!localLanFast(localLan.link.network))retireLocalLan();
-                pump(now);
+                if(pump(now))lastPacketWork=SystemClock.elapsedRealtime();
                 // Prime configured encrypted relays after the pump is running;
                 // skip any held role and never use the physical resolver.
                 if(startupProbePending){startupProbePending=false;runDnsTests(false,now);}
                 for(NativeProtectedDnsRelay r:dnsRelays)if(r!=null&&roleReady(r.role)&&!NativeRoutingSafety.held(r.role,isolationRole,now,isolationUntil))r.retryUnhealthyProbe(now);
                 if(now>=nextReport){report(stats("ACTIVE"));nextReport=now+2000;}
-                Thread.sleep(2);
+                // Keep existing cadence for Enhanced/persistent protection and
+                // active traffic; only manual Standard idles back to 8 ms.
+                Thread.sleep(!persistentSession&&egressGuard==null&&SystemClock.elapsedRealtime()-lastPacketWork>=50?8:2);
             }
         }catch(Exception|LinkageError failure){
             if(!stopping){
@@ -1074,15 +1077,16 @@ public final class NativeAppRoutingService extends VpnService {
         }catch(Exception ignored){}
         return -1;
     }
-    private void pump(long now)throws Exception{
-        if(persistentSession&&!lockdownActive())return;
-        if(standardPersistent&&!standardLockdownProof())return;
-        if(egressGuard!=null&&!egressGuard.proofFresh())return;
+    private boolean pump(long now)throws Exception{
+        if(persistentSession&&!lockdownActive())return false;
+        if(standardPersistent&&!standardLockdownProof())return false;
+        if(egressGuard!=null&&!egressGuard.proofFresh())return false;
+        boolean work=false;
         ledger.sweep(now);dnsLedger.sweep(now);
         for(int k=0;k<64;k++){
             int n;try{n=Os.read(tun.getFileDescriptor(),buffer,0,buffer.length);}catch(ErrnoException e){if(e.errno==OsConstants.EAGAIN)break;throw e;}
             if(n<=0)throw new IllegalStateException();
-            byte[] p=Arrays.copyOf(buffer,n);
+            work=true;byte[] p=Arrays.copyOf(buffer,n);
             NativeAppRoutingPolicy.Key key=NativeAppRoutingPolicy.key(p,false);
             if(key==null){unsupported++;if((p[0]&0xf0)==0x60)ipv6Drops++;else{otherUnsupported++;if((p[0]&0xf0)==0x40&&p.length>=20){int proto=p[9]&255;if(proto==6||proto==17)unsupportedIpv4TcpUdp++;else unsupportedIpv4Other++;}else unsupportedVersion++;}continue;}
             boolean syn=NativeAppRoutingPolicy.syn(p);
@@ -1136,7 +1140,7 @@ public final class NativeAppRoutingService extends VpnService {
         }
         NativeLocalLanRelay lan=localLan;
         if(lan!=null&&!lan.closed())for(byte[] response:lan.poll(now,owners)){
-            if(!lan.replyAllowed())break;
+            work=true;if(!lan.replyAllowed())break;
             try{if(Os.write(tun.getFileDescriptor(),response,0,response.length)!=response.length)throw new IllegalStateException();}
             catch(ErrnoException e){if(e.errno==OsConstants.EAGAIN){queueDrop++;continue;}throw e;}
         }
@@ -1144,7 +1148,7 @@ public final class NativeAppRoutingService extends VpnService {
             boolean held=!roleReady(dnsRelay.role)||NativeRoutingSafety.held(dnsRelay.role,isolationRole,now,isolationUntil);
             if(!held)dnsRelay.drainTcpQueries();
             for(int k=0;k<64;k++){
-            byte[] response=dnsRelay.poll();if(response==null)break;
+            byte[] response=dnsRelay.poll();if(response==null)break;work=true;
             if(held){dnsIsolationDropped++;continue;}
             NativeAppRoutingPolicy.Key reply=NativeAppRoutingPolicy.key(response,true);
             if(reply==null||!reply.fixedDns()||!dnsLedger.reply(reply,dnsRelay.role,now)){dnsReplyRejected++;continue;}
@@ -1155,7 +1159,7 @@ public final class NativeAppRoutingService extends VpnService {
         for(int i=0;i<count;i++)for(int k=0;k<64;k++){
             if(handles[i]<=0)break;
             int n=RootlessNativeBridge.pollRoutePacket(handles[i],buffer);
-            if(n==0)break;if(n==-4){foreignReply++;nativeReplyDrop[i]++;continue;}if(n<0)throw new IllegalStateException();
+            if(n==0)break;work=true;if(n==-4){foreignReply++;nativeReplyDrop[i]++;continue;}if(n<0)throw new IllegalStateException();
             if(!roleReady(i)){unavailableIn++;continue;}
             if(NativeRoutingSafety.held(i,isolationRole,now,isolationUntil)){isolationIn[i]++;continue;}
             byte[] p=rewrite[i].toTun(Arrays.copyOf(buffer,n));
@@ -1167,6 +1171,7 @@ public final class NativeAppRoutingService extends VpnService {
             if(dnsRelay!=null&&dnsRelay.quicOwns(key)&&i==dnsRelay.role)dnsRelay.quicTunRx.incrementAndGet();
             incoming[i]++;inBytes[i]+=p.length;
         }
+        return work;
     }
     private boolean closePeers(){
         peerEvidence="Peer sessions closed";Arrays.fill(peerAge,-1);Arrays.fill(peerRx,0);Arrays.fill(peerTx,0);

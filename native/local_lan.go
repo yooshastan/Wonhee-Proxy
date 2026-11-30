@@ -80,6 +80,19 @@ func(f *LanFlow) Poll()[]byte{
  select{case <-f.done:return nil;default:}
  select{case b:=<-f.packets:return b;default:return nil}
 }
+// Drain up to eight complete packets, encoded as big-endian uint16 length
+// followed by bytes. The fixed buffer always accommodates eight max packets.
+func(f *LanFlow) DrainPackets(out []byte)int{
+ if len(out)<8*(1280+2){return -1}
+ offset:=0
+ for i:=0;i<8;i++{
+  p:=f.Poll();if len(p)==0{break}
+  if len(p)>1280||len(p)<28{return -1}
+  binary.BigEndian.PutUint16(out[offset:offset+2],uint16(len(p)))
+  copy(out[offset+2:],p);offset+=2+len(p)
+ }
+ return offset
+}
 // Reclaim only after the TCP stream has ended and queued FIN/data has had
 // time to drain, or the virtual client never completed its handshake.
 // The caller owns Close and removes the exact tuple; no live flow eviction.
