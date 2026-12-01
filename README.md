@@ -7,7 +7,8 @@ Wonhee VPN is a rootless Android client for user-provided WireGuard profiles. Us
 The owner reported 22/22 targeted acceptance checks passing across Samsung A36 and Pixel 8a on December 1, 2026. Native and Android CI passed on the frozen candidate. Final signed-artifact, independent egress, permission/privacy and publication gates remain. ARM64 only; declared minimum Android 8.0, physical qualification on Android 16. Do not claim universal device compatibility or leak-free operation.
 
 - [Batch L release dossier and exact artifact links](docs/PUBLIC_BETA_RC2.md)
-- [Original product Batch A–I roadmap](docs/PRODUCT_BATCH_ROADMAP_A_I.md)
+- [Original product Batch A–I roadmap](docs/PRODUCT_BATCH_ROADMAP_A_I.md) — preserved verbatim from main as the historical agreed schedule.
+- [Later roadmap development history](docs/PRODUCT_BATCH_ROADMAP_A_I_DEVELOPMENT_HISTORY.md) — preserved verbatim from the accepted development line; historical statuses are not the current release checklist.
 - [Signing notes](docs/SIGNING.md) — historical release commands are not valid for the current public candidate; see the dossier first.
 
 **Do not distribute ordinary assembleRelease output:** it still targets historical 0.15.61. Only the exact locally signed and verified RC2 build 218 may be considered for submission. The unsigned CI qualification artifact is not a distribution APK.

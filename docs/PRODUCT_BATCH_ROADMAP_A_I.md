@@ -1,33 +1,46 @@
-# Wonhee immutable Product Batch A–I roadmap
+# Wonhee product schedule — immutable Batch A–I roadmap
 
-This is the **product delivery sequence**. Older developer diagnostics
-that happened to be labeled "Batch C", "Batch D" or "Batch E" are evidence
-tools, not replacements for the corresponding product features.
+This file preserves the **original agreed product-development batch schedule**. It is the authoritative batch-to-feature mapping before any public rebrand. Changing the product/app/repository name must **not** renumber, discard, merge, or silently reassign these letters.
 
-| Product batch | Scope | Current position |
+## Agreed schedule
+
+| Product batch | Assigned feature work | Current status |
 | --- | --- | --- |
-| A | Root kernel WireGuard multi-tunnel session | Implemented; ongoing device regression |
-| B | Home split routes + independent Internet tunnel selection | Implemented; rollback ownership verified |
-| C | Identity-verified reconnect and user-controlled recovery | Opt-in implementation; separate background safeguards |
-| D | Root-bound DoH/DoQ/DoH3 and explicit system DNS-port interception | 0.15.4 alpha; Android interception and rollback observed; broader leak/reboot tests remain |
-| E | Optional local DNS tracker blocklist and allowlist | 0.15.5 alpha; device tests pending |
-| F | Fail-closed **all-traffic** kill-switch prototype | Not implemented |
-| G | Background policy monitoring/recovery automation | Not implemented |
-| H | Integrated privacy/control UI and simplified guided prompts | Not implemented (existing guided UI is incremental groundwork) |
-| I | Beta stabilization, compatibility, packaging and security validation | Not implemented |
+| **A** | Generalized independent tunnel management | Experimental implementation and user-tested two-tunnel baseline; not a stable public release |
+| **B** | Routing engine and split-route selection | Experimental guarded route overrides and 3/3 home-route matches; not a stable public release |
+| **C** | Connection recovery | **Pending** — crash/restart, network handoff, and tunnel recovery behavior still need implementation and device validation |
+| **D** | DNS infrastructure | **Pending** — read-only DNS diagnostics are not a DNS implementation |
+| **E** | Tracker blocking | **Pending** — read-only packet observation is not tracker protection |
+| **F** | Kill-switch enforcement prototype | **Pending** — existing guard checks/dry runs do not install a kill switch |
+| **G** | Background automation | **Pending** |
+| **H** | Final UI and integration | **Pending** |
+| **I** | Beta validation | **Pending** |
 
-**Post-I backlog:** Moka's simultaneous-root-tunnel/Navidrome compatibility
-regression, unless the user explicitly changes this ordering.
+The batches are an **ordered work schedule**, not calendar appointments; no dates are implied by this document.
 
-All product batches are gated by safe, device-verified behavior; CI-only
-compilation does not establish network security or leak freedom. Components
-remain opt-in until protection, rollback and compatibility are demonstrated.
+## Batch delivery rule
 
-## Home configuration interoperability correction (B/H/I)
-Retain original sequence and existing regression gates. Home profile import accepts broad router AllowedIPs without equating them to effective Internet routes. Confirm bounded private networks in the shared interface; Java and native WireGuard scopes must independently enforce every selected range, with no direct/cross-exit fallback. Preserve encrypted canonical imported profiles. Stage 1: multiple IPv4 ranges and guided confirmation, no new DNS bypass. Stage 2: explicitly scoped Home DNS policy and full IPv6 forwarding/ULA and approved private-network support after dual-stack design; no IPv6 pass-through while unfinished. Device acceptance with unmodified router exports, persistence, A/B independence and physical leak evidence before customer beta. Free in both modes.
+1. Preserve the previously tested **Home + AirVPN independent-tunnel setup**, stored profiles, identities, and safe rollback behavior.
+2. Implement the scheduled batch's agreed feature scope, tests, **one combined test APK**, and a **single device checklist**.
+3. Review the user's test results and correct regressions **before moving to the next scheduled batch**.
+4. Keep the original batch letter in planning, PR summaries, build metadata/release notes, and QA handoffs even if the app is rebranded. A rename changes branding, **not this schedule**.
+5. Mark a product batch complete only when its actual feature is implemented and validated. A successful CI build or diagnostic audit by itself is insufficient.
 
-## Guided connection setup correction (H/I)
-Separate profile import, explicit topology selection, Home confirmation and connection. One mutually exclusive topology selector with readiness checks and actionable refusal messages, including direct visibility of runtime failure reasons. Preserve legacy draft values and require explicit correction of incompatible combinations. No silent fallback, protection downgrade or auto-activation. Shared Standard/Enhanced UI; physical Samsung and Pixel acceptance required.
+## Important: diagnostic batch-label collision
 
-## Standard-first local network and consolidated polish (I)
-See [consolidated 0.33.5 target](PRODUCT_BATCH_I_0335_CONSOLIDATED.md). Optional direct LAN is separate from remote Home; retain original security and product gates. Local display labels and admission groundwork are not evidence of completed LAN forwarding. No diagnostic-only APK.
+Some **experimental diagnostic iterations** were also called “Batch C”, “Batch C.1”, “Batch D”, and “Batch E”. Those names are historical identifiers for narrowly scoped tests. They **do not satisfy** the same-letter product schedule entries above.
+
+| Experimental PR | What that iteration actually contains | Product schedule interpretation |
+| --- | --- | --- |
+| [#26](https://github.com/yooshastan/Wonhee-Proxy/pull/26), “Batch A” | Independent kernel interfaces and multi-tunnel lab | Supports product **A** |
+| [#27](https://github.com/yooshastan/Wonhee-Proxy/pull/27), “Batch B” | Reversible priority routing and owned-rule ledger | Supports product **B** |
+| [#28](https://github.com/yooshastan/Wonhee-Proxy/pull/28), “Batch C” | **Read-only** protection readiness checks | **Not** product **C** recovery |
+| [#29](https://github.com/yooshastan/Wonhee-Proxy/pull/29), “Batch C.1” | Transport marks and app TCP probe | **Not** product **C** recovery |
+| [#30](https://github.com/yooshastan/Wonhee-Proxy/pull/30), “Batch D” | **Read-only** endpoint routes and byte counters | **Not** product **D** DNS infrastructure |
+| [#31](https://github.com/yooshastan/Wonhee-Proxy/pull/31), “Batch E” | **Read-only** scoped packet observation, DNS status and hypothetical guard | **Not** product **E** tracker blocking |
+
+**Naming rule going forward:** always say **“Product Batch X”** when referring to the roadmap and **“Diagnostics iteration X”** when referencing those historical audit builds. Never infer roadmap progress from a similarly lettered diagnostic APK.
+
+## Where work stands
+
+The next scheduled product feature is **Product Batch C — connection recovery**. The current 0.13.0 diagnostic preview remains read-only: **no actual kill switch, tracker blocking, or DNS enforcement is armed**. Keep that distinction explicit in every public release claim.
