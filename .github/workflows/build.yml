@@ -491,7 +491,9 @@ jobs:
 
   signed-release:
     # Explicit maintainer-only dispatch. Never expose release keys to PR builds.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'yooshastan/Wonhee-Proxy'
+    # Historical assembleRelease targets the obsolete 0.15.61 implementation.
+    # Keep disabled: only the pinned, locally signed build 217 may be considered for publication.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
