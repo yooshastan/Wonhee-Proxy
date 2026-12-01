@@ -56,6 +56,47 @@ public final class NativeAppRoutingActivity extends Activity {
     private EditText homeCidr;
     private NativeLocalLanLink approvedLan;
     private String approvedLanRanges="";
+    private static final String SAVED_LAN_RANGES="saved_lan_ranges_v1";
+    private boolean rememberLan;
+    private android.net.ConnectivityManager.NetworkCallback lanObserver;
+    // Saved ranges are presets, not authorization. Only an observed live link
+    // may retain a user-approved grant across manual reconnects.
+    private SortedSet<String> savedLanRanges(){
+        return new TreeSet<>(draft.getStringSet(SAVED_LAN_RANGES,Collections.emptySet()));
+    }
+    private void clearLanApproval(){
+        approvedLan=null;approvedLanRanges="";rememberLan=false;
+        if(lanObserver!=null){
+            try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(lanObserver);}
+            catch(RuntimeException ignored){}
+            lanObserver=null;
+        }
+    }
+    private void revokeLanOnChange(android.net.ConnectivityManager.NetworkCallback observer){
+        if(lanObserver==observer){clearLanApproval();if(localLanReceipt!=null)updateLive();}
+    }
+    private boolean observeLan(NativeLocalLanLink link,android.net.ConnectivityManager cm){
+        clearLanApproval();
+        android.net.ConnectivityManager.NetworkCallback observer=new android.net.ConnectivityManager.NetworkCallback(){
+            @Override public void onLost(android.net.Network n){if(link.network.equals(n))revokeLanOnChange(this);}
+            @Override public void onAvailable(android.net.Network n){if(!link.network.equals(n))revokeLanOnChange(this);}
+            @Override public void onCapabilitiesChanged(android.net.Network n,android.net.NetworkCapabilities caps){
+                if(link.network.equals(n)&&!NativeLocalLanLink.validCapabilities(caps))revokeLanOnChange(this);
+            }
+            @Override public void onLinkPropertiesChanged(android.net.Network n,android.net.LinkProperties lp){
+                if(link.network.equals(n)&&!link.same(NativeLocalLanLink.fromProperties(n,lp)))revokeLanOnChange(this);
+            }
+        };
+        try{
+            cm.registerNetworkCallback(new android.net.NetworkRequest.Builder()
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),observer,ui);
+            lanObserver=observer;
+            if(!link.same(NativeLocalLanLink.unique(cm))){clearLanApproval();return false;}
+            return true;
+        }catch(RuntimeException e){clearLanApproval();return false;}
+    }
+    @Override protected void onDestroy(){clearLanApproval();super.onDestroy();}
     private TextView localLanReceipt;
     private Button localLanButton;
     private CheckBox home,allApps,singleExit;
@@ -323,7 +364,7 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"Local network access",18);
         localLanReceipt=label(root,"Off · approve the current Wi-Fi for the next manual connection",14);
         localLanButton=button(root,"Allow local network access",this::chooseLocalLan);
-        label(root,"Optional direct IPv4 TCP/UDP to approved connected devices. Separate from remote Home. Standard manual all-app mode only. Approval expires on disconnect, recovery or network change. No local DNS, discovery or IPv6 in this preview.",13);
+        label(root,"Optional direct IPv4 TCP/UDP to approved connected devices. Separate from remote Home. Save a LAN range and approve it on the current Wi-Fi. Saved approval can be reused for manual reconnects only while this exact Wi-Fi link is continuously observed. A changed or unobserved link requires approval again. Never enabled by Android lockdown or automatic recovery. No local DNS, discovery or IPv6.",13);
         label(root,"Default Internet exit · change in Tunnels",14);
         LinearLayout routingBackup=fold(root,"Back up or restore routing rules");
         button(routingBackup,"Export routing rules (JSON)",()->{save();startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-routing-v1.json"),EXPORT_RULES);});
@@ -483,8 +524,9 @@ public final class NativeAppRoutingActivity extends Activity {
         if(NativeGuardLifecycle.liveState(state)&&(age<0||age>8000)&&NativeAppRoutingService.running())state="STALE";
         if(state.equals("INACTIVE")||state.equals("STALE"))report="Last recorded diagnostics — NOT current protection evidence\n"+report;
         boolean busy=NativeAppRoutingService.running();
-        if(localLanButton!=null){localLanButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);localLanButton.setText(approvedLan==null?"Allow local network access":"Review / remove LAN approval");}
-        if(localLanReceipt!=null)localLanReceipt.setText(busy?"Local LAN · "+getSharedPreferences(NativeAppRoutingService.PREFS,MODE_PRIVATE).getString("localLanStatus","Not active"):approvedLan==null?"Off · approve the current Wi-Fi for next Connect":"Next Connect · approved "+approvedLanRanges+" · current Wi-Fi only");
+        if(approvedLan!=null&&busy&&prefs.getString("localLanStatus","").startsWith("Suspended"))clearLanApproval();
+        if(localLanButton!=null){localLanButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);localLanButton.setText(approvedLan==null?"Select / approve saved LAN":"Review / remove LAN approval");}
+        if(localLanReceipt!=null)localLanReceipt.setText(busy?"Local LAN · "+getSharedPreferences(NativeAppRoutingService.PREFS,MODE_PRIVATE).getString("localLanStatus","Not active"):approvedLan==null?"Off · "+savedLanRanges().size()+" saved LAN range(s) · select and approve":"Next Connect · approved "+approvedLanRanges+(rememberLan?" · remembered on this continuously observed Wi-Fi":" · once"));
         int heldRole=prefs.getInt("isolationRole",-1);
         long holdSeconds=Math.max(0,(prefs.getLong("isolationUntil",0)-android.os.SystemClock.elapsedRealtime()+999)/1000);
         headline.setText(state.equals("ACTIVE")?(prefs.getBoolean("homeUnavailable",false)?"Partially connected · Home blocked":heldRole>=0&&heldRole<3&&holdSeconds>0?"Connected · "+NativePeerProfiles.SLOTS[heldRole]+" held · "+holdSeconds+" s":"Connected"):state.equals("BLOCKED")?"Traffic blocked":state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"Capture lost · protection unconfirmed":state.equals("STARTING")?"Connecting…":state.equals("STOPPING")?"Disconnecting · cleaning up":state.equals("STALE")?"Status stale":state.equals("FAILED")?"Connection refused":state.equals("INACTIVE")?"Service ended · protection unconfirmed":"Disconnected");
@@ -1274,33 +1316,53 @@ public final class NativeAppRoutingActivity extends Activity {
         if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress)return;
         if(approvedLan!=null){
             new android.app.AlertDialog.Builder(this).setTitle("Local network approval")
-                .setMessage("Current next-connection approval: "+approvedLanRanges+". Remove it to return to VPN-only local routing or approve a different network.")
-                .setPositiveButton("Remove approval",(d,b)->{approvedLan=null;approvedLanRanges="";updateLive();})
-                .setNegativeButton("Keep approval",null).show();return;
+                .setMessage("Approved range: "+approvedLanRanges+". Turn off direct local access, or forget the saved range as well.")
+                .setPositiveButton("Turn off",(d,b)->{clearLanApproval();updateLive();})
+                .setNeutralButton("Forget this range",(d,b)->{
+                    SortedSet<String> saved=savedLanRanges();saved.remove(approvedLanRanges);
+                    if(draft.edit().putStringSet(SAVED_LAN_RANGES,saved).commit()){clearLanApproval();updateLive();}
+                }).setNegativeButton("Keep approval",null).show();return;
         }
         if(rootGuardSelected()||!allApps.isChecked()){
-            new android.app.AlertDialog.Builder(this).setMessage("Local LAN preview requires Standard Mode and all-app capture. Turn off Android Always-on and Block connections without VPN before manual Connect.").setPositiveButton("OK",null).show();return;
+            new android.app.AlertDialog.Builder(this).setMessage("Local LAN access requires Standard Mode and all-app capture. Turn off Android Always-on and Block connections without VPN before manual Connect.").setPositiveButton("OK",null).show();return;
         }
         android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
         final NativeLocalLanLink link=NativeLocalLanLink.unique(cm);
         if(link==null){
-            new android.app.AlertDialog.Builder(this).setMessage("No unique validated private IPv4 Wi-Fi link with a connected route. Local access remains off.").setPositiveButton("OK",null).show();return;
+            new android.app.AlertDialog.Builder(this).setMessage("No unique validated private IPv4 Wi-Fi link with a connected route. Saved ranges remain available when you connect to Wi-Fi. Local access remains off.").setPositiveButton("OK",null).show();return;
         }
+        List<String> presets=new ArrayList<>(savedLanRanges());
+        List<String> choices=new ArrayList<>();choices.add("Current Wi-Fi / enter range");choices.addAll(presets);
+        android.app.AlertDialog.Builder picker=new android.app.AlertDialog.Builder(this).setTitle("Select a LAN to approve")
+            .setItems(choices.toArray(new String[0]),(d,i)->approveLocalLan(cm,link,i==0?link.ranges:presets.get(i-1),i!=0))
+            .setNegativeButton("Cancel",null);
+        if(!presets.isEmpty())picker.setNeutralButton("Forget saved LANs",(d,b)->new android.app.AlertDialog.Builder(this)
+            .setMessage("Remove all saved LAN range presets? No VPN or firewall changes.")
+            .setPositiveButton("Forget",(x,y)->{if(draft.edit().remove(SAVED_LAN_RANGES).commit())updateLive();})
+            .setNegativeButton("Cancel",null).show());
+        picker.show();
+    }
+    private void approveLocalLan(android.net.ConnectivityManager cm,NativeLocalLanLink link,String initial,boolean savedPreset){
         EditText ranges=new EditText(this);ranges.setSingleLine(false);ranges.setSaveEnabled(false);
-        ranges.setText(approvedLan!=null&&approvedLan.same(link)?approvedLanRanges:link.ranges);
+        ranges.setText(initial);
         ranges.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(128)});
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Allow local devices for next Connect?")
-            .setMessage("Current Wi-Fi connected network: "+link.ranges+"\nApprove only devices you trust. Local traffic is direct, not encrypted by Wonhee; a local device may itself relay traffic. Home routes must not overlap. DNS, discovery and IPv6 remain blocked. No saved approval or automatic re-enable.")
-            .setView(ranges).setPositiveButton("Approve next connection",null)
-            .setNeutralButton("Turn off",(d,b)->{approvedLan=null;approvedLanRanges="";updateLive();})
-            .setNegativeButton("Cancel",null).create();
+        CheckBox remember=new CheckBox(this);remember.setText("Save range and reuse approval on this Wi-Fi");remember.setChecked(savedPreset);
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(16),0,dp(16),0);content.addView(ranges);content.addView(remember);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Approve local devices?")
+            .setMessage("Current Wi-Fi connected network: "+link.ranges+"\nLocal traffic is direct, not encrypted by Wonhee. Approve only trusted devices. Home routes must not overlap. DNS, discovery and IPv6 remain blocked. Saved ranges do not identify a trusted Wi-Fi; after link change or app restart, select and approve again.")
+            .setView(content).setPositiveButton("Approve",null).setNegativeButton("Cancel",null).create();
         dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             try{
-                if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress||rootGuardSelected()||!allApps.isChecked()||!link.same(NativeLocalLanLink.read(cm,link.network)))throw new IllegalArgumentException();
+                if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress||rootGuardSelected()||!allApps.isChecked()||!link.same(NativeLocalLanLink.unique(cm)))throw new IllegalArgumentException();
                 String value=NativeHomeRoutes.normalize(ranges.getText().toString());
                 new NativeLocalLanPolicy.Scope(link.network.getNetworkHandle(),1,value,link.ranges,home.isChecked()?homeCidr.getText().toString().trim():"");
-                approvedLan=link;approvedLanRanges=value;updateLive();dialog.dismiss();
-            }catch(IllegalArgumentException e){ranges.setError("Use distinct connected private IPv4 ranges with no Home overlap. Review current Wi-Fi and mode.");}
+                if(remember.isChecked()){
+                    SortedSet<String> saved=savedLanRanges();saved.add(value);
+                    if(saved.size()>12||!draft.edit().putStringSet(SAVED_LAN_RANGES,saved).commit())throw new IllegalArgumentException();
+                }
+                if(!observeLan(link,cm))throw new IllegalArgumentException();
+                approvedLan=link;approvedLanRanges=value;rememberLan=remember.isChecked();updateLive();dialog.dismiss();
+            }catch(IllegalArgumentException e){ranges.setError("Use connected private IPv4 ranges with no Home overlap. Check Wi-Fi and mode; at most 12 saved ranges.");}
         }));
         dialog.show();
     }
@@ -1325,7 +1387,7 @@ public final class NativeAppRoutingActivity extends Activity {
         NativeAppRoutingPolicy.forHomeRanges(useHome?cidr:null,def,cat,proto,requestedCount);
         if(approvedLan!=null){
             if(rootGuardSelected()||!allApps.isChecked())throw new NativePeerProfiles.Rejected("LAN_MANUAL_STANDARD_ONLY");
-            if(!approvedLan.same(NativeLocalLanLink.read(getSystemService(android.net.ConnectivityManager.class),approvedLan.network)))
+            if(lanObserver==null||!approvedLan.same(NativeLocalLanLink.unique(getSystemService(android.net.ConnectivityManager.class))))
                 throw new NativePeerProfiles.Rejected("LAN_LINK_CHANGED");
             try{new NativeLocalLanPolicy.Scope(approvedLan.network.getNetworkHandle(),1,approvedLanRanges,approvedLan.ranges,useHome?cidr:"");}
             catch(IllegalArgumentException e){throw new NativePeerProfiles.Rejected("LAN_SCOPE_REFUSED");}
@@ -1383,7 +1445,7 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         return e instanceof IllegalArgumentException?"Check Home CIDR, routing and DNS selections.":e.getClass().getSimpleName();
     }
-    private void launch(){if(rootRecoveryBusy||disconnectInProgress)return;try{Intent config=makeIntent();if(!NativeRecoveryMonitor.resumeAfterExplicitConnect(this))throw new IllegalStateException("Recovery resume not saved");startForegroundService(config);approvedLan=null;approvedLanRanges="";notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
+    private void launch(){if(rootRecoveryBusy||disconnectInProgress)return;try{Intent config=makeIntent();if(!NativeRecoveryMonitor.resumeAfterExplicitConnect(this))throw new IllegalStateException("Recovery resume not saved");startForegroundService(config);if(!rememberLan)clearLanApproval();notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
     private void renameProfile(int slot){
         if(slot<0||slot>=3||!profileInventoryReady||!profilePresent[slot]||NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress)return;
         final String identity=profileIdentities[slot];
