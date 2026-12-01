@@ -1,4 +1,21 @@
-# Wonhee Proxy
+# Wonhee VPN
+
+**0.36.0 RC2 · build 218 · public beta candidate (not yet published)**
+
+Wonhee VPN is a rootless Android client for user-provided WireGuard profiles. Use one or two independent internet exits and an optional private Home tunnel, with application and protocol routing, supported encrypted DNS, domain filtering, and Android persistent protection. No VPN server subscription is included. The public interface uses Standard Mode; YS Core and root experiments are not required.
+
+The owner reported 22/22 targeted acceptance checks passing across Samsung A36 and Pixel 8a on December 1, 2026. Native and Android CI passed on the frozen candidate. Final signed-artifact, independent egress, permission/privacy and publication gates remain. ARM64 only; declared minimum Android 8.0, physical qualification on Android 16. Do not claim universal device compatibility or leak-free operation.
+
+- [Batch L release dossier and exact artifact links](docs/PUBLIC_BETA_RC2.md)
+- [Original product Batch A–I roadmap](docs/PRODUCT_BATCH_ROADMAP_A_I.md)
+- [Signing notes](docs/SIGNING.md) — historical release commands are not valid for the current public candidate; see the dossier first.
+
+**Do not distribute ordinary assembleRelease output:** it still targets historical 0.15.61. Only the exact locally signed and verified RC2 build 218 may be considered for submission. The unsigned CI qualification artifact is not a distribution APK.
+
+## Historical development reference
+
+The original README follows for engineering history. Versions, root experiments, build commands and release statements below describe earlier development stages, not current public features or publication instructions.
+
 
 **Alpha 0.8.6 on main; Alpha 0.9.4 stage-3 experimental packet-flow preview (not a signed release)** · User-selectable WireGuard routing modes, encrypted VPN profiles and Ultgram proxy companion.
 
