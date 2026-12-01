@@ -1,0 +1,8 @@
+# 0.33.1 guided device preview (198)
+Same debug APK and permanent signer as 0.33.0; stock Samsung update uses install-standard, rooted Pixel uses install with exact firewall audit. Disable Android Always-on/lockdown only for intentional update on a trusted network; safe stop first. Restore protection after update. Never uninstall or clear data. No commercial code or telemetry.
+
+1. Preserve existing profile/rules/hosts settings on both devices. Check versionCode 198.
+2. Standard Samsung: save profiles A/B/Home without changing connection type. Choose Exit A only; verify A and no B/Home. Select A+B explicitly; verify both public identities. A+B+Home: confirm the two actual LAN ranges, e.g. user's 10.0.0.0/24,10.6.0.0/24; no hardcoded default. Verify local services using actual numeric address, A default, B independent; unrelated private addresses blocked; Home failure held. Confirm profile cards distinguish saved and authenticated. Test an unmodified router export and restart persistence.
+3. Missing profile, incomplete Home, incompatible old flags, Private DNS and unreachable peer: verify guidance and exact failure reason; no fallback or automatic downgrade. Cancel confirmation; preserve profile and keep Home unavailable for next start until confirmed.
+4. Pixel Standard and Enhanced: same guided setup, routing rules, DNS, guard/AFWall+/YS compatibility and cleanup. Re-save persistent snapshot after explicit configuration change, re-enable Always-on/lockdown, test transitions/reboot and leak behavior. Keep existing acceptance matrix from 0.33.0.
+5. Home DNS forwarding and IPv6 forwarding remain explicitly unsupported; test that unauthorized DNS and captured IPv6 do not bypass. Do not claim public beta or complete dual-stack.

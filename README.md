@@ -1,13 +1,145 @@
-# Wonhee Proxy
+# Wonhee VPN
 
-**Product roadmap:** [Agreed Batch A–I schedule](docs/PRODUCT_BATCH_ROADMAP_A_I.md). This is the feature schedule, distinct from similarly lettered diagnostic iterations; preserve it through any rebrand.
+**0.36.0 RC2 · build 218 · public beta candidate (not yet published)**
 
-**Alpha 0.8.5 integrated on main; Alpha 0.8.6 traffic/diagnostics development preview (not a signed release)** · User-selectable WireGuard routing modes, encrypted VPN profiles and Ultgram proxy companion.
+Wonhee VPN is a rootless Android client for user-provided WireGuard profiles. Use one or two independent internet exits and an optional private Home tunnel, with application and protocol routing, supported encrypted DNS, domain filtering, and Android persistent protection. No VPN server subscription is included. The public interface uses Standard Mode; YS Core and root experiments are not required.
+
+The owner reported 22/22 targeted acceptance checks passing across Samsung A36 and Pixel 8a on December 1, 2026. Native and Android CI passed on the frozen candidate. Final signed-artifact, independent egress, permission/privacy and publication gates remain. ARM64 only; declared minimum Android 8.0, physical qualification on Android 16. Do not claim universal device compatibility or leak-free operation.
+
+- [Batch L release dossier and exact artifact links](docs/PUBLIC_BETA_RC2.md)
+- [Original product Batch A–I roadmap](docs/PRODUCT_BATCH_ROADMAP_A_I.md) — preserved verbatim from main as the historical agreed schedule.
+- [Later roadmap development history](docs/PRODUCT_BATCH_ROADMAP_A_I_DEVELOPMENT_HISTORY.md) — preserved verbatim from the accepted development line; historical statuses are not the current release checklist.
+- [Signing notes](docs/SIGNING.md) — historical release commands are not valid for the current public candidate; see the dossier first.
+
+**Do not distribute ordinary assembleRelease output:** it still targets historical 0.15.61. Only the exact locally signed and verified RC2 build 218 may be considered for submission. The unsigned CI qualification artifact is not a distribution APK.
+
+## Historical development reference
+
+The original README follows for engineering history. Versions, root experiments, build commands and release statements below describe earlier development stages, not current public features or publication instructions.
+
+
+**Alpha 0.8.6 on main; Alpha 0.9.4 stage-3 experimental packet-flow preview (not a signed release)** · User-selectable WireGuard routing modes, encrypted VPN profiles and Ultgram proxy companion.
 
 Wonhee helps you protect a home WireGuard connection and configure trusted MTProto/SOCKS5
 endpoints for Ultgram. Alpha 0.4 added a **user-initiated**
 WireGuard VPN prototype using the official embeddable WireGuard Android
 tunnel library. It does not host the Telegram proxy on the phone.
+
+## Current experimental root work — Batch A and Batch B
+
+The opt-in **Multi-Tunnel Lab** on rooted/kernel-WireGuard devices can start
+and independently stop multiple encrypted profiles with unique interfaces.
+**Batch B 0.10.2** introduces a separate, explicitly confirmed split-route
+priority correction for the case where Android's default-exit policy wins
+before a private Home route can be considered. It includes read-only root route
+audits, guarded rule installation, collision checks, a persistent owned-rule
+rollback ledger, and verified removal. It does **not** implement a kill switch,
+DNS leak protection, or guaranteed routing for every app; the original
+Home + AirVPN controller remains separate.
+The recovery-safety update detects reserved routing rules missing from the
+local rollback ledger and offers separately confirmed, exact-identity
+reconciliation before any cleanup.
+
+### Product Batch B.1 0.15.12 — Android mark-aware split routing (draft)
+
+The Pixel 8a device test exposed that the earlier `fwmark 0x0/0x2ffff`
+selector matched root/unmarked lookups but excluded application sockets carrying
+Android network-ID marks. The replacement destination-specific HOME rules use
+`fwmark 0x0/0x20000` (Android's protectedFromVpn bit 17), so locally generated
+traffic that is not protected from VPN can use HOME private prefixes regardless
+of network ID, while protected sockets remain outside the override. Public
+traffic continues to use the selected AirVPN default. The new audit simulates
+representative unprotected marks discovered from live IPv4/IPv6 policy rules
+for app UID 10000, checks public defaults and verifies protectedFromVpn bypass.
+It does **not** prove actual app socket paths or packet egress. Numeric WireGuard
+endpoints must remain outside HOME prefixes and route through a physical
+underlay. Old five-field 0.15.11 rollback ledgers retain their original selector
+for exact cleanup and orphan-rule recovery. Batch F remains OFF pending device
+validation. See the [Batch B.1 test plan](docs/ROOT_MULTI_TUNNEL_BATCH_B_ROUTING_TEST_PLAN.md).
+
+### Batch C 0.11.0 — network protection readiness (read-only)
+
+The opt-in lab now inspects selected multi-kernel tunnel identities, UDP socket
+marks and numeric endpoints, public IPv4/IPv6 and private split route
+selection, firewall capabilities, rollback-ledger consistency, and configured
+DNS resolver route destinations. A pure route-expectation component supports
+arbitrary distinct private tunnel profiles alongside one default exit per
+address family, rather than assuming exactly two profiles. These are
+**read-only diagnostics**; no firewall or kill switch is installed, and DNS
+packet paths, app socket fwmarks, encrypted DNS and fail-closed behavior
+remain unverified. See the [Batch C test plan](docs/ROOT_MULTI_TUNNEL_BATCH_C_GUARD_READINESS_TEST_PLAN.md).
+
+### Batch C.1 0.11.1 — transport mark and app TCP path diagnostics
+
+The read-only protection gate now displays each selected tunnel's actual
+non-secret `fwmark` in hex, so shared transport marks cannot be mistaken for
+independent firewall identities. A new numeric-IP service probe compares the
+selected profile's intended tunnel, the UID-0 root route, and a TCP connection
+from Wonhee's own app UID. It sends no HTTP request or DNS lookup; no root
+firewall, routing or tunnel changes are made. No kill switch has been installed.
+See the [Batch C.1 test plan](docs/ROOT_MULTI_TUNNEL_BATCH_C1_PATH_DIAGNOSTICS_TEST_PLAN.md).
+
+### Batch D 0.12.0 — read-only endpoint and traffic evidence
+
+For every identity-verified selected kernel tunnel, a new check inspects the
+numeric UDP endpoint's marked root-route egress, Android's configured Private
+DNS mode (without exposing the provider hostname), and whether IPv4/IPv6 exit
+defaults are configured. The app TCP probe now records each selected tunnel's
+WireGuard RX/TX counter change around its connection, including for more than
+two tunnels. Counter movement may be background traffic: it is **evidence,
+not packet-path proof**. No root routing, firewall, network settings, or
+WireGuard state is changed by these diagnostics. The kill switch remains OFF.
+See the [Batch D test plan](docs/ROOT_MULTI_TUNNEL_BATCH_D_TRAFFIC_EVIDENCE_TEST_PLAN.md).
+
+### Historical diagnostic E 0.13.0 — scoped packet evidence and non-enforcing guard model
+
+The Multi-Tunnel Lab adds a separately confirmed, narrow 4-second TCP packet
+observation per selected, identity-verified WireGuard interface. If root
+`tcpdump` and `timeout` are available, only counts of packets matching a
+numeric IP:port are reported; no pcap files, raw packet lines, credentials
+or payloads are stored. Without those utilities, the action reports
+UNAVAILABLE and installs nothing. The transport audit now inspects the active
+Android network's `LinkProperties` DNS/Private DNS state, redacting DNS
+addresses and provider hostnames. A pure multi-profile guard model shows
+the hypothetical decision if the required tunnel is unavailable, but
+**does not install a firewall or kill switch**. See the
+[Batch E test plan](docs/ROOT_MULTI_TUNNEL_BATCH_E_SCOPED_OBSERVATION_TEST_PLAN.md).
+
+### Product Batch E 0.15.5 — explicit local tracker filtering (alpha)
+
+On top of Batch D's root-bound DNS relay and exact firewall rollback, the
+Multi-Tunnel Lab can optionally block a conservative built-in list of known
+tracker/advertising hostnames and user-added domain suffixes. The local
+allowlist overrides blocking; both lists are reviewed and validated before
+activation. Filtering is OFF unless explicitly selected, with a read-only
+preview and live audit. The daemon reads the approved policy once at startup;
+changing it requires disabling the owned DNS policy and re-enabling. The
+rules do not install an all-traffic kill switch, capture telemetry, download
+remote lists, intercept application-owned DoH to arbitrary HTTPS endpoints or
+prevent hardcoded IP connections. See
+[Product E on-device test plan](docs/PRODUCT_BATCH_E_0155_TRACKER_TEST_PLAN.md).
+
+### Product Batch C 0.14.0 — opted-in connection recovery preview
+
+This implements the **connection recovery** stage in the separate,
+[immutable Product Batch A–I schedule](https://github.com/yooshastan/Wonhee-Proxy/blob/main/docs/PRODUCT_BATCH_ROADMAP_A_I.md).
+The diagnostic "Batch C/D/E" audits above do not count as the corresponding
+product stages. Root multi-kernel recovery is disabled by default and must be
+enrolled for the exact identity-verified tunnels already UP. It can adopt
+matching surviving links, attempt to restore missing selected links after a
+network handoff or process restart, and request best-effort persisted Android
+job checks after reboot/unlock. It refuses unknown links, changed profiles and
+unowned/changed routing rules. Manual stop or Disable cancels unattended
+reconnection; bounded backoff prevents unlimited attempts. **No kill switch,
+encrypted DNS or tracker blocking is added; traffic fallback and leaks remain
+possible.** See the [single Product Batch C device checklist](docs/PRODUCT_BATCH_C_CONNECTION_RECOVERY_TEST_PLAN.md).
+Moka's app-level Navidrome failure with simultaneous tunnels is tracked in the
+[post–Batch I compatibility backlog](docs/POST_BATCH_I_COMPATIBILITY_BACKLOG.md).
+
+See [Batch A](docs/ROOT_MULTI_TUNNEL_BATCH_A_TEST_PLAN.md) and the
+[Batch B routing test plan](docs/ROOT_MULTI_TUNNEL_BATCH_B_ROUTING_TEST_PLAN.md).
+The older offline packet-engine experiment described below is historical and
+is not the implementation used by the rooted Multi-Tunnel Lab.
 
 ## Build with Android Studio (Gradle 8.13 pinned)
 
@@ -26,6 +158,188 @@ Gradle wrapper pins Gradle 8.13; do not override it with a local Gradle 9.6.
    and other private settings before uninstalling an older build.
 
 See [release signing instructions](docs/SIGNING.md).
+
+## Experimental rootless multi-tunnel engine (draft only)
+
+Development continues on `experiment/multitunnel-routing-engine`. This
+branch adds an **offline-only packet route selector** and isolated unit tests
+for HOME-vs-AirVPN egress, IPv4/IPv6 decisions, malformed packets, and
+fail-closed route selection if an encrypted session is unavailable. It does
+**not** establish two concurrent WireGuard sessions or add a working
+multi-tunnel toggle. Independent client keys and addresses will require
+a new userspace packet multiplexer plus separate cryptographic WireGuard
+devices under a single Android `VpnService`; the existing single-tunnel
+`GoBackend` remains unchanged. See the
+[engineering plan](docs/MULTITUNNEL_ENGINE_EXPERIMENT.md). No new multi-tunnel
+APK or release is claimed.
+
+### Stage 2 experimental diagnostics (draft)
+
+- Adds independent HOME and INTERNET session lifecycle bookkeeping in an
+  **offline-only control-plane prototype**. Two WireGuard sessions are NOT
+  running simultaneously yet, and no user-facing multi-tunnel switch exists.
+- Existing single-tunnel UI now distinguishes HOME-only split routes from
+  internet-default routes before making any public example.com DNS/HTTPS test.
+- The opt-in private service TCP check reports one connect duration, not
+  ping round-trip time, throughput, or a privacy audit.
+- Uses the verified ASUS RT-AX86U Home baseline as a test configuration:
+  router WireGuard `10.6.0.0/24`, home LAN `10.0.0.0/24`, Fedora Navidrome
+  on its private LAN address. No keys or server configurations are modified.
+- Existing recovery logic and the working GoBackend path are unchanged.
+
+### Stage 3 packet-flow engine (offline experimental code)
+
+- Adds IPv4 packet translation for two independently addressed session paths,
+  with IPv4/TCP/UDP checksum updates, verified inbound route ownership, and
+  expiration of queued sends after tunnel restarts.
+- Unit tests reject malformed, fragmented, cross-tunnel, unsupported, and
+  IPv6 traffic at the experimental dataplane boundary. This code is **not**
+  connected to the Android VpnService or to any live WireGuard session.
+- The user-tested single-tunnel GoBackend and recovery paths remain intact.
+  The 0.9.4 debug artifact is a test build, **not** simultaneous AirVPN + Home.
+
+## Alpha 0.9.2 — streamlined WireGuard tunnel manager
+
+- **Your WireGuard tunnels:** a list of named encrypted saved profiles, each with
+  a **Connect / Disconnect / Switch** action, replacing the dropdown as the
+  primary way to select a tunnel. Switching shows confirmation and disconnects
+  the old tunnel before connecting the next. Android Always-on switches remain
+  blocked until Always-on is disabled.
+- **Import complete WireGuard files:** the Android document picker accepts one
+  or several standard `.conf` files. Names come from the file display name,
+  and duplicate imports create separate numbered profile names without
+  overwriting earlier credentials. Each imported configuration is validated and
+  saved with the existing encrypted Android Keystore profile store.
+- **Safe limits:** up to eight encrypted tunnels, no automatic connection on
+  import, no silent replacement or fallback to a second VPN. An invalid import
+  won't overwrite any existing profile. Advanced peer-only import from 0.9.1
+  remains available but is no longer the primary import path.
+- **Rootless limitation:** Android's official GoBackend maintains one active
+  userspace WireGuard tunnel. Separate AirVPN/Home `[Interface]` identities
+  cannot be active simultaneously with this backend. To access Navidrome
+  privately **and** exit to the internet through AirVPN at once, configure
+  a home gateway/router to run AirVPN upstream; this preview does not make
+  server-side changes or offer a one-button chaining installer.
+- **Test:** Pixel 8a and Samsung A36 profile import, names and duplicates,
+  switching, manual disconnect, Always-on recovery, Navidrome reachability
+  and AirVPN exit. Follow
+  [Alpha 0.9.2 test plan](docs/ALPHA092_TUNNEL_MANAGER_TEST_PLAN.md).
+
+VersionCode 21 / `0.9.2-alpha09.2-preview`; **debug-signed preview**,
+not a production release. Back up encrypted profiles and check APK signing
+compatibility before replacing an installed build.
+
+## Alpha 0.9.1 preview — multiple WireGuard gateways (AirVPN + home)
+
+The **Add private gateway peer to selected VPN** button supports building a new
+combined encrypted profile that includes the selected primary WireGuard
+interface and an additional private-route `[Peer]`. This lets AirVPN serve as
+the Internet-exit peer while one or more home WireGuard gateways handle
+different **RFC1918 IPv4** routes. The original profile is preserved. Up to
+four peers share **one** WireGuard interface, not separate simultaneous VPN
+apps or unrelated private keys.
+
+The new importer requires a single *peer-only* configuration with a public
+key, reachable UDP endpoint and 1–4 non-overlapping private `AllowedIPs`.
+It rejects `[Interface]`, independent client private keys, public/default
+routes and conflicting non-default subnets. Before it can work, you must
+manually authorize **the primary client's public key** and its assigned tunnel
+address on each home gateway; the gateway needs a working return route.
+Neither the app nor this workflow modifies any server or AirVPN settings.
+The combined profile uses **Profile routes (unchanged)**. DNS and IPv6 exit
+behavior must be checked separately; this is not proof of leak protection.
+
+See [AirVPN + home multi-gateway setup and test plan](docs/ALPHA091_AIRVPN_HOME_MULTI_PEER.md).
+Build: versionCode 20 / `0.9.1-alpha09.1-preview`. The APK is debug-signed for
+device testing; no signed release has been published for this change.
+
+## Alpha 0.9 combined preview — gateway and VPN features
+
+The combined versionCode 19 / `0.9.0-alpha09-preview` stacks the bounded local
+event history and redacted support report (0.8.7), the user-consented
+VPN-bound private TCP service check (0.8.8), and opt-in Android Always-on
+WireGuard interface-down recovery (0.8.9). The separate reconnect design in
+PR #15 has **not** been merged over the 0.8.9 recovery logic.
+
+For Fedora, the new `gateway/systemd/wonhee-navidrome-forward.service` makes
+the private `10.77.0.1:4533` listener persistent while keeping the Navidrome
+container bound to `127.0.0.1:4533`. Read
+[the Fedora gateway guide](gateway/WONHEE_NAVIDROME_SYSTEMD.md) before enabling
+the unit or persistent firewalld rule.
+
+See the [Alpha 0.9 combined test plan](docs/ALPHA090_INTEGRATION_TEST_PLAN.md).
+This is a debug-signed preview for Pixel 8a and Samsung A36 validation; no
+security or overnight-recovery guarantees and no public signed APK yet.
+
+## Alpha 0.8.9 development preview — opt-in VPN auto-reconnect
+
+- New **Retry if WireGuard interface stops** setting, **OFF by default**.
+  Requires Android **Always-on VPN** and a successful manual connection
+  before unattended retry is armed.
+- The foreground tunnel-status notification checks the local interface and,
+  only if it is actually **DOWN**, attempts restoration of the last saved
+  encrypted profile. Backoff grows 5s → 15s → 30s → 60s → 2m → 5m
+  and remains capped at 5m. Handshake age alone never forces reconnection.
+- A persisted 15-minute Android JobScheduler check is a best-effort fallback
+  if the optional notification monitor is stopped. Doze, battery restrictions,
+  process force-stop and Android VPN permission changes may delay or prevent
+  background work. **This is not a guaranteed keepalive.**
+- Tapping **Disconnect** cancels the requested connection and scheduled
+  recovery; reconnect manually to arm it again. Disabling auto-reconnect
+  cancels the periodic background job. Neither path changes the device's
+  Android Always-on/lockdown setting or silently falls back to direct traffic.
+- No external network probes, DNS lookups or credentials are sent by recovery.
+  The VPN may still appear **UP** while its gateway/handshake is stale. This
+  preview does not handle that case.
+- VersionCode 18 / `0.8.9-alpha08.9-preview`. See
+  [Alpha 0.8.9 test plan](docs/ALPHA089_RECOVERY_TEST_PLAN.md).
+
+## Alpha 0.8.8 development preview — manual home service reachability
+
+- Enter a numeric private IPv4 address and TCP port, or tap **Use Navidrome
+  port (4533)** to fill the port. No target address or results are saved.
+- Press **Test home service through VPN** and approve the confirmation.
+  The app validates a strict RFC1918 target, finds exactly one Android-reported
+  VPN Network, and attempts a single 4-second TCP connection using that
+  Network's socket factory. No hostname resolution, retry, or Wi-Fi/cellular
+  fallback is permitted. The result does not print the destination.
+- A successful test means the port accepted a TCP connection on the
+  Android-reported VPN transport; it does not prove the application is
+  authenticated, that Navidrome is configured correctly, or that DNS/IPv6
+  traffic cannot bypass the VPN. Failed or ambiguous tests are cautious.
+- This is useful when checking home services like a locally reachable
+  Navidrome gateway without exposing it to the public internet.
+- **Navidrome troubleshooting:** The port shortcut does *not* configure
+  Navidrome. If the Fedora Podman port is bound to `127.0.0.1:4533`, a phone
+  connecting to `10.77.0.1:4533` over WireGuard will fail. Verify the local
+  listener and explicitly expose or reverse-proxy the service **only on the
+  intended private WireGuard interface**, with suitable host firewall rules.
+  Keep public router forwarding closed. A Tailscale HTTPS hostname is not a
+  numeric IPv4 target for this manual TCP check.
+- Existing WireGuard routing, saved profiles, notifications and proxy
+  tools remain unchanged. VersionCode 17 / `0.8.8-alpha08.8-preview`.
+- See [manual test plan](docs/ALPHA088_HOME_SERVICE_TEST_PLAN.md).
+
+## Alpha 0.8.7 development preview — local event history and shortcut
+
+- **Recent connection events** is a bounded, in-memory log of state changes
+  observed while the VPN dashboard is open: interface down, statistics
+  unavailable, waiting for a handshake, recent handshake or potentially stale
+  handshake. It stores at most 12 state labels and never records traffic
+  destinations or peer endpoints. It is not a background audit.
+- **Copy redacted support report** is an explicit clipboard action containing
+  only generated connection-health text, the routing *mode* (not CIDRs), and
+  those fixed status events. No imported configuration, keys, endpoints, user
+  hostnames or raw DNS test output is included. The clipboard is accessible
+  to other apps, so inspect before sharing.
+- **Quick Settings shortcut:** Add "Wonhee VPN" through Android's tile editor.
+  Tapping it opens Wonhee's dashboard, but cannot connect, disconnect,
+  bypass VPN approval or change Always-on policy from Quick Settings.
+- WireGuard backend, saved profiles, routes, DNS choices, notifications and
+  Android Always-on behavior are unchanged. This preview is not a kill switch,
+  a secure DNS filter or a verified leak-protection implementation.
+- Preview versionCode 16 / `0.8.7-alpha08.7-preview`. See
+  [manual test plan](docs/ALPHA087_TEST_PLAN.md).
 
 ## Alpha 0.8.6 development preview — traffic chart and route observations
 
@@ -291,3 +605,27 @@ has been built and audited.
 Not affiliated with Telegram or any recording artist. See:
 - https://core.telegram.org/proxy
 - https://core.telegram.org/api/sponsored-messages
+
+# Product Batch D DNS infrastructure preview
+
+Product D stage 2.1 includes a simplified **Security Assistant** in the
+multi-tunnel lab. One tap now performs a five-part read-only audit of selected
+kernel identities, routing, configured DNS destinations, endpoint/DNS inventory
+and firewall readiness, with plain-language results and individual detail
+dialogs. Experimental recovery, routing, DNS and packet controls are collapsed
+by default under **Show advanced security controls**. The guide never installs
+DNS rules, firewall rules, routing overrides, recovery enrollment or a kill
+switch; these remain separate opt-in actions. The guide does not claim leak-free
+protection merely because an inspection succeeded.
+
+Product Batch D stage 2 adds a separately opted-in **root-bound** one-shot
+DNS-over-HTTPS wireformat probe for kernel WireGuard interfaces. Unlike the
+original Android `Network`-bound diagnostic (which safely refused on root-only
+`wnm*` links), the new helper uses Linux `SO_BINDTODEVICE`, numeric upstream
+addresses, and normal hostname-validated TLS. The helper is compiled from
+`roothelper/dohprobe` by `scripts/build-root-doh-helper.sh` before packaging
+the APK. No routing, firewall or DNS state is installed. It retains Product C
+recovery and multi-profile routing. It is **not** a system resolver, kill
+switch, tracker blocker, DoQ or DoH3 implementation. For paired Termux/ADB
+checks, device-boundary cautions, and remaining D milestones, see
+[Product Batch D DNS test plan](docs/PRODUCT_BATCH_D_DNS_INFRASTRUCTURE_TEST_PLAN.md).

@@ -38,12 +38,17 @@ final class SecureTunnelProfileStore {
     private final SharedPreferences prefs;
 
     static final class Profile {
+        static final int ROLE_OTHER = 0;
+        static final int ROLE_HOME = 1;
+        static final int ROLE_INTERNET = 2;
         final String name;
         final String configuration;
         final int routeMode;
         final String homeRoutes;
         final boolean homeDnsEnabled;
         final String homeDnsServer;
+        final int role;
+        final int category;
 
         Profile(String name, String configuration) {
             this(name, configuration, VpnRouteModes.PROFILE, "");
@@ -55,12 +60,33 @@ final class SecureTunnelProfileStore {
 
         Profile(String name, String configuration, int routeMode, String homeRoutes,
                 boolean homeDnsEnabled, String homeDnsServer) {
+            this(name, configuration, routeMode, homeRoutes, homeDnsEnabled, homeDnsServer,
+                    ROLE_OTHER);
+        }
+
+        Profile(String name, String configuration, int routeMode, String homeRoutes,
+                boolean homeDnsEnabled, String homeDnsServer, int role) {
+            this(name, configuration, routeMode, homeRoutes,
+                    homeDnsEnabled, homeDnsServer, role,
+                    TunnelUseCategories.migratedCategory(role));
+        }
+
+        Profile(String name, String configuration, int routeMode, String homeRoutes,
+                boolean homeDnsEnabled, String homeDnsServer, int role, int category) {
             this.name = name == null ? "" : name.trim();
             this.configuration = configuration == null ? "" : configuration;
             this.routeMode = routeMode;
             this.homeRoutes = homeRoutes == null ? "" : homeRoutes.trim();
             this.homeDnsEnabled = homeDnsEnabled;
             this.homeDnsServer = homeDnsServer == null ? "" : homeDnsServer.trim();
+            if (role < ROLE_OTHER || role > ROLE_INTERNET) {
+                throw new IllegalArgumentException("Invalid tunnel role.");
+            }
+            this.role = role;
+            if (!TunnelUseCategories.valid(category)) {
+                throw new IllegalArgumentException("Invalid tunnel category.");
+            }
+            this.category = category;
             if (this.homeDnsServer.length() > 120) {
                 throw new IllegalArgumentException("DNS addresses exceed 120 characters.");
             }
@@ -88,16 +114,24 @@ final class SecureTunnelProfileStore {
             result.put("homeRoutes", homeRoutes);
             result.put("homeDnsEnabled", homeDnsEnabled);
             result.put("homeDnsServer", homeDnsServer);
+            result.put("role", role);
+            result.put("category", category);
             return result;
         }
 
         static Profile fromJson(JSONObject value) throws Exception {
-            // Alpha 0.5 profiles contain only name + config; migrate safely in place.
+            // Existing encrypted documents remain version 1. Older profiles do
+            // not contain category; preserve keys/routes and add safe metadata
+            // only on explicit Save. Never infer geographic location.
+            int role = value.optInt("role", ROLE_OTHER);
+            int category = value.has("category")
+                    ? value.getInt("category")
+                    : TunnelUseCategories.migratedCategory(role);
             return new Profile(value.getString("name"), value.getString("configuration"),
                     value.optInt("routeMode", VpnRouteModes.PROFILE),
                     value.optString("homeRoutes", ""),
                     value.optBoolean("homeDnsEnabled", false),
-                    value.optString("homeDnsServer", ""));
+                    value.optString("homeDnsServer", ""), role, category);
         }
     }
 
@@ -175,6 +209,25 @@ final class SecureTunnelProfileStore {
         write(profiles);
     }
 
+    // Replace an explicit set in one encrypted commit; never clear unrelated profiles.
+    synchronized void replaceNamedProfiles(List<String> names,List<Profile> replacements) throws Exception {
+        if(names==null||replacements==null||names.size()!=replacements.size())throw new IllegalArgumentException();
+        List<Profile> profiles=load(); // Do not overwrite if existing data cannot be authenticated.
+        int selected=preferredIndex(profiles.size());String priorName=selected<0?null:profiles.get(selected).name;
+        java.util.Set<String> unique=new java.util.HashSet<>();
+        for(int i=0;i<names.size();i++){
+            String name=names.get(i);Profile replacement=replacements.get(i);
+            if(name==null||name.isEmpty()||!unique.add(name.toLowerCase(java.util.Locale.ROOT))||(replacement!=null&&!name.equals(replacement.name)))throw new IllegalArgumentException();
+            int at=-1;for(int j=0;j<profiles.size();j++)if(profiles.get(j).name.equalsIgnoreCase(name)){at=j;break;}
+            if(at>=0){if(replacement==null)profiles.remove(at);else profiles.set(at,replacement);}
+            else if(replacement!=null)profiles.add(replacement);
+        }
+        if(profiles.size()>MAX_PROFILES)throw new IllegalArgumentException();
+        int next=profiles.isEmpty()?-1:0;
+        for(int i=0;i<profiles.size();i++)if(profiles.get(i).name.equalsIgnoreCase(priorName)){next=i;break;}
+        write(profiles,next);
+    }
+
     synchronized void delete(String name) throws Exception {
         List<Profile> profiles = load();
         int removed = -1;
@@ -194,7 +247,9 @@ final class SecureTunnelProfileStore {
         rememberSelectedIndex(nextSelection);
     }
 
-    private void write(List<Profile> profiles) throws Exception {
+    private void write(List<Profile> profiles) throws Exception {write(profiles,null);}
+
+    private void write(List<Profile> profiles,Integer selected) throws Exception {
         JSONObject document = new JSONObject();
         document.put("version", 1);
         JSONArray items = new JSONArray();
@@ -213,7 +268,9 @@ final class SecureTunnelProfileStore {
             output[0] = 1;
             System.arraycopy(iv, 0, output, 1, IV_BYTES);
             System.arraycopy(sealed, 0, output, 1 + IV_BYTES, sealed.length);
-            if (!prefs.edit().putString(FIELD, Base64.encodeToString(output, Base64.NO_WRAP)).commit()) {
+            SharedPreferences.Editor edit=prefs.edit().putString(FIELD,Base64.encodeToString(output,Base64.NO_WRAP));
+            if(selected!=null){if(selected<0)edit.remove(SELECTED_INDEX);else edit.putInt(SELECTED_INDEX,selected);}
+            if (!edit.commit()) {
                 throw new IllegalStateException("Encrypted VPN profiles were not saved.");
             }
             Arrays.fill(sealed, (byte) 0);

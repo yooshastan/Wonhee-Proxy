@@ -1,61 +1,176 @@
-# Wonhee Proxy — persistent release signing
+# Wonhee Proxy — Permanent official release signing
 
-**Goal:** every future installable release must use one maintained signing identity.
-The Android package remains `com.yooshastan.wonheeproxy`.
+Official package: com.yooshastan.wonheeproxy
+Debug/test package: com.yooshastan.wonheeproxy.rootlab
 
-## One-time maintainer setup
+## Diagnosing “signature is incorrect” for 0.15.28
 
-1. On a trusted Linux workstation, generate a **new, long-lived release keystore**.
-   Choose and privately store strong passwords. Never put the keystore or passwords
-   in Git, issue comments, ChatGPT, or Android device logs:
+The GitHub Actions `wonhee-01528-dns-coverage-firewall-readonly-rootlab-debug-apk` artifact is **not** an official signed update. It is `com.yooshastan.wonheeproxy.rootlab` and receives a temporary debug certificate from each fresh GitHub CI runner. Installing it over an *existing rootlab* package signed by a different temporary certificate returns Android's `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Installing the official package instead is a **different package** with isolated profile/settings storage; it cannot upgrade rootlab or inherit its encrypted profiles.
 
-   ```bash
-   keytool -genkeypair -v -keystore wonhee-release.jks -alias wonhee-release -keyalg RSA -keysize 4096 -validity 10000
-   ```
+**Do not uninstall any working Wonhee installation or clear its data to “fix” this error.** The existing official app may also have a different certificate if previously installed from a non-persistent signing setup. An official update is compatible only when the installed package name AND signing certificate match the candidate and its versionCode is not lower than the installed build.
 
-2. Back up the encrypted keystore and its alias/passwords offline. Losing this
-   signing key means existing installations cannot receive compatible updates.
-3. In the GitHub repository **Settings → Secrets and variables → Actions**,
-   add the following five repository secrets. Do this only in the GitHub UI:
+Safely check which variants exist, with USB debugging enabled:
 
-   | Secret | Value |
-   | --- | --- |
-   | `WONHEE_SIGNING_STORE_B64` | Single-line base64 of the keystore bytes (e.g. `base64 -w0 wonhee-release.jks`; keep output private) |
-   | `WONHEE_SIGNING_STORE_PASSWORD` | Keystore password |
-   | `WONHEE_SIGNING_KEY_ALIAS` | `wonhee-release` |
-   | `WONHEE_SIGNING_KEY_PASSWORD` | Key password |
-   | `WONHEE_SIGNING_CERT_SHA256` | 64 hexadecimal characters of the public signing certificate SHA-256 fingerprint (no colons) |
+```sh
+adb shell pm list packages | grep -F 'com.yooshastan.wonheeproxy'
+adb shell pm path com.yooshastan.wonheeproxy
+adb shell pm path com.yooshastan.wonheeproxy.rootlab
+```
 
-   Obtain the certificate fingerprint locally with
-   `keytool -list -v -keystore wonhee-release.jks -alias wonhee-release`.
-   Copy the `SHA256:` certificate fingerprint without colons or spaces; this is
-   public identity metadata, **not** the private key. The workflow refuses to
-   upload a signed artifact if the fingerprint is missing or different.
+The `pm path` lines that print nothing simply mean that package is not present. These checks do not change device networking. If a candidate official APK exists, `apksigner verify --verbose --print-certs dist/wonhee-proxy-official-signed.apk` prints its PUBLIC signing certificate fingerprint; this must match the installed official app's certificate before an `adb install -r`. The installed APK's base path can be identified by `adb shell pm path`; inspect its certificate with `apksigner` after securely pulling its installed `base.apk` for comparison (if permission permits). If it is inaccessible, stop and identify the installed signer before updating; **do not uninstall just to circumvent signature checks**.
 
-4. From GitHub Actions, choose **Wonhee Proxy Android Alpha 0.8.5 Preview → Run
-   workflow** on a trusted branch. This explicitly generates the separately
-   signed artifact `wonhee-proxy-alpha08.5-preview-signed-apk` plus a SHA-256
-   APK checksum file.
-   PR/push builds keep using ephemeral debug signing and cannot access release keys.
-5. Before distributing, verify signature SHA-256 fingerprints on two consecutive
-   **signed release** APKs with `apksigner verify --print-certs`, and prove an
-   in-place `adb install -r` succeeds without deleting the previous app's data.
-   The workflow checks the expected release certificate before uploading; this
-   is not a substitute for the real in-place upgrade test.
-6. Keep the signing key safe and use this exact signing setup for every subsequent
-   standalone APK and store deployment. Do not generate a replacement per build.
+### Locally signing the current 0.15.28 candidate
 
-## Migration caveat
+The persistent-key local build helper now explicitly permits the `feature/dns-coverage-continuity-01528` branch and its signing-fix review branch, while refusing arbitrary branches. On the Fedora workstation containing the **original** `~/.local/share/yooshastan/wonhee-signing/wonhee-release.p12`, with the original password:
 
-A pre-existing APK that was signed with another debug certificate **cannot be
-updated in-place** by raising `versionCode`. That transition may require one
-uninstall/reinstall, which destroys Android app data including Keystore-sealed
-profiles. Back up all WireGuard source .conf files and Telegram proxy credentials
-securely before changing signing identities. The app cannot export non-exportable
-Android Keystore keys from an uninstalled copy.
+```sh
+git fetch origin feature/dns-coverage-continuity-01528 fix/wonhee-01528-signed-upgrade-path
+git switch --track origin/fix/wonhee-01528-signed-upgrade-path
+bash -n scripts/build-wonhee-official-local.sh
+bash scripts/build-wonhee-official-local.sh
+```
 
-The new workflow and signing configuration **do not automatically create or
-publish a signed release**. They remain unusable until the maintainer privately
-provisions the keystore secrets.
+If the local branch already exists, switch to it and `git pull --ff-only` rather than creating a second tracking branch. The script prints the commit being signed, prompts privately for the original password, builds `assembleRelease`, verifies the PUBLIC certificate fingerprint and official package ID, and writes the signed APK/checksum to `dist/`. It does not install the APK or access GitHub signing secrets. The resulting candidate should be considered **experimental** until device testing and matching installed-signature/version verification. The release-signing workflow in GitHub Actions remains main-only; PR builds will not be granted the signing secrets.
 
-Never put release keys in repository files, logs, temporary artifacts, or chat.
+If the original keystore is missing, **do not create or regenerate one to solve an update mismatch**. Recover the original signing key or use a separate-package migration with an explicit profile-backup plan.
+
+---
+
+## What the release certificate fixes
+
+- All official signed APKs generated by the dedicated release workflow use a **single long-lived private signing key**.
+- Once an official signed APK is installed, every subsequent official APK with the **same package ID, same signing identity and increasing versionCode** can normally upgrade in place using adb install -r, without clearing application data.
+- The certificate is pinned by its **SHA-256 public fingerprint** in GitHub Actions. A regenerated or wrong private key is refused rather than distributed.
+- The existing .rootlab test APK remains a separate package with an ephemeral CI debug certificate. **A release APK cannot upgrade this existing .rootlab APK in place**; these are intentionally separate installations.
+- If an older installation of com.yooshastan.wonheeproxy exists with a different signature, the new release will NOT update it. Preserve its data and export/importable original WireGuard .conf files before removing it. Do not try to bypass the Android package signature verification.
+
+## One-time private key generation: Fedora workstation only
+
+**Never upload the signing keystore, raw base64 key, passwords or GitHub token into a chat, issue, commit or screenshot.** The official key should be created and kept under your own control. The app developer's workstation is the trust anchor.
+
+1. Install Java keytool and the GitHub CLI if missing, authenticate GitHub CLI through its browser login:
+
+   sudo dnf install java-21-openjdk-devel gh
+   gh auth login
+   gh auth status
+
+2. Fetch the reviewed signing setup script into the local Wonhee checkout **without checking out another branch or overwriting worktree edits**:
+
+   git fetch origin feature/persistent-official-signing-01524
+   git show origin/feature/persistent-official-signing-01524:scripts/setup-wonhee-release-signing.sh > /tmp/setup-wonhee-release-signing.sh
+   bash -n /tmp/setup-wonhee-release-signing.sh
+   bash /tmp/setup-wonhee-release-signing.sh
+
+3. The script:
+   - Refuses overwriting or following a keystore symlink.
+   - Creates ONE RSA-4096, PKCS#12 signing key (valid 10,000 days) at ~/.local/share/yooshastan/wonhee-signing/wonhee-release.p12 unless it already exists.
+   - Shows only the **public certificate fingerprint**. Password input happens interactively on the maintainer's terminal.
+   - Offers to set the five existing encrypted GitHub Actions repository secrets using the gh CLI; this requires repository permission.
+   - Does not commit the keystore or write the password to source files.
+   - Refuses generating a new key if GitHub signing secrets already exist but the original local keystore is unavailable.
+   - Can re-upload an existing key only with explicit confirmation.
+
+   **Do not use this setup script to replace an already-published release identity.** The public fingerprint is for identity verification. Save it in your private release records.
+
+4. Back up the exact original .p12 keystore **and its password** securely in at least two controlled locations (e.g., encrypted backup + offline backup). Losing the signing key means you cannot release compatible updates to devices using it.
+
+## Five required Actions secrets
+
+The script can set these secrets; manual GitHub UI setup is also possible at Settings → Secrets and variables → Actions:
+
+| Secret | Value |
+| --- | --- |
+| WONHEE_SIGNING_STORE_B64 | The single-line base64 encoding of the *existing original* .p12 keystore |
+| WONHEE_SIGNING_STORE_PASSWORD | Keystore password |
+| WONHEE_SIGNING_KEY_ALIAS | wonhee-release |
+| WONHEE_SIGNING_KEY_PASSWORD | Same password for this PKCS#12 store/key |
+| WONHEE_SIGNING_CERT_SHA256 | Public certificate SHA-256 fingerprint (64 hex characters, no separators) |
+
+Do not print sensitive secret values to the terminal or GitHub logs. The secure setup script pipes them to gh secret set without command-line arguments.
+
+## Locally signed 0.15.24 release candidate (before the main branch merges)
+
+The public main branch still contains the older 0.8.6 release. For an official
+0.15.24 APK *without merging hundreds of experimental commits into main*, a
+trusted maintainer may build and sign locally on Fedora from the existing,
+reviewed feature/persistent-official-signing-01524 branch.
+
+Prerequisites: the private original .p12 keystore created by the one-time
+setup, Java 17+ keytool, Go 1.23+ with checksum verification, Android SDK
+platform android-36 and build-tools 35.0.0, and a clean Git worktree.
+
+From the local clone:
+
+    git fetch origin feature/persistent-official-signing-01524
+    git switch feature/persistent-official-signing-01524
+    git pull --ff-only origin feature/persistent-official-signing-01524
+    bash -n scripts/build-wonhee-official-local.sh
+    bash scripts/build-wonhee-official-local.sh
+
+The local helper prompts for the keystore password without echoing it. It
+builds the native ARM64 DNS helper and :app:assembleRelease, validates the APK
+signature against the original local keystore's public SHA-256 certificate,
+verifies Android application ID com.yooshastan.wonheeproxy, and writes:
+
+    dist/wonhee-proxy-official-signed.apk
+    dist/wonhee-proxy-official-signed.sha256
+
+It does not upload a release, reinstall apps or change device networking.
+
+Before installing: Safe stop the existing rootlab app, independently verify
+no WN DNS firewall tags or priority-12500+ rules remain, confirm its WireGuard
+links are DOWN, and separately inspect any loopback UDP 53535 listener. Leave
+rootlab installed and its encrypted profiles untouched. Install the *official*
+APK side by side only if the official package ID is not already occupied.
+
+Local signing produces one candidate, not proof of future upgrade compatibility.
+Once the official candidate is tested, produce a second build with an increased
+versionCode signed by the SAME key, then verify an in-place adb install -r and
+the persistence of its own official-app profiles and settings.
+
+## Official signed APK build
+
+The workflow is at .github/workflows/build.yml. The **signed-release** job is guarded:
+
+- It runs ONLY for manual workflow_dispatch on refs/heads/main in the repository yooshastan/Wonhee-Proxy.
+- Pull requests and feature-branch pushes produce disposable debug-signed .rootlab artifacts only; they never load production keys.
+- Once the tested 0.15.24 feature and signing changes have been merged to main and GitHub repository secrets are set, open GitHub → Actions → Wonhee Proxy build → Run workflow → choose main.
+- The job rebuilds the root DNS helper, builds a signed release APK, runs apksigner verify --verbose --print-certs, checks the pinned signer SHA-256, checks that the final application ID is exactly com.yooshastan.wonheeproxy, and publishes an APK and its SHA-256 checksum.
+- The stable artifact name is wonhee-proxy-official-signed-release-apk. Never distribute an artifact from a failed signed job or one signed by the disposable debug key.
+
+First publication requires a manual on-device install test and certificate verification, because CI checks cannot prove future Android in-place upgrades.
+
+## First transition without losing the working lab
+
+1. Before any install or uninstall, inspect both package IDs and installed certificate fingerprints with adb and apksigner. An existing older com.yooshastan.wonheeproxy package signed differently is a special migration case.
+2. Stop the current .rootlab network stack safely, verify no WN_ DNS firewall tags, no reserved split priorities and no active tunnels. The local port 53535 listener should also be independently audited; don't kill an unverified process.
+3. Leave .rootlab installed. Install the NEW official signed release side-by-side (if its package ID is unoccupied). It has separate application storage and cannot automatically access Android-Keystore-sealed .rootlab profiles.
+4. Import the original .conf profiles and trusted blocklists into the official app using your own secure backups. Do not paste WireGuard private keys into logs or chat.
+5. Verify start, safe stop, Home split routing, Internet egress, DNS relay and imported tracker filtering in the official app. Do not operate both .rootlab and official root stacks simultaneously.
+6. Produce a second signed official APK with a higher versionCode and the same private key. Run adb install -r on the official package; check that its stored profiles and settings survive. Only then consider the official track ready for general use.
+7. Keep .rootlab until the official migration has been validated. Its CI debug APK still uses an ephemeral signature and cannot be replaced by official signing via adb install -r.
+
+## Security note
+
+A PKCS#12 keystore is sensitive. Do not store it in the GitHub repository, under Android /sdcard, in an unencrypted cloud folder or in logs. Repository Actions secrets permit the guarded main workflow to use the key for signing but cannot protect against every compromise of repository administrator privileges; restrict who can modify main and workflow files.
+
+The signing setup does NOT auto-publish a new release; the maintainer must generate the key, configure secrets and manually dispatch signed-release after the feature changes reach main.
+
+
+## G1.1 — Permanent local development signing (0.30.1+)
+
+Current lab application ID: `com.yooshastan.wonheeproxy.rootlab01562triple1native160`. CI candidates continue to have disposable debug signatures; **never install them directly**. The new local script uses a separate key under `~/.local/share/yooshastan/wonhee-dev-signing/`. It does not access or upload production keys or GitHub secrets. Back up the key, pin file and password securely. Commands on Fedora from a trusted checkout:
+
+```bash
+bash scripts/wonhee-dev-update.sh init
+bash scripts/wonhee-dev-update.sh sign /path/to/app-debug.apk /path/to/wonhee-dev-signed.apk
+bash scripts/wonhee-dev-update.sh check /path/to/wonhee-dev-signed.apk
+bash scripts/wonhee-dev-update.sh install /path/to/wonhee-dev-signed.apk
+```
+
+`init` is explicit and refuses partial/missing key-pin pairs. `sign` verifies the candidate package and pinned output certificate. `check` compares installed signer and increasing versionCode, verifies disabled Android lockdown, stopped lab services, readable root firewall snapshots with no Wonhee tags, and prints UID. `install` repeats preflight immediately before an interactive `adb install -r`, then verifies preserved UID, new version, and signer. Never uninstalls, clears data, changes firewall or Android settings. A first install after an independently authorized migration is explicit `install-new` and refuses if the lab package exists. No signature bypass.
+
+If the installed signer differs, STOP: a new local key cannot upgrade the earlier ephemeral CI-signed installation. Recover its original key if available; otherwise a one-time migration requires securely retaining original WireGuard profiles and routing/settings, disabling the monitor and both lockdown options, stopping VPN, verifying all Wonhee firewall objects and journals are clean, and explicit user authorization before removing the old lab package. Do not remove the official package. Keep networking offline while migrating. Reboot if orphaned kernel rules persist; verify clean before proceeding. Only after the migration can the UID remain stable across subsequent builds. No device migration or key generation is done by CI. Signing continuity is not proof of process-crash recovery.
+
+### Stock Android development installation (Standard only)
+For a never-rooted, locked-bootloader stock device, explicitly select its serial. Reuse the same pinned local signing key and APK. Fresh install: `ANDROID_SERIAL=SERIAL bash scripts/wonhee-dev-update.sh install-new-standard SIGNED.apk`. Existing debug installation: prepare stock Android update in-app, then `check-standard` or `install-standard` with the same serial. Checks require user 0, ordinary adb shell, production build, green verified boot and a locked indicator with no contradictory indicator; refuse any retained/uninstalled package state on a fresh install, any guard preference file or backup on existing install, unreadable app-private journal check, active service or configured Android lockdown. No root command, no uninstall, no data clear, no direct network changes. These are observable boot indicators, not hardware attestation or kernel firewall inspection. Use ordinary rooted install/check modes on the Pixel, including Standard Mode there. Do not use the stock route on previously rooted or modified devices. Device validation pending.

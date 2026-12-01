@@ -5,11 +5,23 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <queries>
+        <!-- Discover launchable apps for user-initiated local category setup.
+             Never request broad QUERY_ALL_PACKAGES visibility. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="com.yooshastan.ultmessenger.foss.beta" />
         <package android:name="com.yooshastan.ultmessenger.foss" />
         <package android:name="com.yooshastan.ultmessenger" />
         <package android:name="com.yooshastan.ultmessenger.beta" />
+        <!-- Explicit visibility only for the installed packages selected by the
+             user-initiated read-only UID routing audit; not broad enumeration. -->
+        <package android:name="com.google.android.apps.messaging" />
+        <package android:name="com.google.android.gms" />
     </queries>
     <application
         android:name=".WonheeApplication"
@@ -18,12 +30,23 @@
         android:icon="@drawable/ic_wonhee_proxy"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
-        <activity android:name=".VpnActivity" android:exported="true">
+        <activity android:name=".RootDualKernelActivity" android:exported="false" />
+        <activity android:name=".RootMultiKernelActivity" android:exported="false" />
+        <!-- Unified everyday home is the app entry. Older connection and
+             laboratory screens remain reachable without changing their backends. -->
+        <activity android:name=".WonheeDashboardPreviewActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Legacy configuration tools remain available by explicit choice only;
+             reopening the app from launcher must not strand users here. -->
+        <activity android:name=".VpnActivity" android:exported="true"
+            android:finishOnTaskLaunch="true" />
+        <activity android:name=".TunnelProfileSettingsActivity" android:exported="false" />
+        <activity android:name=".AppRoutingActivity" android:exported="false" />
+        <activity android:name=".AppProtocolRulesActivity" android:exported="false" />
         <!-- Android Always-on calls the WireGuard library's VpnService.
              WonheeApplication registers a callback to restore the last selected
              encrypted tunnel. Lockdown is controlled by Android Settings. -->
@@ -34,12 +57,49 @@
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
                 android:value="true" />
         </service>
-        <!-- Optional read-only tunnel stats notification; this service never
-             connects, reconnects or changes WireGuard routing. -->
+        <!-- Optional traffic status notification and opt-in recovery monitor. -->
         <service
             android:name=".VpnTrafficNotificationService"
             android:exported="false"
             android:foregroundServiceType="systemExempted" />
+        <!-- Opt-in root kernel-WireGuard traffic notification. No Android VPN registration.
+             A specialUse FGS is needed because the root tunnel traffic sampler is
+             not a connected Bluetooth device, data sync or Android VpnService. -->
+        <service
+            android:name=".RootMultiTrafficNotificationService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-requested persistent root WireGuard tunnel speed and DNS blocking counters" />
+        </service>
+        <!-- Persisted best-effort periodic VPN recovery. Android can defer it in Doze. -->
+        <service
+            android:name=".VpnRecoveryJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+        <!-- Product Batch C: separate opted-in rooted multi-tunnel recovery job. -->
+        <service
+            android:name=".RootMultiRecoveryJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+        <receiver android:name=".RootMultiRecoveryBootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+        </receiver>
+        <!-- Optional user-added Quick Settings shortcut. It only opens the UI. -->
+        <service
+            android:name=".WonheeQuickSettingsTile"
+            android:exported="true"
+            android:label="Wonhee VPN"
+            android:icon="@drawable/ic_vpn_status"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <activity android:name=".MainActivity" android:exported="false" />
     </application>
 </manifest>

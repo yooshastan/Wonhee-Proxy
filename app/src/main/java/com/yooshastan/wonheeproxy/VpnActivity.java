@@ -1,7 +1,10 @@
 package com.yooshastan.wonheeproxy;
 
 import android.app.Activity;
+import android.database.Cursor;
 import android.content.Context;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ActivityNotFoundException;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -12,6 +15,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.net.VpnService;
 import android.provider.Settings;
+import android.provider.OpenableColumns;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,13 +26,17 @@ import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.text.InputType;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
 import com.wireguard.config.Config;
+import com.wireguard.config.InetNetwork;
+import com.wireguard.config.Peer;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -41,12 +49,13 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Alpha 0.8.6 preview: local traffic history, VPN route observations and encrypted
+ * Alpha 0.8.9 preview: opt-in Always-on VPN interface recovery, VPN route observations and encrypted
  * connection settings, routing choices and diagnostics. No fail-closed
  * protection is claimed. Telegram proxy tools remain in MainActivity.
  */
 public final class VpnActivity extends Activity {
     private static final int PICK_CONFIG = 4201;
+    private static final int PICK_EXTRA_PEER = 4204;
     private static final int VPN_PERMISSION = 4202;
     private static final int NOTIFICATION_PERMISSION = 4203;
     private static final int PINK = 0xfffbadd8;
@@ -56,15 +65,25 @@ public final class VpnActivity extends Activity {
     private final Handler pollHandler = new Handler(Looper.getMainLooper());
     private final List<SecureTunnelProfileStore.Profile> profiles = new ArrayList<>();
     private final TunnelTrafficHistory trafficHistory = new TunnelTrafficHistory();
+    private final TunnelEventHistory connectionEvents = new TunnelEventHistory();
     private WireGuardSession session;
+    private VpnRecoveryPreferences recoveryPrefs;
+    private CheckBox recoveryToggle;
+    private TextView recoveryStatus;
     private SecureTunnelProfileStore profileStore;
     private Config selectedConfig;
     private Config pendingConnection;
     private boolean updatingList;
     private boolean visible;
+    private boolean quickActionConsumed;
+    private boolean quickImportFlow;
     private boolean statisticsPending;
     private boolean diagnosticsRunning;
+    private boolean homeServiceProbeRunning;
+    private boolean resumeRecoveryPending;
     private Spinner savedPicker;
+    private Spinner rolePicker;
+    private LinearLayout tunnelList;
     private Spinner routingPicker;
     private EditText homeRoutes;
     private Spinner dnsPicker;
@@ -78,9 +97,14 @@ public final class VpnActivity extends Activity {
     private TextView trafficSummary;
     private TunnelTrafficGraphView trafficGraph;
     private TextView healthStatus;
+    private TextView connectionEventsText;
     private TextView diagnosticsReport;
+    private EditText homeServiceIp;
+    private EditText homeServicePort;
+    private TextView homeServiceResult;
+    private Button homeServiceProbeButton;
     private Button diagnosticsButton;
-    private Button vpnToggleButton, importButton, saveButton, deleteButton;
+    private Button vpnToggleButton, importButton, addPeerButton, saveButton, deleteButton;
     private Button notificationPermissionButton;
     private TextView notificationPermissionStatus;
 
@@ -100,9 +124,40 @@ public final class VpnActivity extends Activity {
         }
     };
 
+    private boolean routeOldLauncherTaskToHome() {
+        // Normal use enters the modern Home screen. Only explicit controls
+        // from inside Wonhee may display the older advanced profile editor.
+        // Historical launcher icons, stale notification intents and restored
+        // pre-upgrade activity stacks must not expose the old dashboard.
+        Intent original = getIntent();
+        if (original.hasExtra("wonhee.quick.action")
+                || original.getBooleanExtra("wonhee.home.workflow", false)
+                || original.getBooleanExtra("wonhee.explicit.advanced", false)) {
+            return false;
+        }
+        Intent home = new Intent(this, WonheeDashboardPreviewActivity.class);
+        home.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (isTaskRoot()) {
+            // An old launcher-root task must be replaced in full. No tunnel,
+            // service or firewall command is executed by this redirect.
+            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        }
+        startActivity(home);
+        finish();
+        return true;
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // Older releases used VpnActivity as the launcher root. Android may
+        // restore that old task after an in-place update. Redirect an orphaned
+        // legacy task to Home, without stopping or changing any network state.
+        if (routeOldLauncherTaskToHome()) return;
+        quickImportFlow = "import".equals(
+                getIntent().getStringExtra("wonhee.quick.action"));
         profileStore = new SecureTunnelProfileStore(this);
+        recoveryPrefs = new VpnRecoveryPreferences(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(0xff12101d);
@@ -113,7 +168,16 @@ public final class VpnActivity extends Activity {
         setContentView(scroll);
 
         label(root, "WONHEE PROXY", 28, PINK);
-        label(root, "WireGuard VPN · Alpha 0.8.6 preview", 15, MUTED);
+        label(root, "Standard WireGuard connection manager", 15, MUTED);
+        Button rootDashboard = button(root, "← Return to Wonhee Home");
+        rootDashboard.setOnClickListener(v -> {
+            Intent home = new Intent(this, WonheeDashboardPreviewActivity.class);
+            home.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(home);
+            finish();
+        });
+        label(root, "This screen controls the single Android VPN connection. "
+                + "Rooted multi-tunnel controls live in the advanced workspace.", 12, MUTED);
 
         LinearLayout dashboard = card(root);
         connectionStatus = label(dashboard, "Disconnected", 22, WHITE);
@@ -142,6 +206,27 @@ public final class VpnActivity extends Activity {
         });
         label(dashboard, "VPN interface and handshake are different states. A handshake does not prove DNS or full-device leak protection.", 12, MUTED);
 
+        LinearLayout recoveryCard = card(root);
+        label(recoveryCard, "AUTO-RECONNECT (EXPERIMENTAL)", 17, PINK);
+        recoveryToggle = new CheckBox(this);
+        recoveryToggle.setText("Retry if WireGuard interface stops");
+        recoveryToggle.setTextColor(WHITE);
+        recoveryToggle.setChecked(recoveryPrefs.enabled());
+        recoveryCard.addView(recoveryToggle);
+        recoveryStatus = label(recoveryCard, "", 13, MUTED);
+        recoveryToggle.setOnCheckedChangeListener((button, checked) -> {
+            boolean active = session != null && session.isConnected();
+            recoveryPrefs.setEnabled(checked, active);
+            VpnRecoveryScheduler.update(this);
+            refreshRecoveryStatus();
+        });
+        label(recoveryCard, "Opt-in and requires Android Always-on VPN. While its optional "
+                + "foreground monitor is running, Wonhee retries a genuinely DOWN interface "
+                + "with increasing delays (up to five minutes). It does NOT restart for an "
+                + "old handshake, bypass Android lockdown, or guarantee recovery after "
+                + "Android force-stop or background process termination.", 12, MUTED);
+        refreshRecoveryStatus();
+
         LinearLayout trafficCard = card(root);
         label(trafficCard, "LIVE TUNNEL TRAFFIC", 17, PINK);
         trafficSummary = label(trafficCard,
@@ -156,16 +241,73 @@ public final class VpnActivity extends Activity {
         LinearLayout healthCard = card(root);
         label(healthCard, "CONNECTION HEALTH", 17, PINK);
         healthStatus = label(healthCard, "Waiting for local VPN status...", 14, WHITE);
-        diagnosticsButton = button(healthCard, "Run DNS & HTTPS test (example.com)");
+        diagnosticsButton = button(healthCard, "Inspect VPN routes and test internet when routed");
         diagnosticsButton.setOnClickListener(v -> confirmDiagnostics());
         diagnosticsReport = label(healthCard, "No active network test has been run.", 13, MUTED);
-        label(healthCard, "The test sends an explicit DNS lookup and HTTPS HEAD request only "
-                + "on an Android-reported VPN network, with no normal-network fallback. "
-                + "A successful test is not proof against DNS, IPv6 or traffic leaks.", 12, MUTED);
+        label(healthCard, "For HOME/split routes, inspect the VPN route and skip public internet "
+                + "requests. For VPN IPv4 default routes with DNS, test example.com using "
+                + "the Android-reported VPN network only. No normal-network fallback; "
+                + "results cannot prove DNS, IPv6 or traffic-leak safety.", 12, MUTED);
+
+        LinearLayout homeServiceCard = card(root);
+        label(homeServiceCard, "HOME SERVICE PORT CHECK (MANUAL)", 17, PINK);
+        label(homeServiceCard, "Test a private IPv4 service through the Android-reported "
+                + "WireGuard VPN. For a router-hosted WireGuard server, use the LAN "
+                + "IP of the service host (e.g. 192.168.1.10), not an old laptop "
+                + "VPN address. Nothing is saved or tested automatically.", 13, MUTED);
+        homeServiceIp = new EditText(this);
+        homeServiceIp.setSingleLine(true);
+        homeServiceIp.setInputType(InputType.TYPE_CLASS_PHONE);
+        homeServiceIp.setTextColor(WHITE);
+        homeServiceIp.setHintTextColor(MUTED);
+        homeServiceIp.setHint("Private IPv4, e.g. 192.168.1.10");
+        homeServiceCard.addView(homeServiceIp);
+        homeServicePort = new EditText(this);
+        homeServicePort.setSingleLine(true);
+        homeServicePort.setInputType(InputType.TYPE_CLASS_NUMBER);
+        homeServicePort.setTextColor(WHITE);
+        homeServicePort.setHintTextColor(MUTED);
+        homeServicePort.setHint("TCP port, e.g. 4533");
+        homeServiceCard.addView(homeServicePort);
+        Button navidromePort = button(homeServiceCard, "Use Navidrome TCP port (4533)");
+        navidromePort.setOnClickListener(v -> homeServicePort.setText("4533"));
+        homeServiceProbeButton = button(homeServiceCard, "Test home service through VPN");
+        homeServiceProbeButton.setOnClickListener(v -> confirmHomeServiceProbe());
+        homeServiceResult = label(homeServiceCard, "No private service check performed.", 13, MUTED);
+        label(homeServiceCard, "This is one TCP connect-time measurement, not a speed test. "
+                + "Services bound only to 127.0.0.1 require a restricted LAN listener "
+                + "or proxy before a router VPN client can reach them. Strict RFC1918 "
+                + "IPv4 only; no DNS lookup, automatic retry, direct-network fallback, "
+                + "saved destination or credentials. Success does not prove service "
+                + "authentication or leak freedom.", 12, MUTED);
+
+        LinearLayout eventCard = card(root);
+        label(eventCard, "RECENT CONNECTION EVENTS", 17, PINK);
+        connectionEventsText = label(eventCard,
+                "Waiting for a local VPN status sample...", 13, WHITE);
+        Button copyReport = button(eventCard, "Copy redacted support report");
+        copyReport.setOnClickListener(v -> copyRedactedSupportReport());
+        label(eventCard, "Events are read-only, kept in memory only while this screen exists, "
+                + "and do not record IP addresses, keys or profile contents. "
+                + "The clipboard is visible to other apps; share the report only if you choose.", 12, MUTED);
 
         LinearLayout configCard = card(root);
-        label(configCard, "WIREGUARD PROFILES", 17, PINK);
+        label(configCard, "YOUR WIREGUARD TUNNELS", 17, PINK);
+        label(configCard, "Import complete WireGuard .conf files, then tap Connect on a saved tunnel. "
+                + "The regular Android VPN backend runs one tunnel. Rooted devices can "
+                + "manage two independent kernel tunnels in the experimental control center.", 12, MUTED);
+        importButton = button(configCard, "Import WireGuard .conf files");
+        importButton.setOnClickListener(v -> chooseConfig());
+        Button rootDualLab = button(configCard, "Legacy rooted 2-tunnel controls");
+        rootDualLab.setVisibility(getSharedPreferences("wonhee_everyday_ui_v1",
+                MODE_PRIVATE).getBoolean("root_mode", false) ? View.VISIBLE : View.GONE);
+        rootDualLab.setOnClickListener(v -> startActivity(
+                new Intent(this, RootDualKernelActivity.class)));
+        tunnelList = new LinearLayout(this);
+        tunnelList.setOrientation(LinearLayout.VERTICAL);
+        configCard.addView(tunnelList);
         savedPicker = new Spinner(this);
+        savedPicker.setVisibility(View.GONE);
         configCard.addView(savedPicker);
         savedPicker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -187,8 +329,25 @@ public final class VpnActivity extends Activity {
         profileName.setHintTextColor(MUTED);
         profileName.setHint("Profile name, e.g. Home VPN");
         configCard.addView(profileName);
-        importButton = button(configCard, "Import WireGuard .conf");
-        importButton.setOnClickListener(v -> chooseConfig());
+        label(configCard, "TUNNEL ROLE (EDITABLE AFTER IMPORT)", 13, PINK);
+        rolePicker = new Spinner(this);
+        ArrayAdapter<String> roleAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, new String[] {
+                    "Other / custom tunnel", "Home / ASUS split tunnel", "Internet exit tunnel"
+                });
+        roleAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        rolePicker.setAdapter(roleAdapter);
+        configCard.addView(rolePicker);
+        label(configCard, "The root lab uses saved roles to suggest profile selection. "
+                + "Choose matching routes and DNS below, then save; the role alone "
+                + "does not alter network routing.", 12, MUTED);
+        label(configCard, "ADVANCED SETTINGS FOR SELECTED TUNNEL", 13, PINK);
+        addPeerButton = button(configCard, "Advanced: Add private gateway peer");
+        addPeerButton.setOnClickListener(v -> chooseExtraPeer());
+        label(configCard, "Advanced peer import only works when gateways accept the same client "
+                + "identity. Import complete independent AirVPN and Home .conf files as "
+                + "separate tunnels; they cannot simply be combined. For both services "
+                + "at once without root, configure AirVPN upstream on your own gateway.", 12, MUTED);
         saveButton = button(configCard, "Save profile settings");
         saveButton.setOnClickListener(v -> saveSelected());
         deleteButton = button(configCard, "Delete selected profile");
@@ -318,19 +477,109 @@ public final class VpnActivity extends Activity {
         reloadProfiles(null);
         refreshButtons();
         refreshNotificationPermissionUi();
-        root.post(this::maybeShowNotificationOnboarding);
+        // A Home quick action must not be covered by first-run notification
+        // onboarding while the system file picker / connection dialog opens.
+        if (getIntent().getStringExtra("wonhee.quick.action") == null) {
+            root.post(this::maybeShowNotificationOnboarding);
+        }
+        if (quickImportFlow) {
+            // Existing validation and secure profile import still run here, but
+            // the user must not see the obsolete full manager behind the picker.
+            LinearLayout importPage = new LinearLayout(this);
+            importPage.setOrientation(LinearLayout.VERTICAL);
+            importPage.setPadding(dp(20), dp(65), dp(20), dp(30));
+            importPage.setBackgroundColor(0xff12101d);
+            label(importPage, "ADD TUNNEL", 26, PINK);
+            label(importPage, "Select a WireGuard configuration file. "
+                    + "Nothing connects until you press Start on Home.", 15, WHITE);
+            Button cancelImport = button(importPage, "Cancel · Back to Home");
+            cancelImport.setOnClickListener(v -> finish());
+            setContentView(importPage);
+        }
     }
 
     @Override protected void onResume() {
         super.onResume();
+        // Also cover pre-upgrade activities that are still resident in memory.
+        if (routeOldLauncherTaskToHome()) return;
         visible = true;
         refreshButtons();
         refreshNotificationPermissionUi();
+        VpnRecoveryScheduler.update(this);
+        refreshRecoveryStatus();
+        tryResumeAutoRecovery();
         if (session != null && session.isConnected()) {
             VpnTrafficNotificationService.startIfPossible(this);
         }
         pollHandler.removeCallbacks(poll);
         pollHandler.post(poll);
+        if (!quickActionConsumed) {
+            quickActionConsumed = true;
+            String action = getIntent().getStringExtra("wonhee.quick.action");
+            // Persist the origin even after consuming the one-shot action.
+            // Returning from Android's file picker or VPN permission dialog
+            // must not mistake this authorized flow for a legacy launcher.
+            if (action != null) getIntent().putExtra("wonhee.home.workflow", true);
+            getIntent().removeExtra("wonhee.quick.action");
+            if ("import".equals(action) || "start".equals(action)
+                    || "stop".equals(action)) {
+                scrollQuickAction(action);
+            }
+        }
+    }
+
+    private void scrollQuickAction(String action) {
+        // Explicit user navigation from Home; never auto-executes on cold launch.
+        if ("import".equals(action)) {
+            if (session != null && session.isConnected()) {
+                new AlertDialog.Builder(this).setTitle("Disconnect to add a tunnel")
+                        .setMessage("Android's single VPN connection is running. "
+                                + "Disconnect before importing or changing a profile.")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+            chooseConfig(); // Android's system file picker, not a legacy settings page.
+            return;
+        }
+        if (session == null || session.isBusy()) return;
+        if ("stop".equals(action)) {
+            if (!session.isConnected()) {
+                message.setText("The Android VPN is already stopped.");
+                return;
+            }
+            if (session.isAlwaysOn()) {
+                new AlertDialog.Builder(this).setTitle("Managed by Android")
+                        .setMessage("Disable Always-on VPN in Android Settings before "
+                                + "disconnecting this connection.")
+                        .setPositiveButton("Open VPN settings", (d, w) ->
+                                openSystemVpnSettings())
+                        .setNegativeButton("Cancel", null).show();
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle("Disconnect VPN?")
+                    .setMessage("Internet traffic may resume without VPN protection "
+                            + "unless Android's Block connections without VPN is enabled.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Stop", (d, w) -> stopTunnel())
+                    .show();
+            return;
+        }
+        if (session.isConnected()) return;
+        if (profiles.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Add your first tunnel")
+                    .setMessage("Choose a WireGuard configuration to connect.")
+                    .setPositiveButton("Add tunnel", (d, w) -> chooseConfig())
+                    .setNegativeButton("Cancel", null).show();
+        } else if (profiles.size() == 1) {
+            selectTunnelForConnection(0);
+            savedPicker.post(this::confirmConnect);
+        } else {
+            // The user already chose a profile on Home. Reuse that selection,
+            // rather than presenting another picker for the same decision.
+            int preferred = profileStore.preferredIndex(profiles.size());
+            selectTunnelForConnection(preferred);
+            savedPicker.post(this::confirmConnect);
+        }
     }
 
     @Override protected void onPause() {
@@ -340,8 +589,53 @@ public final class VpnActivity extends Activity {
         super.onPause();
     }
 
+    private void refreshRecoveryStatus() {
+        if (recoveryStatus == null || recoveryPrefs == null) return;
+        if (!recoveryPrefs.enabled()) {
+            recoveryStatus.setText("OFF. Wonhee will not retry a stopped interface on its own.");
+            return;
+        }
+        if (session == null || !session.isAlwaysOn()) {
+            recoveryStatus.setText("Enabled, but Android Always-on VPN is OFF. Turn on Always-on "
+                    + "in Android VPN settings for unattended recovery. "
+                    + "Lockdown is a separate Android setting.");
+        } else if (session.isConnected()) {
+            recoveryStatus.setText("ARMED. Monitoring the active tunnel; retries occur only "
+                    + "if the interface actually goes DOWN.");
+        } else if (recoveryPrefs.desiredOn() && !recoveryPrefs.manuallyStopped()) {
+            recoveryStatus.setText("Recovery requested. Android may delay background work; "
+                    + "check the system VPN notification if it stays disconnected.");
+        } else {
+            recoveryStatus.setText("Connect once manually to arm recovery. A deliberate "
+                    + "Disconnect always cancels automatic retries.");
+        }
+    }
+
+    private void tryResumeAutoRecovery() {
+        if (resumeRecoveryPending || session == null || session.isBusy()
+                || session.isConnected() || recoveryPrefs == null
+                || !recoveryPrefs.canRetry(session.isAlwaysOn())) return;
+        resumeRecoveryPending = true;
+        session.recoverSavedProfileIfDesired((success, result) -> {
+            resumeRecoveryPending = false;
+            if (isFinishing() || isDestroyed()) return;
+            message.setText(result);
+            refreshRecoveryStatus();
+            refreshButtons();
+        });
+    }
+
     private void renderStatistics(WireGuardSession.StatusSnapshot snapshot) {
         refreshPassiveHealth(snapshot);
+        refreshRecoveryStatus();
+        long eventHandshakeAge = snapshot.lastHandshakeEpochMillis <= 0 ? -1L
+                : Math.max(0L, (System.currentTimeMillis()
+                        - snapshot.lastHandshakeEpochMillis) / 1000L);
+        connectionEvents.observe(snapshot.interfaceUp,
+                snapshot.statisticsAvailable, eventHandshakeAge);
+        if (connectionEventsText != null) {
+            connectionEventsText.setText(connectionEvents.render());
+        }
         if (!snapshot.interfaceUp) {
             trafficHistory.clear();
             trafficGraph.setValues(trafficHistory.values());
@@ -415,16 +709,86 @@ public final class VpnActivity extends Activity {
                 session.isAlwaysOn(), session.isLockdownEnabled()));
     }
 
+    private void copyRedactedSupportReport() {
+        String routeChoice;
+        int routeMode = routingPicker == null ? -1 : routingPicker.getSelectedItemPosition();
+        if (routeMode == VpnRouteModes.PROFILE) routeChoice = "Imported profile routes";
+        else if (routeMode == VpnRouteModes.HOME) routeChoice = "Home split routes";
+        else if (routeMode == VpnRouteModes.ALL) routeChoice = "Experimental all-internet";
+        else routeChoice = "Not selected";
+
+        // Health text is generated only from booleans and WireGuard handshake state.
+        // Never include imported profile text, editable CIDRs, hostnames, DNS IPs,
+        // network diagnostic raw output, secrets, endpoints or usernames.
+        String report = "Wonhee Proxy Alpha 0.8.8 — local support report\n"
+                + healthStatus.getText().toString()
+                + "\nRoute choice: " + routeChoice
+                + "\nRecent local events:\n" + connectionEvents.render()
+                + "\nNo independent DNS/IPv6 leak or privacy audit was performed.";
+        try {
+            ClipboardManager clipboard = (ClipboardManager)
+                    getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard == null) throw new IllegalStateException("Clipboard unavailable");
+            clipboard.setPrimaryClip(ClipData.newPlainText("Wonhee redacted report", report));
+            message.setText("Redacted local report copied. Review it before sharing. "
+                    + "Other apps may access the clipboard.");
+        } catch (RuntimeException unavailable) {
+            message.setText("Could not copy the local report on this device.");
+        }
+    }
+
+    private void confirmHomeServiceProbe() {
+        if (homeServiceProbeRunning) return;
+        if (session == null || !session.isConnected() || session.isBusy()) {
+            homeServiceResult.setText("Connect WireGuard before checking a home service.");
+            return;
+        }
+        final PrivateIpv4Target target;
+        try {
+            target = PrivateIpv4Target.parse(
+                    homeServiceIp.getText().toString(), homeServicePort.getText().toString());
+        } catch (IllegalArgumentException invalid) {
+            homeServiceResult.setText(invalid.getMessage());
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Run one VPN-bound TCP test?")
+                .setMessage("Wonhee will attempt one TCP connection to the private IP and "
+                        + "port you entered, explicitly bound to Android's single reported VPN "
+                        + "network. Your gateway/service can observe the connection attempt. "
+                        + "No credentials, DNS lookup or normal-network fallback. Continue?")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Run test", (dialog, which) -> runHomeServiceProbe(target))
+                .show();
+    }
+
+    private void runHomeServiceProbe(PrivateIpv4Target target) {
+        if (homeServiceProbeRunning || session == null || !session.isConnected()) return;
+        homeServiceProbeRunning = true;
+        homeServiceProbeButton.setEnabled(false);
+        homeServiceResult.setText("Testing one TCP port on the VPN network...");
+        VpnHomeServiceProbe.run(this, target, report -> {
+            homeServiceProbeRunning = false;
+            if (isFinishing() || isDestroyed()) return;
+            homeServiceProbeButton.setEnabled(true);
+            String changed = session == null || !session.isConnected()
+                    ? "Tunnel disconnected during the test; result may be stale. " : "";
+            homeServiceResult.setText(changed + report);
+        });
+    }
+
     private void confirmDiagnostics() {
         if (session == null || !session.isConnected() || session.isBusy()) {
             diagnosticsReport.setText("Connect WireGuard before running a VPN-bound test.");
             return;
         }
         new AlertDialog.Builder(this)
-                .setTitle("Test connection through Android VPN?")
-                .setMessage("Wonhee will resolve example.com and send one HTTPS HEAD request "
-                        + "through the Android-reported VPN network. No WireGuard keys or "
-                        + "proxy credentials are sent. This tests reachability, not leak freedom.")
+                .setTitle("Inspect VPN routing and reachability?")
+                .setMessage("Wonhee first checks Android VPN routes. It skips public network "
+                        + "requests on HOME-only split tunnels. Only if an IPv4 VPN default "
+                        + "route and VPN DNS exist will it resolve example.com and send one "
+                        + "VPN-bound HTTPS HEAD request. No keys or proxy credentials are sent; "
+                        + "the result cannot prove leak freedom.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Run test", (dialog, which) -> runDiagnostics())
                 .show();
@@ -433,7 +797,7 @@ public final class VpnActivity extends Activity {
     private void runDiagnostics() {
         if (diagnosticsRunning || session == null || !session.isConnected()) return;
         diagnosticsRunning = true;
-        diagnosticsReport.setText("Testing VPN-bound DNS and HTTPS on example.com...");
+        diagnosticsReport.setText("Inspecting VPN routes; checking public HTTPS only if routed...");
         refreshButtons();
         VpnConnectionDiagnostics.run(this, report -> {
             diagnosticsRunning = false;
@@ -457,6 +821,110 @@ public final class VpnActivity extends Activity {
         return String.format(Locale.US, "%.1f %s", number, units[index]);
     }
 
+
+    private void refreshTunnelList() {
+        if (tunnelList == null || savedPicker == null) return;
+        tunnelList.removeAllViews();
+        if (profiles.isEmpty()) {
+            label(tunnelList, "No tunnels imported. Choose one or more WireGuard .conf files above.", 13, MUTED);
+            return;
+        }
+        boolean active = session != null && session.isConnected();
+        boolean busy = session != null && session.isBusy();
+        boolean alwaysOn = active && session.isAlwaysOn();
+        int selected = savedPicker.getSelectedItemPosition() - 1;
+        for (int i = 0; i < profiles.size(); i++) {
+            final int profileIndex = i;
+            SecureTunnelProfileStore.Profile saved = profiles.get(i);
+            boolean isSelected = i == selected;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(12), dp(8), dp(12), dp(10));
+            GradientDrawable backdrop = new GradientDrawable();
+            backdrop.setColor(isSelected ? 0xff453146 : 0xff342b3d);
+            backdrop.setCornerRadius(dp(12));
+            row.setBackground(backdrop);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = dp(8);
+            tunnelList.addView(row, params);
+            label(row, saved.name, 17, isSelected ? PINK : WHITE);
+            String routeLabel = saved.routeMode == VpnRouteModes.HOME
+                    ? "Home routes" : saved.routeMode == VpnRouteModes.ALL
+                    ? "All internet (experimental)" : "Imported routes";
+            String stateLabel = isSelected ? (active ? "ACTIVE INTERFACE" : "SELECTED")
+                    : "SAVED";
+            label(row, stateLabel + " · " + routeLabel, 12, MUTED);
+            Button action = button(row, active
+                    ? isSelected ? "Disconnect" : "Switch to this tunnel"
+                    : "Connect");
+            action.setEnabled(!busy && !alwaysOn);
+            action.setOnClickListener(v -> activateSavedTunnel(profileIndex));
+        }
+    }
+
+    private void activateSavedTunnel(int index) {
+        if (session == null || session.isBusy() || RootDualKernelSession.get(this).isManagingPair()
+                || index < 0 || index >= profiles.size()) {
+            return;
+        }
+        final SecureTunnelProfileStore.Profile chosen = profiles.get(index);
+        if (!session.isConnected()) {
+            selectTunnelForConnection(index);
+            savedPicker.post(this::confirmConnect);
+            return;
+        }
+        if (session.isAlwaysOn()) {
+            message.setText("Disable Android Always-on VPN before switching tunnels in Wonhee.");
+            return;
+        }
+        if (savedPicker.getSelectedItemPosition() == index + 1) {
+            stopTunnel();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Switch WireGuard tunnel?")
+                .setMessage("Disconnect the current tunnel and connect to \""
+                        + chosen.name + "\"? Traffic may stop during the switch. "
+                        + "This does not run two independent tunnels simultaneously.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Switch", (dialog, which) -> {
+                    if (session.isBusy() || !session.isConnected()) return;
+                    pendingConnection = null;
+                    session.disconnect((success, result) -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (!success) {
+                            message.setText("Could not disconnect the current VPN. "
+                                    + "The selected tunnel was not changed.");
+                            refreshButtons();
+                            return;
+                        }
+                        int currentIndex = -1;
+                        for (int i = 0; i < profiles.size(); i++) {
+                            if (profiles.get(i).name.equalsIgnoreCase(chosen.name)) {
+                                currentIndex = i;
+                                break;
+                            }
+                        }
+                        if (currentIndex < 0) {
+                            message.setText("Tunnel list changed during switching. Choose a tunnel again.");
+                            refreshButtons();
+                            return;
+                        }
+                        selectTunnelForConnection(currentIndex);
+                        savedPicker.post(this::confirmConnect);
+                    });
+                    refreshButtons();
+                }).show();
+    }
+
+    private void selectTunnelForConnection(int index) {
+        if (index < 0 || index >= profiles.size() || session.isConnected()) return;
+        savedPicker.setSelection(index + 1);
+        loadSelected(profiles.get(index));
+    }
+
     private void chooseConfig() {
         if (session != null && session.isConnected()) {
             message.setText("Disconnect before importing or changing profiles.");
@@ -465,45 +933,142 @@ public final class VpnActivity extends Activity {
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         picker.addCategory(Intent.CATEGORY_OPENABLE);
         picker.setType("*/*");
+        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(picker, PICK_CONFIG);
+    }
+
+    private void chooseExtraPeer() {
+        if (selectedConfig == null) {
+            message.setText("Select an AirVPN or other primary WireGuard profile first.");
+            return;
+        }
+        if (session != null && (session.isConnected() || session.isBusy())) {
+            message.setText("Disconnect before creating a combined profile.");
+            return;
+        }
+        if (selectedConfig.getPeers().size() >= 4) {
+            message.setText("This preview supports up to four gateway peers per combined profile.");
+            return;
+        }
+        if (routingPicker.getSelectedItemPosition() != VpnRouteModes.PROFILE) {
+            message.setText("Select 'Use profile routes (unchanged)' before adding a home peer.");
+            return;
+        }
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("*/*");
+        startActivityForResult(picker, PICK_EXTRA_PEER);
+    }
+
+    private String readPeerDocument(Uri uri) throws Exception {
+        try (InputStream source = getContentResolver().openInputStream(uri)) {
+            if (source == null) throw new IOException("No peer file");
+            ByteArrayOutputStream data = new ByteArrayOutputStream();
+            byte[] chunk = new byte[2048];
+            try {
+                int count;
+                while ((count = source.read(chunk)) != -1) {
+                    if (data.size() + count > 8192) {
+                        throw new IOException("Peer-only file exceeds 8 KiB.");
+                    }
+                    data.write(chunk, 0, count);
+                }
+                byte[] bytes = data.toByteArray();
+                try {
+                    return new String(bytes, StandardCharsets.UTF_8);
+                } finally {
+                    Arrays.fill(bytes, (byte) 0);
+                }
+            } finally {
+                Arrays.fill(chunk, (byte) 0);
+            }
+        }
+    }
+
+    private void preparePrivateGateway(Uri uri) {
+        if (selectedConfig == null || (session != null
+                && (session.isConnected() || session.isBusy()))) {
+            message.setText("Disconnect and select a primary profile before combining peers.");
+            return;
+        }
+        try {
+            Config primary = selectedConfig;
+            List<String> existingAllowed = new ArrayList<>();
+            for (Peer peer : primary.getPeers()) {
+                for (InetNetwork network : peer.getAllowedIps()) {
+                    existingAllowed.add(network.toString());
+                }
+            }
+            String peerOnly = VpnPeerSnippetPolicy.checkedPrivatePeer(
+                    readPeerDocument(uri), existingAllowed);
+            byte[] combinedBytes = (primary.toWgQuickString() + "\n" + peerOnly)
+                    .getBytes(StandardCharsets.UTF_8);
+            final Config combined;
+            try {
+                combined = validated(combinedBytes);
+            } finally {
+                Arrays.fill(combinedBytes, (byte) 0);
+            }
+            if (combined.getPeers().size() != primary.getPeers().size() + 1) {
+                throw new IllegalArgumentException("Duplicate or rejected peer.");
+            }
+            final String newName = availableImportName();
+            new AlertDialog.Builder(this)
+                    .setTitle("Create a separate combined VPN profile?")
+                    .setMessage("Wonhee will add one home [Peer] to your selected WireGuard "
+                            + "interface and save a NEW encrypted profile called \""
+                            + newName + "\". Your existing profile stays unchanged.\n\n"
+                            + "Your home WireGuard server MUST authorize the public key "
+                            + "of the selected primary (for example AirVPN) client identity "
+                            + "and route return traffic to that client's VPN address. "
+                            + "Only private home subnets are allowed for this additional "
+                            + "peer. Use Profile routes; DNS/IPv6 and internet exit behavior "
+                            + "still require actual device testing.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Create combined profile", (dialog, which) -> {
+                        if (session != null && (session.isConnected() || session.isBusy())) {
+                            message.setText("VPN became active. Disconnect before saving.");
+                            return;
+                        }
+                        try {
+                            SecureTunnelProfileStore.Profile saved =
+                                    new SecureTunnelProfileStore.Profile(
+                                            newName, combined.toWgQuickString(),
+                                            VpnRouteModes.PROFILE, "",
+                                            dnsOverrideEnabled(), chosenDnsAddresses());
+                            profileStore.save(saved);
+                            pendingConnection = null;
+                            reloadProfiles(saved.name);
+                            message.setText("Encrypted combined profile saved with "
+                                    + combined.getPeers().size()
+                                    + " peers. Verify both gateways and routing on-device.");
+                        } catch (Exception failure) {
+                            message.setText("Combined profile could not be saved. "
+                                    + "Original profiles remain untouched.");
+                        }
+                        refreshButtons();
+                    }).show();
+        } catch (Exception | LinkageError invalid) {
+            message.setText("Peer import rejected. Select a file with exactly one [Peer] "
+                    + "section, no [Interface] or private key, and one to four "
+                    + "non-overlapping RFC1918 IPv4 AllowedIPs. Keys and parse details "
+                    + "are never logged.");
+        }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == PICK_CONFIG) {
-            if (result != RESULT_OK || data == null || data.getData() == null) return;
-            try {
-                Config imported = readConfiguration(data.getData());
-                selectedConfig = imported;
-                pendingConnection = null;
-                routingPicker.setSelection(VpnRouteModes.PROFILE);
-                homeRoutes.setText(VpnRouteModes.suggestedHomeRoutes(imported));
-                dnsPicker.setSelection(VpnDnsPresets.IMPORTED);
-                customDnsAddresses.setText("");
-                String importedName = availableImportName();
-                profileName.setText(importedName);
-                refreshRoutingPreview();
-                try {
-                    SecureTunnelProfileStore.Profile saved =
-                            new SecureTunnelProfileStore.Profile(importedName,
-                                    imported.toWgQuickString(),
-                                    VpnRouteModes.PROFILE,
-                                    homeRoutes.getText().toString());
-                    profileStore.save(saved);
-                    reloadProfiles(saved.name);
-                    message.setText("WireGuard profile imported and saved securely. "
-                            + "You can reconnect after closing or force-stopping the app.");
-                } catch (Exception storageFailure) {
-                    message.setText("Configuration imported, but secure storage FAILED. "
-                            + "Do not force-stop until you correct storage and tap Save settings.");
-                }
-            } catch (Exception | LinkageError invalid) {
-                selectedConfig = null;
-                pendingConnection = null;
-                refreshRoutingPreview();
-                message.setText("Invalid WireGuard .conf. Check its interface, peer and key fields. Secrets and detailed parse errors are not logged.");
+            if (result != RESULT_OK || data == null) {
+                // The user cancelled Add tunnel; do not reveal the legacy,
+                // scroll-heavy manager underneath Android's file picker.
+                if (quickImportFlow) finish();
+                return;
             }
-            refreshButtons();
+            importTunnelDocuments(data);
+        } else if (request == PICK_EXTRA_PEER) {
+            if (result != RESULT_OK || data == null || data.getData() == null) return;
+            preparePrivateGateway(data.getData());
         } else if (request == VPN_PERMISSION) {
             if (result == RESULT_OK && VpnService.prepare(this) == null) {
                 startTunnel();
@@ -514,27 +1079,205 @@ public final class VpnActivity extends Activity {
         }
     }
 
-    private String availableImportName() {
-        String requested = profileName.getText().toString().trim();
-        if (requested.isEmpty() || requested.length() > 64
-                || requested.chars().anyMatch(c -> Character.isISOControl((char) c))) {
-            requested = "Home WireGuard";
-        }
-        String candidate = requested;
-        for (int suffix = 2; suffix < 100; suffix++) {
-            boolean exists = false;
-            for (SecureTunnelProfileStore.Profile profile : profiles) {
-                if (profile.name.equalsIgnoreCase(candidate)) {
-                    exists = true;
-                    break;
-                }
+
+    private void importTunnelDocuments(Intent data) {
+        if (session != null && (session.isConnected() || session.isBusy())) {
+            message.setText("Disconnect before importing additional tunnels.");
+            if (quickImportFlow) {
+                new AlertDialog.Builder(this).setTitle("Import unavailable")
+                        .setMessage("Disconnect the Android VPN before importing a tunnel.")
+                        .setPositiveButton("Back to Home", (d, w) -> finish())
+                        .setOnCancelListener(d -> finish()).show();
             }
-            if (!exists) return candidate;
-            String tail = " (" + suffix + ")";
-            candidate = requested.substring(0, Math.min(requested.length(), 64 - tail.length()))
-                    + tail;
+            return;
         }
-        throw new IllegalArgumentException("Too many similarly named VPN profiles.");
+        List<Uri> documents = new ArrayList<>();
+        ClipData selected = data.getClipData();
+        if (selected != null) {
+            for (int i = 0; i < selected.getItemCount() && i < 8; i++) {
+                Uri uri = selected.getItemAt(i).getUri();
+                if (uri != null && !documents.contains(uri)) documents.add(uri);
+            }
+        } else if (data.getData() != null) {
+            documents.add(data.getData());
+        }
+        if (documents.isEmpty()) {
+            message.setText("No WireGuard configuration files selected.");
+            if (quickImportFlow) finish();
+            return;
+        }
+
+        promptForNextImport(documents, 0, 0, 0, null);
+    }
+
+    /** Ask for a role and routing policy for EACH imported file, including batch selections. */
+    private void promptForNextImport(List<Uri> documents, int index,
+                                     int imported, int skipped, String latest) {
+        if (isFinishing() || isDestroyed()) return;
+        if (index >= documents.size()) {
+            if (latest != null) reloadProfiles(latest);
+            else refreshButtons();
+            message.setText(imported + " profile(s) imported and configured. "
+                    + skipped + " skipped or invalid. "
+                    + "Profiles remain encrypted; routing choices can be edited later.");
+            if (quickImportFlow) {
+                // Complete the same secure import flow, but return straight to
+                // Home rather than exposing an unrelated old dashboard.
+                new AlertDialog.Builder(this)
+                        .setTitle(imported > 0 ? "Tunnel saved" : "No tunnels added")
+                        .setMessage(imported + " saved, " + skipped
+                                + " skipped. Your profiles stay encrypted on this device.")
+                        .setPositiveButton("Back to Home", (d, w) -> finish())
+                        .setOnCancelListener(d -> finish()).show();
+            }
+            return;
+        }
+        final Config config;
+        final String newName;
+        try {
+            config = readConfiguration(documents.get(index));
+            String candidate = TunnelProfileNaming.fromFilename(
+                    displayDocumentName(documents.get(index)));
+            newName = TunnelProfileNaming.unique(candidate, existingProfileNames());
+        } catch (Exception | LinkageError invalid) {
+            // Never show configuration, provider URI or parser exception text.
+            promptForNextImport(documents, index + 1, imported, skipped + 1, latest);
+            return;
+        }
+
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(20), dp(8), dp(20), dp(8));
+        TextView explanation = new TextView(this);
+        explanation.setText("File " + (index + 1) + " of " + documents.size()
+                + " · " + newName + "\nChoose how this tunnel will be used. "
+                + "The original keys and imported configuration will be preserved.");
+        fields.addView(explanation);
+
+        Spinner rolePicker = new Spinner(this);
+        String[] roleNames = {
+                "Home / ASUS — split routes",
+                "Internet exit — IPv4 + IPv6 defaults",
+                "Other — preserve imported routes"
+        };
+        ArrayAdapter<String> roleAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, roleNames);
+        rolePicker.setAdapter(roleAdapter);
+        fields.addView(rolePicker);
+        String lowerName = newName.toLowerCase(Locale.ROOT);
+        if (lowerName.contains("air") || lowerName.contains("europe")) rolePicker.setSelection(1);
+        else if (!(lowerName.contains("home") || lowerName.contains("asus")
+                || lowerName.contains("wgs_client"))) rolePicker.setSelection(2);
+
+        TextView routesLabel = new TextView(this);
+        routesLabel.setText("Home CIDRs (used only for Home / ASUS)");
+        fields.addView(routesLabel);
+        EditText customRoutes = new EditText(this);
+        customRoutes.setSingleLine(false);
+        customRoutes.setHint("10.0.0.0/24, 10.6.0.0/24");
+        customRoutes.setText(VpnRouteModes.suggestedHomeRoutes(config));
+        fields.addView(customRoutes);
+        TextView warning = new TextView(this);
+        warning.setText("Internet exit requests both default routes at connection time. "
+                + "Use a provider profile with IPv4 and IPv6 tunnel addresses. "
+                + "Neither choice proves DNS-leak protection or a kill switch.");
+        fields.addView(warning);
+
+        TextView dnsLabel = new TextView(this);
+        dnsLabel.setText("DNS for this profile (does not enforce device-wide DNS)");
+        fields.addView(dnsLabel);
+        Spinner dnsChoice = new Spinner(this);
+        dnsChoice.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, VpnDnsPresets.LABELS));
+        fields.addView(dnsChoice);
+        EditText customDns = new EditText(this);
+        customDns.setSingleLine(true);
+        customDns.setHint("Custom DNS: 1.1.1.1, 1.0.0.1");
+        customDns.setVisibility(View.GONE);
+        fields.addView(customDns);
+        dnsChoice.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view,
+                                                 int position, long id) {
+                customDns.setVisibility(position == VpnDnsPresets.CUSTOM ? View.VISIBLE : View.GONE);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Configure imported tunnel")
+                .setView(fields)
+                .setNegativeButton("Skip file", (d, which) ->
+                        promptForNextImport(documents, index + 1, imported, skipped + 1, latest))
+                .setPositiveButton("Save profile", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    if (session != null && (session.isConnected() || session.isBusy())) {
+                        warning.setText("Disconnect the normal VPN before saving imported profiles.");
+                        return;
+                    }
+                    int selected = rolePicker.getSelectedItemPosition();
+                    int role = selected == 0 ? SecureTunnelProfileStore.Profile.ROLE_HOME
+                            : selected == 1 ? SecureTunnelProfileStore.Profile.ROLE_INTERNET
+                            : SecureTunnelProfileStore.Profile.ROLE_OTHER;
+                    int mode = selected == 0 ? VpnRouteModes.HOME
+                            : selected == 1 ? VpnRouteModes.ALL : VpnRouteModes.PROFILE;
+                    String routes = selected == 0 ? customRoutes.getText().toString().trim() : "";
+                    try {
+                        // Validate the effective routes without modifying the saved raw .conf.
+                        Config routed = VpnRouteModes.prepare(config, mode, routes);
+                        int chosenDns = dnsChoice.getSelectedItemPosition();
+                        boolean dnsOverride = VpnDnsPresets.isOverride(chosenDns);
+                        String dnsAddresses = VpnDnsPresets.addresses(
+                                chosenDns, customDns.getText().toString());
+                        VpnDnsOverride.prepare(routed, dnsOverride, dnsAddresses);
+                        SecureTunnelProfileStore.Profile profile =
+                                new SecureTunnelProfileStore.Profile(
+                                        newName, config.toWgQuickString(), mode, routes,
+                                        dnsOverride, dnsAddresses, role);
+                        profileStore.save(profile);
+                        profiles.add(profile);
+                        dialog.dismiss();
+                        promptForNextImport(documents, index + 1, imported + 1, skipped, newName);
+                    } catch (Exception | LinkageError invalid) {
+                        warning.setText("Cannot save this routing or DNS choice. For Home, enter "
+                                + "split CIDRs without /0. A custom DNS server must be within "
+                                + "the selected tunnel routes. Check profile storage if valid.");
+                    }
+                }));
+        dialog.show();
+    }
+
+    private String displayDocumentName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (column >= 0) return cursor.getString(column);
+            }
+        } catch (RuntimeException ignored) {
+            // A provider may omit DISPLAY_NAME; a generic safe name is used.
+        }
+        return "WireGuard tunnel.conf";
+    }
+
+    private List<String> existingProfileNames() {
+        List<String> names = new ArrayList<>();
+        for (SecureTunnelProfileStore.Profile profile : profiles) {
+            names.add(profile.name);
+        }
+        return names;
+    }
+
+    private int selectedSavedRole() {
+        return rolePicker == null ? SecureTunnelProfileStore.Profile.ROLE_OTHER
+                : rolePicker.getSelectedItemPosition();
+    }
+
+    private String availableImportName() {
+        return TunnelProfileNaming.unique(
+                TunnelProfileNaming.fromFilename(profileName.getText().toString()),
+                existingProfileNames());
     }
 
     private void openSystemVpnSettings() {
@@ -588,6 +1331,7 @@ public final class VpnActivity extends Activity {
             }
             pendingConnection = null;
             profileName.setText(profile.name);
+            rolePicker.setSelection(profile.role);
             routingPicker.setSelection(profile.routeMode);
             homeRoutes.setText(profile.homeRoutes.isEmpty()
                     ? VpnRouteModes.suggestedHomeRoutes(selectedConfig) : profile.homeRoutes);
@@ -636,7 +1380,8 @@ public final class VpnActivity extends Activity {
             updated = new SecureTunnelProfileStore.Profile(
                     profileName.getText().toString(), selectedConfig.toWgQuickString(),
                     routingPicker.getSelectedItemPosition(), homeRoutes.getText().toString(),
-                    dnsOverrideEnabled(), chosenDnsAddresses());
+                    dnsOverrideEnabled(), chosenDnsAddresses(), selectedSavedRole(),
+                    existingCategoryForName(profileName.getText().toString().trim()));
         } catch (IllegalArgumentException invalid) {
             message.setText(invalid.getMessage());
             return;
@@ -658,6 +1403,14 @@ public final class VpnActivity extends Activity {
         } else {
             persist(updated);
         }
+    }
+
+    /** Advanced editor must never erase categorization saved from Tunnels. */
+    private int existingCategoryForName(String name) {
+        for (SecureTunnelProfileStore.Profile profile : profiles) {
+            if (profile.name.equalsIgnoreCase(name)) return profile.category;
+        }
+        return TunnelUseCategories.GENERAL;
     }
 
     private void persist(SecureTunnelProfileStore.Profile profile) {
@@ -683,8 +1436,9 @@ public final class VpnActivity extends Activity {
         }
         SecureTunnelProfileStore.Profile existing = profiles.get(index);
         if (!existing.name.equals(profileName.getText().toString().trim())
-                || !existing.configuration.equals(selectedConfig.toWgQuickString())) {
-            message.setText("Profile name or configuration has unsaved changes. "
+                || !existing.configuration.equals(selectedConfig.toWgQuickString())
+                || selectedSavedRole() != existing.role) {
+            message.setText("Profile identity, role or configuration has unsaved changes. "
                     + "Use Save profile settings before connecting.");
             return false;
         }
@@ -695,7 +1449,7 @@ public final class VpnActivity extends Activity {
                             routingPicker.getSelectedItemPosition(),
                             homeRoutes.getText().toString(),
                             dnsOverrideEnabled(),
-                            chosenDnsAddresses());
+                            chosenDnsAddresses(), existing.role, existing.category);
             profileStore.save(updated);
             profileStore.rememberSelectedIndex(index);
             profiles.set(index, updated);
@@ -727,6 +1481,7 @@ public final class VpnActivity extends Activity {
                         selectedConfig = null;
                         pendingConnection = null;
                         profileName.setText("");
+                        rolePicker.setSelection(SecureTunnelProfileStore.Profile.ROLE_OTHER);
                         routingPicker.setSelection(VpnRouteModes.PROFILE);
                         homeRoutes.setText("");
                         dnsPicker.setSelection(VpnDnsPresets.IMPORTED);
@@ -834,6 +1589,10 @@ public final class VpnActivity extends Activity {
     }
 
     private void confirmConnect() {
+        if (RootDualKernelSession.get(this).isManagingPair()) {
+            message.setText("Stop both rooted kernel tunnels before connecting the standard VPN.");
+            return;
+        }
         if (session == null || selectedConfig == null) {
             message.setText("Choose or import a VPN profile first.");
             return;
@@ -898,6 +1657,10 @@ public final class VpnActivity extends Activity {
     }
 
     private void startTunnel() {
+        if (RootDualKernelSession.get(this).isManagingPair()) {
+            message.setText("Stop rooted kernel tunnels before starting the standard VPN.");
+            return;
+        }
         if (session == null || pendingConnection == null) {
             message.setText("Connection preparation expired. Press Connect again.");
             return;
@@ -1018,21 +1781,27 @@ public final class VpnActivity extends Activity {
         if (importButton == null) return;
         boolean active = session != null && session.isConnected();
         boolean busy = session != null && session.isBusy();
+        boolean rootPairActive = RootDualKernelSession.get(this).isManagingPair();
+        refreshRecoveryStatus();
         boolean systemAlwaysOn = active && session.isAlwaysOn();
         vpnToggleButton.setText(systemAlwaysOn ? "VPN managed by Android Always-on"
                 : active ? "Turn VPN Off" : "Turn VPN On");
-        vpnToggleButton.setEnabled(!busy && !systemAlwaysOn
+        vpnToggleButton.setEnabled(!busy && !rootPairActive && !systemAlwaysOn
                 && (active || selectedConfig != null));
         diagnosticsButton.setEnabled(active && !busy && !diagnosticsRunning);
-        importButton.setEnabled(!active && !busy);
-        saveButton.setEnabled(!active && !busy && selectedConfig != null);
-        deleteButton.setEnabled(!active && !busy && !profiles.isEmpty());
-        savedPicker.setEnabled(!active && !busy);
-        profileName.setEnabled(!active && !busy);
-        routingPicker.setEnabled(!active && !busy);
-        homeRoutes.setEnabled(!active && !busy);
-        dnsPicker.setEnabled(!active && !busy);
-        customDnsAddresses.setEnabled(!active && !busy);
+        importButton.setEnabled(!active && !busy && !rootPairActive);
+        addPeerButton.setEnabled(!active && !busy && !rootPairActive && selectedConfig != null
+                && selectedConfig.getPeers().size() < 4);
+        saveButton.setEnabled(!active && !busy && !rootPairActive && selectedConfig != null);
+        deleteButton.setEnabled(!active && !busy && !rootPairActive && !profiles.isEmpty());
+        savedPicker.setEnabled(!active && !busy && !rootPairActive);
+        profileName.setEnabled(!active && !busy && !rootPairActive);
+        rolePicker.setEnabled(!active && !busy && !rootPairActive);
+        routingPicker.setEnabled(!active && !busy && !rootPairActive);
+        homeRoutes.setEnabled(!active && !busy && !rootPairActive);
+        dnsPicker.setEnabled(!active && !busy && !rootPairActive);
+        customDnsAddresses.setEnabled(!active && !busy && !rootPairActive);
+        refreshTunnelList();
     }
 
     private LinearLayout card(LinearLayout parent) {
