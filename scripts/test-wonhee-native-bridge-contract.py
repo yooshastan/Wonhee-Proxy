@@ -394,7 +394,7 @@ assert 'static String inspectOffline(Context c)' in egress and 'Inspect owned gu
 assert 'if(NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,isAlwaysOn()||isLockdownEnabled()))' in app_routing and 'else{egressGuard.retain();ok=false;}' in app_routing
 
 # 0.27.1: exclusive protection modes, retained journal and boot evidence.
-assert 'protectionMode=spinner(root,PROTECTION_MODES,previousMode)' in ui_activity
+assert 'protectionMode=spinner(root,rootExperiments()?PROTECTION_MODES:new String[]{PROTECTION_MODES[0]},rootExperiments()?previousMode:PROTECT_OFF)' in ui_activity
 assert 'return protection()==PROTECT_STRICT' in ui_activity and 'return protection()==PROTECT_WIFI' in ui_activity
 assert 'return protection()==PROTECT_DNS||protection()==PROTECT_WIFI' in ui_activity
 assert 'if(!discoveryAllowed())rootLocalDiscovery.setChecked(false)' in ui_activity
@@ -556,7 +556,7 @@ assert 'else{egressGuard.retain();ok=false;}' in app_routing
 
 # H1/H2: explicit maintenance and local health report. No network authority.
 assert 'android:label="Wonhee VPN Preview"' in manifest
-assert 'this::prepareForUpdate' in ui_activity and 'NativeRecoveryMonitor.disable(this)' in ui_activity
+assert 'if(rootExperiments())prepareForUpdate();else prepareStockUpdate();' in ui_activity and 'NativeRecoveryMonitor.disable(this)' in ui_activity
 assert 'NativeEgressGuard.rootMaintenanceSwitchesOff(this)' in ui_activity
 assert 'NativeEgressGuard.verifyUpdateFirewallClean(this);' in ui_activity and 'NativeEgressGuard.recoverForDisconnect(this,' in ui_activity
 assert 'static void verifyUpdateFirewallClean' in egress and 'new String[]{"iptables-save","ip6tables-save"}' in egress
