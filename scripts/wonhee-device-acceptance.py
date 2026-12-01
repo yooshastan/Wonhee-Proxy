@@ -6,18 +6,21 @@ import re
 import subprocess
 import time
 
-PKG = "com.yooshastan.wonheeproxy.rootlab01562triple1native160"
+PREVIEW = "com.yooshastan.wonheeproxy.rootlab01562triple1native160"
+PRODUCTION = "com.yooshastan.wonheeproxy"
 p = argparse.ArgumentParser()
 p.add_argument("--serial", required=True)
+p.add_argument("--package", choices=[PREVIEW, PRODUCTION], default=PREVIEW)
 p.add_argument("--expect-version", type=int, required=True)
 p.add_argument("--phase", choices=["active", "stopped"], default="active")
 p.add_argument("--output", default="wonhee-acceptance.json")
 a = p.parse_args()
+PKG = a.package
 
 def adb(*args):
     return subprocess.check_output(["adb", "-s", a.serial, *args], text=True, timeout=30, stderr=subprocess.DEVNULL)
 
-report = {"phase": a.phase, "tests": {}, "metrics": {}}
+report = {"phase": a.phase, "package": PKG, "expected_version": a.expect_version, "tests": {}, "metrics": {}}
 def record(name, status, **details):
     report["tests"][name] = {"status": status, **details}
 try:
