@@ -30,11 +30,28 @@ android {
                 signingConfig signingConfigs.wonheeRelease
             }
         }
+        // Internal unsigned production-identity qualification only. Never distribute this variant.
+        releaseCandidate {
+            initWith release
+            debuggable false
+            signingConfig null
+            matchingFallbacks = ['release']
+        }
     }
     namespace 'com.yooshastan.wonheeproxy'
     compileSdk 36
     sourceSets {
         debug { jniLibs.srcDir "$buildDir/generated/wonheeNativeJniLibs" }
+        // Reuse the accepted native implementation without copying or rewriting it.
+        // This is a packaging experiment; review lab entry points before promotion.
+        releaseCandidate {
+            java.srcDir "src/debug/java"
+            res.srcDir "src/debug/res"
+            assets.srcDir "src/debug/assets"
+            resources.srcDir "src/debug/resources"
+            manifest.srcFile "src/releaseCandidate/AndroidManifest.xml"
+            jniLibs.srcDir "$buildDir/generated/wonheeNativeJniLibs"
+        }
     }
 
     defaultConfig {
@@ -55,6 +72,12 @@ android {
 // The official signed release stays at 0.15.61/versionCode 108 until
 // real multi-exit fail-closed operation passes device acceptance.
 androidComponents {
+    onVariants(selector().withBuildType('releaseCandidate')) { variant ->
+        variant.outputs.forEach { output ->
+            output.versionCode.set(217)
+            output.versionName.set('0.36.0-rc1')
+        }
+    }
     onVariants(selector().withBuildType('debug')) { variant ->
         variant.outputs.forEach { output ->
             output.versionCode.set(214)
@@ -76,6 +99,6 @@ tasks.register('buildWonheeNativeAndroidArm64', Exec) {
     outputs.file(layout.buildDirectory.file('generated/wonheeNativeJniLibs/arm64-v8a/libwonhee_native.so'))
     commandLine 'bash', "$rootDir/scripts/build-wonhee-native-android.sh", wonheeNativeOutput.get().asFile.absolutePath
 }
-tasks.matching { it.name == 'mergeDebugJniLibFolders' }.configureEach {
+tasks.matching { it.name == 'mergeDebugJniLibFolders' || it.name == 'mergeReleaseCandidateJniLibFolders' }.configureEach {
     dependsOn tasks.named('buildWonheeNativeAndroidArm64')
 }
