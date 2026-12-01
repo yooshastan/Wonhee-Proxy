@@ -28,6 +28,10 @@ jobs:
         run: sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
       - name: Build existing encrypted DNS helper
         run: bash scripts/build-root-doh-helper.sh
+      - name: Validate local qualification helpers
+        run: |
+          bash -n scripts/wonhee-sign-rc1-local.sh
+          python3 -m py_compile scripts/wonhee-device-acceptance.py
       - name: Compile unsigned production-identity candidate
         run: ./gradlew :app:assembleReleaseCandidate --no-daemon --console=plain
       - name: Verify APK identity, launcher, service, native payload and unsigned state
