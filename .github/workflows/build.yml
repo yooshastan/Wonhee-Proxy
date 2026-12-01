@@ -490,8 +490,9 @@ jobs:
           retention-days: 14
 
   signed-release:
-    # Explicit maintainer-only dispatch. Never expose release keys to PR builds.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'yooshastan/Wonhee-Proxy'
+    # Disabled: assembleRelease still targets the obsolete 0.15.61 variant.
+    # Publication must use only the exact accepted and locally signed RC2 build 218.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
