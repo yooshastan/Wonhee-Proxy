@@ -697,7 +697,15 @@ assert 'route.hasGateway()' in lan_link and 'NetworkCapabilities.NET_CAPABILITY_
 assert 'net.Dial(' not in lan_native and 'DialContext' not in lan_native
 assert 'return src==0x0afd0001&&dst==f.ip&&sp==f.lp&&dp==f.rp' in lan_native
 assert 'intent.hasExtra("localLanRanges")' in lockdown
-assert 'approvedLan=null;approvedLanRanges="";notice.setText("Starting…")' in ui_activity
+assert 'startForegroundService(config);if(!rememberLan)clearLanApproval();' in ui_activity
+assert 'saved_lan_ranges_v1' in ui_activity and 'putStringSet(SAVED_LAN_RANGES,saved)' in ui_activity
+assert 'unregisterNetworkCallback(lanObserver)' in ui_activity
+assert 'onLost(android.net.Network n)' in ui_activity and 'revokeLanOnChange(this)' in ui_activity
+assert 'NativeLocalLanLink.unique(cm)' in ui_activity and 'lanObserver==null' in ui_activity
+assert 'onDestroy(){clearLanApproval();super.onDestroy();}' in ui_activity
+assert 'rootExperiments()?protectionMode.getSelectedItemPosition():PROTECT_OFF' in ui_activity
+assert 'EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD' in app_routing
+assert app_routing.index('EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD') < app_routing.index('NativeEgressGuard.reconcileUnderLockdown(this)')
 
 # Shutdown must signal before heavy cleanup and not depend on capture visibility.
 disconnect=app_routing.split('static String disconnectState(){',1)[1].split('static boolean liveLockdownProof()',1)[0]
