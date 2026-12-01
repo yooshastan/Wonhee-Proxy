@@ -56,6 +56,48 @@ public final class NativeAppRoutingActivity extends Activity {
     private EditText homeCidr;
     private NativeLocalLanLink approvedLan;
     private String approvedLanRanges="";
+    private static final String SAVED_LAN_RANGES="saved_lan_ranges_v1";
+    private boolean rememberLan;
+    private boolean rootExperiments(){return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0;}
+    private android.net.ConnectivityManager.NetworkCallback lanObserver;
+    // Saved ranges are presets, not authorization. Only an observed live link
+    // may retain a user-approved grant across manual reconnects.
+    private SortedSet<String> savedLanRanges(){
+        return new TreeSet<>(draft.getStringSet(SAVED_LAN_RANGES,Collections.emptySet()));
+    }
+    private void clearLanApproval(){
+        approvedLan=null;approvedLanRanges="";rememberLan=false;
+        if(lanObserver!=null){
+            try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(lanObserver);}
+            catch(RuntimeException ignored){}
+            lanObserver=null;
+        }
+    }
+    private void revokeLanOnChange(android.net.ConnectivityManager.NetworkCallback observer){
+        if(lanObserver==observer){clearLanApproval();if(localLanReceipt!=null)updateLive();}
+    }
+    private boolean observeLan(NativeLocalLanLink link,android.net.ConnectivityManager cm){
+        clearLanApproval();
+        android.net.ConnectivityManager.NetworkCallback observer=new android.net.ConnectivityManager.NetworkCallback(){
+            @Override public void onLost(android.net.Network n){if(link.network.equals(n))revokeLanOnChange(this);}
+            @Override public void onAvailable(android.net.Network n){if(!link.network.equals(n))revokeLanOnChange(this);}
+            @Override public void onCapabilitiesChanged(android.net.Network n,android.net.NetworkCapabilities caps){
+                if(link.network.equals(n)&&!NativeLocalLanLink.validCapabilities(caps))revokeLanOnChange(this);
+            }
+            @Override public void onLinkPropertiesChanged(android.net.Network n,android.net.LinkProperties lp){
+                if(link.network.equals(n)&&!link.same(NativeLocalLanLink.fromProperties(n,lp)))revokeLanOnChange(this);
+            }
+        };
+        try{
+            cm.registerNetworkCallback(new android.net.NetworkRequest.Builder()
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),observer,ui);
+            lanObserver=observer;
+            if(!link.same(NativeLocalLanLink.unique(cm))){clearLanApproval();return false;}
+            return true;
+        }catch(RuntimeException e){clearLanApproval();return false;}
+    }
+    @Override protected void onDestroy(){clearLanApproval();super.onDestroy();}
     private TextView localLanReceipt;
     private Button localLanButton;
     private CheckBox home,allApps,singleExit;
@@ -94,7 +136,7 @@ public final class NativeAppRoutingActivity extends Activity {
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
-        label(header,"WONHEE VPN  ·  "+((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0?"0.35.0 PREVIEW":"0.36.0 RELEASE CANDIDATE"),12);
+        label(header,"WONHEE VPN  ·  "+((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0?"0.35.0 PREVIEW":"0.36.0 RC2"),12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));
         for(int i=0;i<tabs.length;i++){
             final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
@@ -122,7 +164,7 @@ public final class NativeAppRoutingActivity extends Activity {
         notice=label(root,"",14);
         connectionHelp=label(root,"",15);connectionHelp.setBackground(round(PINK,14));connectionHelp.setPadding(dp(12),dp(8),dp(12),dp(8));connectionHelp.setVisibility(View.GONE);
         button(root,"Verify saved profiles",this::showProfileAudit);
-        button(root,"Protection mode · Standard / Enhanced",()->showPage(3));
+        button(root,rootExperiments()?"Protection mode · Standard / Enhanced":"Protection settings",()->showPage(3));
         LinearLayout quickProtection=fold(root,"Persistent protection & connection details");
         guidedStatusHome=label(quickProtection,"Persistent protection · setup",14);
         homeHealth=label(quickProtection,"Connection health · awaiting evidence",14);
@@ -133,10 +175,10 @@ public final class NativeAppRoutingActivity extends Activity {
         guidedProtectionHome=button(quickProtection,"Set up persistent protection",this::guidePersistentProtection);
         LinearLayout homeTools=fold(root,"Settings, backup & maintenance");
         button(homeTools,"Appearance",this::chooseAppearance);
-        prepareUpdateHome=button(homeTools,"Prepare for update",this::prepareForUpdate);
+        prepareUpdateHome=button(homeTools,"Prepare for update",()->{if(rootExperiments())prepareForUpdate();else prepareStockUpdate();});
         button(homeTools,"Back up settings",this::requestSettingsExport);
         button(homeTools,"Restore settings",this::requestSettingsImport);
-        button(homeTools,"Prepare stock Android update",this::prepareStockUpdate);
+        if(rootExperiments())button(homeTools,"Prepare stock Android update",this::prepareStockUpdate);
         button(homeTools,"Export encrypted tunnel profiles",()->requestProfileArchive(true));
         button(homeTools,"Restore encrypted tunnel profiles",()->requestProfileArchive(false));
         button(homeTools,"Export tracker list",this::requestHostsExport);
@@ -189,34 +231,35 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[3];
         label(root,"Protection",23);
-        label(root,"Standard works on ordinary Android phones. Enhanced adds optional root firewall controls. Persistent protection is configured separately in Android.",14);
+        label(root,rootExperiments()?"Standard works on ordinary Android phones. Enhanced adds optional root firewall controls. Persistent protection is configured separately in Android.":"Standard Mode works without root. Persistent protection is configured separately in Android.",14);
         label(root,"Persistent protection",18);
         guidedStatus=label(root,"Set up Android lockdown and recovery for your chosen protection mode.",14);
         guidedProtectionButton=button(root,"Set up persistent protection",this::guidePersistentProtection);
         everydayButton=button(root,"Use Standard Mode (no root guard)",this::chooseEverydayVpn);
-        button(root,"Select Enhanced Mode (requires root)",this::chooseEnhancedVpn);
-        prepareUpdateProtection=button(root,"Prepare for update",this::prepareForUpdate);
+        if(rootExperiments())button(root,"Select Enhanced Mode (requires root)",this::chooseEnhancedVpn);
+        prepareUpdateProtection=button(root,"Prepare for update",()->{if(rootExperiments())prepareForUpdate();else prepareStockUpdate();});
         button(root,"Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
         button(root,"Retry Android lockdown connection",this::retryPersistentConnection);
         label(root,"Saving persistent protection does not enable Android lockdown. Enable both Android VPN switches before retrying. For everyday VPN without lockdown, use Connect.",14);
         LinearLayout protectionRoot=root;
-        root=fold(protectionRoot,"Protection modes & firewall");
+        root=fold(protectionRoot,rootExperiments()?"Protection modes & firewall":"Connection recovery");
         label(root,"Advanced protection and diagnostics",18);
         label(root,"Local UDP and TCP DNS use the selected authenticated encrypted transport and DNS routing strategy. DoT and QUIC reuse authenticated connections. No transport fallback. Application-owned DoH is not intercepted. Captured IPv6 is blocked. Standard uses the Android VPN; enable Android Always-on and Block connections without VPN for persistent protection. Enhanced adds optional root enforcement.",14);
         autoRecovery=new CheckBox(this);autoRecovery.setText("Recover tunnels automatically while VPN remains established");autoRecovery.setChecked(draft.getBoolean("autoRecovery",true));root.addView(autoRecovery);
         label(root,"Recovery keeps selected apps inside the existing TUN. It uses the current session's endpoints and stops after five attempts. No protection guarantee if Android revokes or kills VPN.",13);
-        label(root,"Operating mode · Standard or Enhanced",18);
+        if(rootExperiments())label(root,"Operating mode · Standard or Enhanced",18);
         // Preserve the existing draft and service intent keys. Strict wins if
         // a legacy draft had conflicting selections; never auto-start VPN.
         int previousMode=draft.getBoolean("strictIpGuard",false)?PROTECT_STRICT:
             draft.getBoolean("validationCompat",false)?PROTECT_WIFI:
             draft.getBoolean("rootEgressGuard",false)?PROTECT_DNS:PROTECT_OFF;
-        protectionMode=spinner(root,PROTECTION_MODES,previousMode);
-        label(root,"VPN only: no root firewall. DNS / IPv6: block direct DNS and IPv6; other direct IPv4 is unchanged. Wi-Fi recovery: same guard plus the narrow encrypted validation bridge (requires Strict DNS). Strict IP: also deny other direct IPv4; intended for cellular crash-survival tests, not Wi-Fi compatibility. All root modes require all-app capture. Changes apply on next Start.",13);
-        rootLocalDiscovery=new CheckBox(this);rootLocalDiscovery.setText("Allow direct mDNS and SSDP discovery");rootLocalDiscovery.setChecked(discoveryAllowed()&&draft.getBoolean("rootLocalDiscovery",false));rootLocalDiscovery.setEnabled(discoveryAllowed());root.addView(rootLocalDiscovery);
-        label(root,"Strict mode excludes discovery and the validation bridge. Wi-Fi validation, LAN access and carrier calling may fail. Root rules install after VPN establishment; a crash, reboot or firewall reload may leave protection missing or incomplete. For persistent app blocking, separately opt into Android lockdown below. Stale firewall proof pauses forwarding until a fresh audit; an audit failure or timeout holds captured apps until Stop. Stop or use exact-owned offline recovery to restore networking. AFWall+ rules are not modified.",13);
-        label(root,"Wi-Fi recovery uses the three known validation names through verified encrypted Exit A, including while on cellular. Android still performs genuine connectivity checks. No direct DNS fallback. IPv6 NAT is not available on every kernel; the bridge then handles IPv4 only and Wi-Fi validation may still fail. Android validation and authenticated tunnel health are separate; a warning does not prove that VPN traffic stopped.",13);
-        label(root,"DNS ownership audit: root guard counts blocked port 53 packets by IPv4/IPv6 and Wi-Fi socket UID (1051 DNS resolver, 1073 NetworkStack, root, system, other/unmatched); non-Wi-Fi drops are separate. NAT counters describe matching new connections, not DNS query counts. No new DNS exceptions. IPv4 NAT is required; IPv6 NAT is capability-checked before capture. Missing IPv6 NAT retains IPv6 DNS blocking. The bridge can use verified Exit A on cellular while Wi-Fi reconnects; it pauses during peer recovery or an Exit A hold.",13);
+        protectionMode=spinner(root,rootExperiments()?PROTECTION_MODES:new String[]{PROTECTION_MODES[0]},rootExperiments()?previousMode:PROTECT_OFF);
+        if(rootExperiments())label(root,"VPN only: no root firewall. DNS / IPv6: block direct DNS and IPv6; other direct IPv4 is unchanged. Wi-Fi recovery: same guard plus the narrow encrypted validation bridge (requires Strict DNS). Strict IP: also deny other direct IPv4; intended for cellular crash-survival tests, not Wi-Fi compatibility. All root modes require all-app capture. Changes apply on next Start.",13);
+        rootLocalDiscovery=new CheckBox(this);rootLocalDiscovery.setText("Allow direct mDNS and SSDP discovery");rootLocalDiscovery.setChecked(discoveryAllowed()&&draft.getBoolean("rootLocalDiscovery",false));rootLocalDiscovery.setEnabled(discoveryAllowed());root.addView(rootLocalDiscovery);if(!rootExperiments()){protectionMode.setVisibility(View.GONE);rootLocalDiscovery.setVisibility(View.GONE);}
+        if(rootExperiments())label(root,"Strict mode excludes discovery and the validation bridge. Wi-Fi validation, LAN access and carrier calling may fail. Root rules install after VPN establishment; a crash, reboot or firewall reload may leave protection missing or incomplete. For persistent app blocking, separately opt into Android lockdown below. Stale firewall proof pauses forwarding until a fresh audit; an audit failure or timeout holds captured apps until Stop. Stop or use exact-owned offline recovery to restore networking. AFWall+ rules are not modified.",13);
+        if(rootExperiments())label(root,"Wi-Fi recovery uses the three known validation names through verified encrypted Exit A, including while on cellular. Android still performs genuine connectivity checks. No direct DNS fallback. IPv6 NAT is not available on every kernel; the bridge then handles IPv4 only and Wi-Fi validation may still fail. Android validation and authenticated tunnel health are separate; a warning does not prove that VPN traffic stopped.",13);
+        if(rootExperiments())label(root,"DNS ownership audit: root guard counts blocked port 53 packets by IPv4/IPv6 and Wi-Fi socket UID (1051 DNS resolver, 1073 NetworkStack, root, system, other/unmatched); non-Wi-Fi drops are separate. NAT counters describe matching new connections, not DNS query counts. No new DNS exceptions. IPv4 NAT is required; IPv6 NAT is capability-checked before capture. Missing IPv6 NAT retains IPv6 DNS blocking. The bridge can use verified Exit A on cellular while Wi-Fi reconnects; it pauses during peer recovery or an Exit A hold.",13);
+        if(rootExperiments()||NativeEgressGuard.pending(this)){
         validationStatus=label(root,"Validation bridge · off",14);
         rootGuardStatus=label(root,"Root guard · not active",14);
         rootInspectButton=button(root,"Inspect owned guard (offline)",()->{
@@ -246,6 +289,7 @@ public final class NativeAppRoutingActivity extends Activity {
                     }).start();
                 }).setNegativeButton("Cancel",null).show();
         });
+        }
         root=fold(protectionRoot,"Startup, recovery & Android lockdown");
         label(root,"Persistent protection · Android Always-on",18);
         label(root,"Optional persistent all-app configuration. Stop the connection, choose Standard (VPN only) or Enhanced (Strict IP), enable automatic recovery, save below, then open Android VPN settings and enable both Always-on VPN and Block connections without VPN. Android may block all app networking until the phone is unlocked and the saved tunnels authenticate. The VPN provider, system exemptions and rooted traffic are outside a universal lockdown guarantee. To release networking, disable both Android settings, then Stop or recover retained rules. No root boot script is installed.",13);
@@ -254,6 +298,7 @@ public final class NativeAppRoutingActivity extends Activity {
         lockdownSave=button(root,"Save configuration for Android lockdown",()->{
             if(NativeAppRoutingService.running())return;
             try{
+                clearLanApproval();
                 Intent config=makeIntent();
                 if(!NativeLockdownSnapshot.eligible(config))throw new IllegalArgumentException();
                 confirmHomeSelection();save();
@@ -323,7 +368,7 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"Local network access",18);
         localLanReceipt=label(root,"Off · approve the current Wi-Fi for the next manual connection",14);
         localLanButton=button(root,"Allow local network access",this::chooseLocalLan);
-        label(root,"Optional direct IPv4 TCP/UDP to approved connected devices. Separate from remote Home. Standard manual all-app mode only. Approval expires on disconnect, recovery or network change. No local DNS, discovery or IPv6 in this preview.",13);
+        label(root,"Optional direct IPv4 TCP/UDP to approved connected devices. Separate from remote Home. Save a LAN range and approve it on the current Wi-Fi. Saved approval can be reused for manual reconnects only while this exact Wi-Fi link is continuously observed. A changed or unobserved link requires approval again. Never enabled by Android lockdown or automatic recovery. No local DNS, discovery or IPv6.",13);
         label(root,"Default Internet exit · change in Tunnels",14);
         LinearLayout routingBackup=fold(root,"Back up or restore routing rules");
         button(routingBackup,"Export routing rules (JSON)",()->{save();startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-routing-v1.json"),EXPORT_RULES);});
@@ -483,8 +528,9 @@ public final class NativeAppRoutingActivity extends Activity {
         if(NativeGuardLifecycle.liveState(state)&&(age<0||age>8000)&&NativeAppRoutingService.running())state="STALE";
         if(state.equals("INACTIVE")||state.equals("STALE"))report="Last recorded diagnostics — NOT current protection evidence\n"+report;
         boolean busy=NativeAppRoutingService.running();
-        if(localLanButton!=null){localLanButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);localLanButton.setText(approvedLan==null?"Allow local network access":"Review / remove LAN approval");}
-        if(localLanReceipt!=null)localLanReceipt.setText(busy?"Local LAN · "+getSharedPreferences(NativeAppRoutingService.PREFS,MODE_PRIVATE).getString("localLanStatus","Not active"):approvedLan==null?"Off · approve the current Wi-Fi for next Connect":"Next Connect · approved "+approvedLanRanges+" · current Wi-Fi only");
+        if(approvedLan!=null&&busy&&prefs.getString("localLanStatus","").startsWith("Suspended")&&!disconnectInProgress)clearLanApproval();
+        if(localLanButton!=null){localLanButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);localLanButton.setText(approvedLan==null?"Select / approve saved LAN":"Review / remove LAN approval");}
+        if(localLanReceipt!=null)localLanReceipt.setText(busy?"Local LAN · "+getSharedPreferences(NativeAppRoutingService.PREFS,MODE_PRIVATE).getString("localLanStatus","Not active"):approvedLan==null?"Off · "+savedLanRanges().size()+" saved LAN range(s) · select and approve":"Next Connect · approved "+approvedLanRanges+(rememberLan?" · remembered on this continuously observed Wi-Fi":" · once"));
         int heldRole=prefs.getInt("isolationRole",-1);
         long holdSeconds=Math.max(0,(prefs.getLong("isolationUntil",0)-android.os.SystemClock.elapsedRealtime()+999)/1000);
         headline.setText(state.equals("ACTIVE")?(prefs.getBoolean("homeUnavailable",false)?"Partially connected · Home blocked":heldRole>=0&&heldRole<3&&holdSeconds>0?"Connected · "+NativePeerProfiles.SLOTS[heldRole]+" held · "+holdSeconds+" s":"Connected"):state.equals("BLOCKED")?"Traffic blocked":state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"Capture lost · protection unconfirmed":state.equals("STARTING")?"Connecting…":state.equals("STOPPING")?"Disconnecting · cleaning up":state.equals("STALE")?"Status stale":state.equals("FAILED")?"Connection refused":state.equals("INACTIVE")?"Service ended · protection unconfirmed":"Disconnected");
@@ -506,8 +552,8 @@ public final class NativeAppRoutingActivity extends Activity {
             +"\nRoot firewall · "+(freshGuard?"Verified in latest service report":active?"Not verified":"No current proof")
             +"\nPeer evidence · "+(active?prefs.getString("peerEvidence","Not reported"):"Not active")
             +"\nSaved startup · "+(NativeLockdownSnapshot.present(this)?"Present":"None"));
-        if(webTestStatus!=null){webTestStatus.setVisibility(active?View.VISIBLE:View.GONE);webTestStatus.setText("Protected internet · "+(active?prefs.getString("protectedWebTest","Not tested"):"Not active"));}
-        if(webTestButton!=null){webTestButton.setVisibility(active?View.VISIBLE:View.GONE);webTestButton.setEnabled(freshGuard);}
+        if(webTestStatus!=null){webTestStatus.setVisibility(active&&rootExperiments()?View.VISIBLE:View.GONE);webTestStatus.setText("Protected internet · "+(active?prefs.getString("protectedWebTest","Not tested"):"Not active"));}
+        if(webTestButton!=null){webTestButton.setVisibility(active&&rootExperiments()?View.VISIBLE:View.GONE);webTestButton.setEnabled(freshGuard);}
         if(homeRetry!=null){homeRetry.setText("Retry Android lockdown connection");homeRetry.setVisibility(!busy&&NativeLockdownSnapshot.present(this)&&!NativeEgressGuard.pending(this)?View.VISIBLE:View.GONE);homeRetry.setEnabled(!rootRecoveryBusy&&!disconnectInProgress);}
         if(prepareUpdateHome!=null)prepareUpdateHome.setEnabled(!rootRecoveryBusy);
         if(prepareUpdateProtection!=null)prepareUpdateProtection.setEnabled(!rootRecoveryBusy);
@@ -676,7 +722,7 @@ public final class NativeAppRoutingActivity extends Activity {
         for(int i=0;i<overrides.length;i++)e.putString("endpointOverride"+i,overrides[i].getText().toString().trim());
         e.apply();
     }
-    private int protection(){return protectionMode.getSelectedItemPosition();}
+    private int protection(){return rootExperiments()?protectionMode.getSelectedItemPosition():PROTECT_OFF;}
     private boolean rootGuardSelected(){return protection()!=PROTECT_OFF;}
     private boolean strictSelected(){return protection()==PROTECT_STRICT;}
     private boolean bridgeSelected(){return protection()==PROTECT_WIFI;}
@@ -987,6 +1033,7 @@ public final class NativeAppRoutingActivity extends Activity {
             &&!archiveBusy&&!NativeEgressGuard.pending(this);
     }
     private void chooseEnhancedVpn(){
+        if(!rootExperiments())return;
         if(!canStageStandard()){
             new android.app.AlertDialog.Builder(this).setMessage("Stop Wonhee and resolve any retained firewall journal before changing mode.").setPositiveButton("OK",null).show();return;
         }
@@ -1147,6 +1194,7 @@ public final class NativeAppRoutingActivity extends Activity {
             autoRecovery.setChecked(true);
             if(enhanced)protectionMode.setSelection(PROTECT_STRICT);else protectionMode.setSelection(PROTECT_OFF);
             rootLocalDiscovery.setChecked(false);rootLocalDiscovery.setEnabled(false);
+            clearLanApproval();
             Intent config=makeIntent();
             if(!NativeLockdownSnapshot.eligible(config))throw new IllegalArgumentException();
             confirmHomeSelection();
@@ -1274,33 +1322,53 @@ public final class NativeAppRoutingActivity extends Activity {
         if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress)return;
         if(approvedLan!=null){
             new android.app.AlertDialog.Builder(this).setTitle("Local network approval")
-                .setMessage("Current next-connection approval: "+approvedLanRanges+". Remove it to return to VPN-only local routing or approve a different network.")
-                .setPositiveButton("Remove approval",(d,b)->{approvedLan=null;approvedLanRanges="";updateLive();})
-                .setNegativeButton("Keep approval",null).show();return;
+                .setMessage("Approved range: "+approvedLanRanges+". Turn off direct local access, or forget the saved range as well.")
+                .setPositiveButton("Turn off",(d,b)->{clearLanApproval();updateLive();})
+                .setNeutralButton("Forget this range",(d,b)->{
+                    SortedSet<String> saved=savedLanRanges();saved.remove(approvedLanRanges);
+                    if(draft.edit().putStringSet(SAVED_LAN_RANGES,saved).commit()){clearLanApproval();updateLive();}
+                }).setNegativeButton("Keep approval",null).show();return;
         }
         if(rootGuardSelected()||!allApps.isChecked()){
-            new android.app.AlertDialog.Builder(this).setMessage("Local LAN preview requires Standard Mode and all-app capture. Turn off Android Always-on and Block connections without VPN before manual Connect.").setPositiveButton("OK",null).show();return;
+            new android.app.AlertDialog.Builder(this).setMessage("Local LAN access requires Standard Mode and all-app capture. Turn off Android Always-on and Block connections without VPN before manual Connect.").setPositiveButton("OK",null).show();return;
         }
         android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
         final NativeLocalLanLink link=NativeLocalLanLink.unique(cm);
         if(link==null){
-            new android.app.AlertDialog.Builder(this).setMessage("No unique validated private IPv4 Wi-Fi link with a connected route. Local access remains off.").setPositiveButton("OK",null).show();return;
+            new android.app.AlertDialog.Builder(this).setMessage("No unique validated private IPv4 Wi-Fi link with a connected route. Saved ranges remain available when you connect to Wi-Fi. Local access remains off.").setPositiveButton("OK",null).show();return;
         }
+        List<String> presets=new ArrayList<>(savedLanRanges());
+        List<String> choices=new ArrayList<>();choices.add("Current Wi-Fi / enter range");choices.addAll(presets);
+        android.app.AlertDialog.Builder picker=new android.app.AlertDialog.Builder(this).setTitle("Select a LAN to approve")
+            .setItems(choices.toArray(new String[0]),(d,i)->approveLocalLan(cm,link,i==0?link.ranges:presets.get(i-1),i!=0))
+            .setNegativeButton("Cancel",null);
+        if(!presets.isEmpty())picker.setNeutralButton("Forget saved LANs",(d,b)->new android.app.AlertDialog.Builder(this)
+            .setMessage("Remove all saved LAN range presets? No VPN or firewall changes.")
+            .setPositiveButton("Forget",(x,y)->{if(draft.edit().remove(SAVED_LAN_RANGES).commit())updateLive();})
+            .setNegativeButton("Cancel",null).show());
+        picker.show();
+    }
+    private void approveLocalLan(android.net.ConnectivityManager cm,NativeLocalLanLink link,String initial,boolean savedPreset){
         EditText ranges=new EditText(this);ranges.setSingleLine(false);ranges.setSaveEnabled(false);
-        ranges.setText(approvedLan!=null&&approvedLan.same(link)?approvedLanRanges:link.ranges);
+        ranges.setText(initial);
         ranges.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(128)});
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Allow local devices for next Connect?")
-            .setMessage("Current Wi-Fi connected network: "+link.ranges+"\nApprove only devices you trust. Local traffic is direct, not encrypted by Wonhee; a local device may itself relay traffic. Home routes must not overlap. DNS, discovery and IPv6 remain blocked. No saved approval or automatic re-enable.")
-            .setView(ranges).setPositiveButton("Approve next connection",null)
-            .setNeutralButton("Turn off",(d,b)->{approvedLan=null;approvedLanRanges="";updateLive();})
-            .setNegativeButton("Cancel",null).create();
+        CheckBox remember=new CheckBox(this);remember.setText("Save range and reuse approval on this Wi-Fi");remember.setChecked(savedPreset);
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(16),0,dp(16),0);content.addView(ranges);content.addView(remember);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Approve local devices?")
+            .setMessage("Current Wi-Fi connected network: "+link.ranges+"\nLocal traffic is direct, not encrypted by Wonhee. Approve only trusted devices. Home routes must not overlap. DNS, discovery and IPv6 remain blocked. Saved ranges do not identify a trusted Wi-Fi; after link change or app restart, select and approve again.")
+            .setView(content).setPositiveButton("Approve",null).setNegativeButton("Cancel",null).create();
         dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             try{
-                if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress||rootGuardSelected()||!allApps.isChecked()||!link.same(NativeLocalLanLink.read(cm,link.network)))throw new IllegalArgumentException();
+                if(NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress||rootGuardSelected()||!allApps.isChecked()||!link.same(NativeLocalLanLink.unique(cm)))throw new IllegalArgumentException();
                 String value=NativeHomeRoutes.normalize(ranges.getText().toString());
                 new NativeLocalLanPolicy.Scope(link.network.getNetworkHandle(),1,value,link.ranges,home.isChecked()?homeCidr.getText().toString().trim():"");
-                approvedLan=link;approvedLanRanges=value;updateLive();dialog.dismiss();
-            }catch(IllegalArgumentException e){ranges.setError("Use distinct connected private IPv4 ranges with no Home overlap. Review current Wi-Fi and mode.");}
+                if(remember.isChecked()){
+                    SortedSet<String> saved=savedLanRanges();saved.add(value);
+                    if(saved.size()>12||!draft.edit().putStringSet(SAVED_LAN_RANGES,saved).commit())throw new IllegalArgumentException();
+                }
+                if(!observeLan(link,cm))throw new IllegalArgumentException();
+                approvedLan=link;approvedLanRanges=value;rememberLan=remember.isChecked();updateLive();dialog.dismiss();
+            }catch(IllegalArgumentException e){ranges.setError("Use connected private IPv4 ranges with no Home overlap. Check Wi-Fi and mode; at most 12 saved ranges.");}
         }));
         dialog.show();
     }
@@ -1325,7 +1393,7 @@ public final class NativeAppRoutingActivity extends Activity {
         NativeAppRoutingPolicy.forHomeRanges(useHome?cidr:null,def,cat,proto,requestedCount);
         if(approvedLan!=null){
             if(rootGuardSelected()||!allApps.isChecked())throw new NativePeerProfiles.Rejected("LAN_MANUAL_STANDARD_ONLY");
-            if(!approvedLan.same(NativeLocalLanLink.read(getSystemService(android.net.ConnectivityManager.class),approvedLan.network)))
+            if(lanObserver==null||!approvedLan.same(NativeLocalLanLink.unique(getSystemService(android.net.ConnectivityManager.class))))
                 throw new NativePeerProfiles.Rejected("LAN_LINK_CHANGED");
             try{new NativeLocalLanPolicy.Scope(approvedLan.network.getNetworkHandle(),1,approvedLanRanges,approvedLan.ranges,useHome?cidr:"");}
             catch(IllegalArgumentException e){throw new NativePeerProfiles.Rejected("LAN_SCOPE_REFUSED");}
@@ -1383,7 +1451,7 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         return e instanceof IllegalArgumentException?"Check Home CIDR, routing and DNS selections.":e.getClass().getSimpleName();
     }
-    private void launch(){if(rootRecoveryBusy||disconnectInProgress)return;try{Intent config=makeIntent();if(!NativeRecoveryMonitor.resumeAfterExplicitConnect(this))throw new IllegalStateException("Recovery resume not saved");startForegroundService(config);approvedLan=null;approvedLanRanges="";notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
+    private void launch(){if(rootRecoveryBusy||disconnectInProgress)return;try{Intent config=makeIntent();if(!NativeRecoveryMonitor.resumeAfterExplicitConnect(this))throw new IllegalStateException("Recovery resume not saved");startForegroundService(config);if(!rememberLan)clearLanApproval();notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
     private void renameProfile(int slot){
         if(slot<0||slot>=3||!profileInventoryReady||!profilePresent[slot]||NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress)return;
         final String identity=profileIdentities[slot];

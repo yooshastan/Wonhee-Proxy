@@ -394,7 +394,7 @@ assert 'static String inspectOffline(Context c)' in egress and 'Inspect owned gu
 assert 'if(NativeGuardLifecycle.intentionalRelease(explicitStop,revoked,isAlwaysOn()||isLockdownEnabled()))' in app_routing and 'else{egressGuard.retain();ok=false;}' in app_routing
 
 # 0.27.1: exclusive protection modes, retained journal and boot evidence.
-assert 'protectionMode=spinner(root,PROTECTION_MODES,previousMode)' in ui_activity
+assert 'protectionMode=spinner(root,rootExperiments()?PROTECTION_MODES:new String[]{PROTECTION_MODES[0]},rootExperiments()?previousMode:PROTECT_OFF)' in ui_activity
 assert 'return protection()==PROTECT_STRICT' in ui_activity and 'return protection()==PROTECT_WIFI' in ui_activity
 assert 'return protection()==PROTECT_DNS||protection()==PROTECT_WIFI' in ui_activity
 assert 'if(!discoveryAllowed())rootLocalDiscovery.setChecked(false)' in ui_activity
@@ -556,7 +556,7 @@ assert 'else{egressGuard.retain();ok=false;}' in app_routing
 
 # H1/H2: explicit maintenance and local health report. No network authority.
 assert 'android:label="Wonhee VPN Preview"' in manifest
-assert 'this::prepareForUpdate' in ui_activity and 'NativeRecoveryMonitor.disable(this)' in ui_activity
+assert 'if(rootExperiments())prepareForUpdate();else prepareStockUpdate();' in ui_activity and 'NativeRecoveryMonitor.disable(this)' in ui_activity
 assert 'NativeEgressGuard.rootMaintenanceSwitchesOff(this)' in ui_activity
 assert 'NativeEgressGuard.verifyUpdateFirewallClean(this);' in ui_activity and 'NativeEgressGuard.recoverForDisconnect(this,' in ui_activity
 assert 'static void verifyUpdateFirewallClean' in egress and 'new String[]{"iptables-save","ip6tables-save"}' in egress
@@ -697,7 +697,15 @@ assert 'route.hasGateway()' in lan_link and 'NetworkCapabilities.NET_CAPABILITY_
 assert 'net.Dial(' not in lan_native and 'DialContext' not in lan_native
 assert 'return src==0x0afd0001&&dst==f.ip&&sp==f.lp&&dp==f.rp' in lan_native
 assert 'intent.hasExtra("localLanRanges")' in lockdown
-assert 'approvedLan=null;approvedLanRanges="";notice.setText("Starting…")' in ui_activity
+assert 'startForegroundService(config);if(!rememberLan)clearLanApproval();' in ui_activity
+assert 'saved_lan_ranges_v1' in ui_activity and 'putStringSet(SAVED_LAN_RANGES,saved)' in ui_activity
+assert 'unregisterNetworkCallback(lanObserver)' in ui_activity
+assert 'onLost(android.net.Network n)' in ui_activity and 'revokeLanOnChange(this)' in ui_activity
+assert 'NativeLocalLanLink.unique(cm)' in ui_activity and 'lanObserver==null' in ui_activity
+assert 'onDestroy(){clearLanApproval();super.onDestroy();}' in ui_activity
+assert 'rootExperiments()?protectionMode.getSelectedItemPosition():PROTECT_OFF' in ui_activity
+assert 'EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD' in app_routing
+assert app_routing.index('EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD') < app_routing.index('NativeEgressGuard.reconcileUnderLockdown(this)')
 
 # Shutdown must signal before heavy cleanup and not depend on capture visibility.
 disconnect=app_routing.split('static String disconnectState(){',1)[1].split('static boolean liveLockdownProof()',1)[0]

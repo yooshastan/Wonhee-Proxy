@@ -673,6 +673,12 @@ public final class NativeAppRoutingService extends VpnService {
             // Explicit saved retry must not establish capture without both OS switches.
             // OS-initiated starts retain their existing bounded verification path.
             if(manualRetry&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_SWITCHES_NOT_ENABLED");
+            // Production is Standard-only, including old saved lockdown snapshots.
+            // Never silently reinterpret an Enhanced configuration as Standard.
+            if((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0
+                &&(intent.getBooleanExtra("rootEgressGuard",false)||intent.getBooleanExtra("strictIpGuard",false)
+                ||intent.getBooleanExtra("validationCompat",false)||intent.getBooleanExtra("rootLocalDiscovery",false)))
+                throw new NativePeerProfiles.Rejected("EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD");
             if(persistentSession&&!NativeLockdownSnapshot.eligible(intent))throw new NativePeerProfiles.Rejected("LOCKDOWN_CONFIG_REQUIRED");
             standardPersistent=persistentSession&&NativeLockdownSnapshot.standard(intent);
             if(NativeEgressGuard.pending(this)&&(!persistentSession||standardPersistent))throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
