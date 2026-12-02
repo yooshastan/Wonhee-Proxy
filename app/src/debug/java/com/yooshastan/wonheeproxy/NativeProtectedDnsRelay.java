@@ -107,7 +107,8 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
     private final NativeDnsFreshBackoff freshBackoff=new NativeDnsFreshBackoff();
     private final NativeDnsFreshBackoff.Reprobe reprobe=new NativeDnsFreshBackoff.Reprobe();
     final AtomicLong autoProbeAttempts=new AtomicLong();
-    private final Object coldQuicGate=new Object();
+    private final java.util.concurrent.locks.ReentrantLock coldQuicGate=new java.util.concurrent.locks.ReentrantLock();
+    final AtomicLong coldQuicWaits=new AtomicLong(),coldQuicWaitMs=new AtomicLong(),coldQuicMaxWaitMs=new AtomicLong();
     private volatile boolean quicEstablished;
     final AtomicLong coldQuicTrials=new AtomicLong();
     private final long tcpHandle;
@@ -433,14 +434,21 @@ final class NativeProtectedDnsRelay implements AutoCloseable {
         // During cold startup, let one worker establish the first authenticated
         // connection. Never block the TUN pump or bypass the existing backoff.
         // Once verified, the original pooled concurrency is restored.
-        if(!quicEstablished)synchronized(coldQuicGate){
-            if(!quicEstablished){
-                if(closed)throw new IOException("relay stopped");
-                coldQuicTrials.incrementAndGet();
-                byte[] answer=exchangeQuicInternal(query);
-                quicEstablished=true;
-                return answer;
+        if(!quicEstablished){
+            if(!coldQuicGate.tryLock()){
+                long began=SystemClock.elapsedRealtime();coldQuicWaits.incrementAndGet();
+                try{coldQuicGate.lockInterruptibly();}
+                finally{long elapsed=SystemClock.elapsedRealtime()-began;coldQuicWaitMs.addAndGet(elapsed);coldQuicMaxWaitMs.accumulateAndGet(elapsed,Math::max);}
             }
+            try{
+                if(!quicEstablished){
+                    if(closed)throw new IOException("relay stopped");
+                    coldQuicTrials.incrementAndGet();
+                    byte[] answer=exchangeQuicInternal(query);
+                    quicEstablished=true;
+                    return answer;
+                }
+            }finally{coldQuicGate.unlock();}
         }
         return exchangeQuicInternal(query);
     }

@@ -14,6 +14,15 @@ public final class NativeLocalLanProofTest {
         check(!p.publish(h,20,31));
         check(!p.valid(21)&&p.expired(21));
         p.invalidate();check(!p.valid(32));
+        NativeLocalLanProof q=new NativeLocalLanProof();
+        long old=q.generation();
+        check(q.publish(old,100,110)&&q.valid(199));
+        check(!q.expireAndInvalidate(199));
+        check(q.expireAndInvalidate(200)&&!q.valid(200)&&!q.expired(200));
+        check(!q.expireAndInvalidate(201)&&!q.publish(old,190,201));
+        long renewed=q.generation();
+        check(q.publish(renewed,202,210)&&q.valid(211));
+        q.invalidate();check(!q.valid(212)&&!q.publish(renewed,211,213));
         System.out.println("LAN proof epoch/expiry passed");
     }
 }

@@ -114,7 +114,7 @@ func(f *LanFlow) readTCP(){
   if n==1&&sizes[0]>0&&sizes[0]<=len(buf){f.emit(append([]byte(nil),buf[:sizes[0]]...))}
  }
 }
-func halfClose(c net.Conn){if w,ok:=c.(interface{CloseWrite()error});ok{_ = w.CloseWrite()}else{_ = c.Close()}}
+func halfClose(c net.Conn)error{if w,ok:=c.(interface{CloseWrite()error});ok{return w.CloseWrite()};return c.Close()}
 func(f *LanFlow) serveTCP(){
  defer f.wg.Done()
  defer f.markFinished()
@@ -132,8 +132,9 @@ func(f *LanFlow) serveTCPConn(c net.Conn){
  // Only one virtual client and one preconnected upstream per tuple.
  _=c.SetDeadline(time.Now().Add(5*time.Minute));_=f.conn.SetDeadline(time.Now().Add(5*time.Minute))
  finished:=make(chan struct{})
- go func(){defer close(finished);if _,err:=io.Copy(f.conn,c);err!=nil{f.streamError.Store(true);_=f.conn.Close();_=c.Close();return};halfClose(f.conn)}()
- if _,err:=io.Copy(c,f.conn);err!=nil{f.streamError.Store(true);_=f.conn.Close();_=c.Close()}else{halfClose(c)}
+ abort:=func(){f.streamError.Store(true);_=f.conn.Close();_=c.Close()}
+ go func(){defer close(finished);if _,err:=io.Copy(f.conn,c);err!=nil{abort();return};if err:=halfClose(f.conn);err!=nil{abort()}}()
+ if _,err:=io.Copy(c,f.conn);err!=nil{abort()}else if err:=halfClose(c);err!=nil{abort()}
  <-finished
  _=f.conn.Close()
 }

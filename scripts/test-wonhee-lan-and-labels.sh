@@ -17,3 +17,7 @@ java -cp "$DIR" com.yooshastan.wonheeproxy.NativeLocalLanPolicyTest
 # Monotonic proof epoch and expiry regression (pure JVM).
 javac -d "$DIR" app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanProof.java core-tests/NativeLocalLanProofTest.java
 java -cp "$DIR" com.yooshastan.wonheeproxy.NativeLocalLanProofTest
+
+# RC3 local TCP refusal packet, tuple, sequence and checksum regression.
+javac -cp "$DIR" -d "$DIR" app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanTcpReset.java core-tests/NativeLocalLanTcpResetTest.java
+java -cp "$DIR" com.yooshastan.wonheeproxy.NativeLocalLanTcpResetTest
