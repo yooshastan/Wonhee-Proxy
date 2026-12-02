@@ -238,7 +238,13 @@ func WNPollRoutePacket(handle C.uint64_t,data *C.char,capacity C.int) C.int {
  entry.mu.Lock();defer entry.mu.Unlock()
  if entry.session==nil||entry.routing==nil{return -3}
  packet,ok:=entry.session.Tun.Poll();if !ok{return 0}
- if !entry.routing.Incoming(packet){return -4}
+ switch entry.routing.IncomingRejection(packet){
+ case dualwg.RouteReplyAccepted:
+ case dualwg.RouteReplyInvalidOrOutOfScope:return -4
+ case dualwg.RouteReplyUnowned:return -5
+ case dualwg.RouteReplyExpired:return -6
+ default:return -3 // unknown result: fail closed
+ }
  copy(unsafe.Slice((*byte)(unsafe.Pointer(data)),int(capacity)),packet)
  return C.int(len(packet))
 }
