@@ -130,7 +130,7 @@ app_routing = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeAppRo
 app_policy = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeAppRoutingPolicy.java").read_text()
 native_route = (root / "native/route_scope.go").read_text()
 assert 'WNCreateRouteSession' in go and 'WNPollRoutePacket' in go
-assert 'entry.routing.Outgoing(packet)' in go and 'entry.routing.Incoming(packet)' in go
+assert 'entry.routing.Outgoing(packet)' in go and 'entry.routing.IncomingRejection(packet)' in go
 assert 'getConnectionOwnerUid' in app_routing and 'builder.addAllowedApplication(app)' in app_routing
 assert '.addRoute("0.0.0.0",0)' in app_routing and '.addRoute("::",0)' in app_routing
 assert 'ledger.reply(key,i,now)' in app_routing and 'ledger.admit' in app_routing
@@ -796,3 +796,10 @@ assert 'qualificationEvent("ATTEMPT_FAILED",purpose,type,attempt)' in bootstrap
 assert 'emptyPolls++;f.emptyPollDelay=' in lan_relay and 'if(n>0)nonemptyPolls++' in lan_relay
 assert 'if(now<f.nextPoll){backoffSkips++;continue;}' in lan_relay
 assert 'List<byte[]> replies=Collections.emptyList();' in lan_relay and 'if(replies.isEmpty())replies=new ArrayList<>();' in lan_relay
+
+# All classified rejects remain drops; unknown native error remains fatal.
+assert 'case dualwg.RouteReplyInvalidOrOutOfScope:return -4' in go
+assert 'case dualwg.RouteReplyUnowned:return -5' in go
+assert 'case dualwg.RouteReplyExpired:return -6' in go
+assert 'if(n==-4||n==-5||n==-6){foreignReply++;nativeReplyDrop[i]++;' in app_routing
+assert 'nativeInvalidReplyDrop[i]++' in app_routing and 'nativeUnownedReplyDrop[i]++' in app_routing and 'nativeExpiredReplyDrop[i]++' in app_routing
