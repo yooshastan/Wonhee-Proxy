@@ -13,5 +13,11 @@ final class NativeLocalLanProof {
         verifiedGeneration=expected;verifiedAt=began;return true;
     }
     synchronized boolean valid(long now){return verifiedGeneration==generation&&verifiedAt>=0&&now>=verifiedAt&&now-verifiedAt<MAX_AGE_MS;}
+    // Reset the timestamp only when retiring the old generation; stale
+    // in-flight results cannot publish into the replacement generation.
+    synchronized boolean expireAndInvalidate(long now){
+        if(!expired(now))return false;
+        invalidate();verifiedAt=-1;return true;
+    }
     synchronized boolean expired(long now){return verifiedAt>=0&&(now<verifiedAt||now-verifiedAt>=MAX_AGE_MS);}
 }

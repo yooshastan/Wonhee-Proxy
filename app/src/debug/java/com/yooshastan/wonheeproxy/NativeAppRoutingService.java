@@ -954,7 +954,7 @@ public final class NativeAppRoutingService extends VpnService {
                     else if(requestedWeb)relay.testWeb(now);
                 }
                 refreshValidationRelay(now);
-                if(localLan!=null&&!localLan.closed()&&!localLanFast(localLan.link.network))retireLocalLan();
+                if(localLan!=null&&!localLan.closed()&&!localLanFast(localLan.link.network))localLan.close("session protection changed");
                 if(pump(now))lastPacketWork=SystemClock.elapsedRealtime();
                 // Prime configured encrypted relays after the pump is running;
                 // skip any held role and never use the physical resolver.

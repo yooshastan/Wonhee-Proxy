@@ -33,6 +33,8 @@ final class NativeLocalLanRelay implements AutoCloseable {
     private final Map<NativeAppRoutingPolicy.Key,Flow> flows=new HashMap<>();
     private final byte[] output=new byte[8*(1280+2)];
     private volatile boolean closed;
+    private String suspensionReason="none";
+    private long proofExpiryHolds,proofRetiredFlows;
     private int peakFlows;
     private long sent,received,denied,failed,completed,capacityDenied,ownerDenied,policyDenied,protectFailed,bindFailed,connectFailed,connectTimeout,nativeFailed,feedFailed;
     private static final class Flow{
@@ -49,8 +51,8 @@ final class NativeLocalLanRelay implements AutoCloseable {
     }
     void startVerifier(){
         if(verificationStarted.compareAndSet(false,true)&&!closed){
-            try{verifier.scheduleWithFixedDelay(this::refreshProof,0,40,TimeUnit.MILLISECONDS);}
-            catch(RejectedExecutionException e){close();}
+            try{verifier.scheduleWithFixedDelay(this::refreshProof,0,30,TimeUnit.MILLISECONDS);}
+            catch(RejectedExecutionException e){close("verifier unavailable");}
         }
     }
     private boolean verifyLink(){
@@ -64,20 +66,34 @@ final class NativeLocalLanRelay implements AutoCloseable {
     private void refreshProof(){
         if(closed)return;
         long generation=proof.generation(),at=SystemClock.elapsedRealtime();
-        if(!verifyLink()){close();return;}
-        proof.publish(generation,at,SystemClock.elapsedRealtime());
+        if(!verifyLink()){close("link or protection verification failed");return;}
+        synchronized(this){
+            if(closed)return;
+            long now=SystemClock.elapsedRealtime();
+            if(proof.expired(now)){holdExpiredProof(now);return;}
+            proof.publish(generation,at,now);
+        }
     }
     private boolean current(){
-        if(closed||!fast.getAsBoolean()){close();return false;}
+        if(closed)return false;
+        if(!fast.getAsBoolean()){close("session protection changed");return false;}
         long now=SystemClock.elapsedRealtime();
-        if(proof.expired(now)){close();return false;}
+        if(proof.expired(now)){holdExpiredProof(now);return false;}
         return proof.valid(now);
+    }
+    // A scheduling miss is not proof of a network change. Retire every socket
+    // and invalidate all in-flight proofs; only a subsequent full verification
+    // of the exact approved link may permit new connections. No stale traffic.
+    private void holdExpiredProof(long now){
+        if(!proof.expireAndInvalidate(now))return;
+        proofExpiryHolds++;proofRetiredFlows+=flows.size();
+        for(Flow f:flows.values())retire(f);flows.clear();
     }
     // New physical sockets require independent fresh evidence. A callback
     // between start/end invalidates the candidate even if the link looks equal.
     private long openingProof(){
         long generation=proof.generation(),at=SystemClock.elapsedRealtime();
-        if(!verifyLink()){close();return -1;}
+        if(!verifyLink()){close("socket opening verification failed");return -1;}
         return proof.sameGeneration(generation)&&SystemClock.elapsedRealtime()-at<NativeLocalLanProof.MAX_AGE_MS?generation:-1;
     }
     synchronized boolean replyAllowed(){return current();}
@@ -129,7 +145,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
         f.socket=socket;return true;
     }
     private synchronized boolean openingAllowed(Flow f,NativeAppRoutingPolicy.App app,long generation){
-        return generation>=0&&proof.sameGeneration(generation)&&!closed&&fast.getAsBoolean()&&!f.retired&&!f.connectFailure&&SystemClock.elapsedRealtime()-f.created<PENDING_CONNECT_MS&&flows.get(f.key)==f&&allowed(f.key,app);
+        return generation>=0&&current()&&proof.sameGeneration(generation)&&!closed&&fast.getAsBoolean()&&!f.retired&&!f.connectFailure&&SystemClock.elapsedRealtime()-f.created<PENDING_CONNECT_MS&&flows.get(f.key)==f&&allowed(f.key,app);
     }
     private void open(Flow f,byte[] first,NativeAppRoutingPolicy.App app){
         Closeable socket=null;boolean keep=false;String stage="bind";
@@ -232,27 +248,28 @@ final class NativeLocalLanRelay implements AutoCloseable {
     void linkChanged(Network n,boolean lost){
         if(!link.network.equals(n))return;
         proof.invalidate();
-        if(lost)close();
+        if(lost)close("approved Wi-Fi lost");
     }
     void capabilitiesChanged(Network n,NetworkCapabilities caps){
         if(!link.network.equals(n))return;
         proof.invalidate();
-        if(!NativeLocalLanLink.validCapabilities(caps))close();
+        if(!NativeLocalLanLink.validCapabilities(caps))close("approved Wi-Fi capabilities changed");
     }
     void propertiesChanged(Network n,LinkProperties properties){
         if(!link.network.equals(n))return;
         proof.invalidate();
-        if(!link.same(NativeLocalLanLink.fromProperties(n,properties)))close();
+        if(!link.same(NativeLocalLanLink.fromProperties(n,properties)))close("approved link properties changed");
     }
     synchronized boolean closed(){return closed;}
-    synchronized String status(){return (closed?"Suspended · approve again for next connection":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed+" · peak/cap "+peakFlows+"/"+LIMIT+" · UID lookup/reuse "+ownerLookups+"/"+ownerReuse+" · UID total/max us "+ownerNanos/1000+"/"+ownerMaxNanos/1000+" · link proof checks "+proofChecks.get()+" total/max us "+proofNanos.get()/1000+"/"+proofMaxNanos.get()/1000+" · proof held "+proofHeld+" · reclaim reset/handshake/complete/error/idle/replaced/policy "+resetReclaimed+"/"+handshakeExpired+"/"+streamCompleted+"/"+streamFailed+"/"+idleReclaimed+"/"+replaced+"/"+policyReclaimed+" · native queue drops "+queueDrops+" · batch polls/packets "+batchPolls+"/"+batchPackets+" · empty polls "+emptyPolls+" · connect resets queued "+connectResets+" · pending expired "+pendingExpired;}
+    synchronized String status(){return (closed?"Suspended · approve again for next connection · reason "+suspensionReason:!proof.valid(SystemClock.elapsedRealtime())?"Holding · verifying approved Wi-Fi":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed+" · peak/cap "+peakFlows+"/"+LIMIT+" · UID lookup/reuse "+ownerLookups+"/"+ownerReuse+" · UID total/max us "+ownerNanos/1000+"/"+ownerMaxNanos/1000+" · link proof checks "+proofChecks.get()+" total/max us "+proofNanos.get()/1000+"/"+proofMaxNanos.get()/1000+" · proof held "+proofHeld+" · reclaim reset/handshake/complete/error/idle/replaced/policy "+resetReclaimed+"/"+handshakeExpired+"/"+streamCompleted+"/"+streamFailed+"/"+idleReclaimed+"/"+replaced+"/"+policyReclaimed+" · native queue drops "+queueDrops+" · batch polls/packets "+batchPolls+"/"+batchPackets+" · empty polls "+emptyPolls+" · connect resets queued "+connectResets+" · pending expired "+pendingExpired+" · proof expiry holds "+proofExpiryHolds+" · proof retired flows "+proofRetiredFlows;}
     private void retire(Flow f){
         f.retired=true;
         if(f.handle>0){NativeLocalLanBridge.close(f.handle);f.handle=0;}
         if(f.socket!=null)try{f.socket.close();}catch(IOException ignored){}
     }
-    @Override public synchronized void close(){
-        if(closed)return;closed=true;proof.invalidate();verifier.shutdownNow();
+    @Override public void close(){close("session retired");}
+    synchronized void close(String reason){
+        if(closed)return;suspensionReason=reason;closed=true;proof.invalidate();verifier.shutdownNow();
         for(Flow f:flows.values())retire(f);flows.clear();workers.shutdownNow();
     }
 }

@@ -724,7 +724,7 @@ assert 'Reclaimable()bool' in lan_native
 
 assert 'key.proto==6&&!syn?lan.tcpOwner(key,now):-1' in app_routing
 assert 'if(owner<0&&(syn||key.proto==17))' in app_routing
-assert 'scheduleWithFixedDelay(this::refreshProof,0,40,TimeUnit.MILLISECONDS)' in lan_relay
+assert 'scheduleWithFixedDelay(this::refreshProof,0,30,TimeUnit.MILLISECONDS)' in lan_relay
 assert 'MAX_AGE_MS=100' in (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanProof.java").read_text()
 assert 'proof.invalidate();' in lan_relay and 'proof.expired(now)' in lan_relay
 assert 'if(!openingAllowed(f,app,generation)||!service.protectLocal' in lan_relay
@@ -793,3 +793,11 @@ assert 'styleInputs(shell);setContentView(shell);wireDraftAutosave();' in ui_act
 assert 'this::connectFromDashboard' in ui_activity and 'this::disconnectFromDashboard' in ui_activity
 assert 'NativeAppRoutingService.running()||disconnectInProgress||rootRecoveryBusy||archiveBusy||approvedLan!=null' in ui_activity
 assert 'appearance_v1' in ui_activity and 'PRIMARY_TEXT' in ui_activity
+
+# RC3.1: proof deadline miss retires all old sockets without retaining stale trust.
+assert 'if(proof.expired(now)){holdExpiredProof(now);return false;}' in lan_relay
+assert 'if(!proof.expireAndInvalidate(now))return;' in lan_relay
+assert 'for(Flow f:flows.values())retire(f);flows.clear();' in lan_relay
+assert 'if(lost)close("approved Wi-Fi lost");' in lan_relay
+assert 'current()&&proof.sameGeneration(generation)' in lan_relay
+assert 'getPackageManager().getPackageInfo(getPackageName(),0).versionName' in ui_activity

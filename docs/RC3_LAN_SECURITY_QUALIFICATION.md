@@ -37,3 +37,7 @@ Record PASS/FAIL/NOT VERIFIED with observed numbers. Any unexplained protected-a
 - Exact-head PR Android/native CI and dedicated production-identity unsigned qualification workflow.
 - Local signer continuity and non-debuggable production APK identity via scripts/wonhee-sign-rc3-local.sh. No signed release artifact from legacy assembleRelease; never upload unsigned build.
 - Actual device and independent capture acceptance, permission/privacy/licensing review and owner release approval. No merge for publication or Uptodown submission until these pass.
+
+## RC3.1 corrective qualification (build 220)
+
+Build 219 failed owner LAN acceptance: 0/0 forwarded packets, 20 proof-held denials, one physical connect failure and one queued reset; LAN suspended. The actual suspension reason was not recorded. A source-level defect is that a proof scheduling miss permanently closes the relay. Restore the 30 ms verifier schedule and preserve the 100 ms maximum proof age. On expiry retire every socket and invalidate its generation, hold traffic, and allow only a later full verification of the same continuously approved link to admit new connections. Actual link/capability loss or protection failure still permanently revokes the session. Report reason and expiry counters locally. Correct visible version using installed package metadata. No changes to routes, approval persistence or root dependencies. This is a corrective hypothesis, not proof of the device's actual failure cause. Repeat targeted LAN and security acceptance before publication.
