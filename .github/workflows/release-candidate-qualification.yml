@@ -2,7 +2,7 @@ name: Wonhee production-identity candidate qualification
 
 on:
   push:
-    branches: ['fix/rc1-saved-lan']
+    branches: ['fix/rc3-lan-security-qualification']
   workflow_dispatch:
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
         run: bash scripts/build-root-doh-helper.sh
       - name: Validate local qualification helpers
         run: |
-          bash -n scripts/wonhee-sign-rc2-local.sh
+          bash -n scripts/wonhee-sign-rc3-local.sh
           python3 -m py_compile scripts/wonhee-device-acceptance.py
       - name: Compile unsigned production-identity candidate
         run: ./gradlew :app:assembleReleaseCandidate --no-daemon --console=plain
@@ -43,7 +43,7 @@ jobs:
           apk="${apks[0]}"
           tools="$ANDROID_HOME/build-tools/35.0.0"
           badging="$("$tools/aapt" dump badging "$apk")"
-          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy' versionCode='218' versionName='0.36.0-rc2'"
+          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy' versionCode='219' versionName='0.36.0-rc3'"
           launchers="$(printf '%s\n' "$badging" | grep '^launchable-activity:')"
           test "$(printf '%s\n' "$launchers" | wc -l)" -eq 1
           printf '%s\n' "$launchers" | grep -F "name='com.yooshastan.wonheeproxy.NativeAppRoutingActivity'"
@@ -66,10 +66,10 @@ jobs:
             exit 1
           fi
           mkdir -p qualification
-          cp "$apk" qualification/wonhee-0.36.0-rc2-UNSIGNED.apk
+          cp "$apk" qualification/wonhee-0.36.0-rc3-UNSIGNED.apk
           (
             cd qualification
-            sha256sum wonhee-0.36.0-rc2-UNSIGNED.apk > SHA256SUMS
+            sha256sum wonhee-0.36.0-rc3-UNSIGNED.apk > SHA256SUMS
             git rev-parse HEAD > SOURCE_COMMIT
           )
           {
@@ -80,7 +80,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: wonhee-0.36.0-rc2-unsigned-qualification
+          name: wonhee-0.36.0-rc3-unsigned-qualification
           path: qualification/
           if-no-files-found: error
           retention-days: 14

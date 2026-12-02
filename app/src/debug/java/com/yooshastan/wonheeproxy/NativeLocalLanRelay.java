@@ -29,7 +29,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicBoolean verificationStarted=new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.atomic.AtomicLong proofChecks=new java.util.concurrent.atomic.AtomicLong(),proofNanos=new java.util.concurrent.atomic.AtomicLong(),proofMaxNanos=new java.util.concurrent.atomic.AtomicLong();
     private long batchPolls,batchPackets,ownerLookups,ownerNanos,ownerMaxNanos,ownerReuse,proofHeld,resetReclaimed,handshakeExpired,streamCompleted,streamFailed,idleReclaimed,replaced,policyReclaimed,queueDrops,connectResets,pendingExpired,emptyPolls;
-    private final ExecutorService workers=Executors.newFixedThreadPool(8);
+    private final ExecutorService workers=new ThreadPoolExecutor(8,8,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(LIMIT-8));
     private final Map<NativeAppRoutingPolicy.Key,Flow> flows=new HashMap<>();
     private final byte[] output=new byte[8*(1280+2)];
     private volatile boolean closed;
@@ -119,7 +119,10 @@ final class NativeLocalLanRelay implements AutoCloseable {
         f=new Flow(key,uid,now,seq,packet);flows.put(key,f);peakFlows=Math.max(peakFlows,flows.size());
         final Flow pending=f;
         try{workers.execute(()->open(pending,packet,app));return true;}
-        catch(RejectedExecutionException e){flows.remove(key);failed++;return false;}
+        catch(RejectedExecutionException e){failed++;capacityDenied++;
+            if(f.connectReset!=null&&!closed){f.connectFailure=true;return true;}
+            flows.remove(key);retire(f);return false;
+        }
     }
     private synchronized boolean attach(Flow f,Closeable socket,NativeAppRoutingPolicy.App app){
         if(f.retired||f.connectFailure||SystemClock.elapsedRealtime()-f.created>=PENDING_CONNECT_MS||flows.get(f.key)!=f||closed||!fast.getAsBoolean()||!allowed(f.key,app))return false;

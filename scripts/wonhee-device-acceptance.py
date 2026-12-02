@@ -44,18 +44,28 @@ try:
             verified = re.search(re.escape(role) + r"=verified \(", health)
             record("peer_" + role.replace(" ", "_"), "PASS" if verified else "SKIP")
         lan = latest("Local LAN=")
-        for key in ("capacity denied", "owner denied", "policy denied", "native queue drops", "proof held"):
+        for key in ("capacity denied", "owner denied", "policy denied", "native queue drops", "proof held", "empty polls", "connect resets queued", "pending expired"):
             m = re.search(re.escape(key) + r" (\d+)", lan)
             if m:
                 report["metrics"][key] = int(m.group(1))
         m = re.search(r"peak/cap (\d+)/(\d+)", lan)
         if m:
             report["metrics"]["lan_peak"], report["metrics"]["lan_cap"] = map(int, m.groups())
+        for pattern, names in ((r"batch polls/packets (\d+)/(\d+)", ("lan_batch_polls", "lan_batch_packets")),
+                               (r"link proof checks (\d+) total/max us (\d+)/(\d+)", ("lan_proof_checks", "lan_proof_total_us", "lan_proof_max_us")),
+                               (r"bind/protect/connect/timeout/native/feed failures (\d+)/(\d+)/(\d+)/(\d+)/(\d+)/(\d+)", ("lan_bind_failures","lan_protect_failures","lan_connect_failures","lan_timeouts","lan_native_failures","lan_feed_failures"))):
+            metric = re.search(pattern, lan)
+            if metric:
+                report["metrics"].update(zip(names, map(int, metric.groups())))
         record("lan_metrics", "PASS" if "lan_cap" in report["metrics"] else "SKIP",
                reason="LAN counters present" if "lan_cap" in report["metrics"] else "no fresh LAN counters; approval may be inactive")
         for role in ("Exit A", "Exit B"):
             dns = latest("role=" + role + " queries=")
-            record("dns_" + role.replace(" ", "_"), "PASS" if "DNS health=Verified" in dns else "SKIP")
+            label = role.replace(" ", "_")
+            record("dns_" + label, "PASS" if "DNS health=Verified" in dns else "SKIP")
+            wait = re.search(r"QUIC cold gate waits (\d+) total/max ms=(\d+)/(\d+)", dns)
+            if wait:
+                report["metrics"].update(zip((label+"_quic_waits",label+"_quic_wait_total_ms",label+"_quic_wait_max_ms"),map(int,wait.groups())))
     else:
         record("current_peer_evidence", "SKIP")
         record("lan_metrics", "SKIP", reason="no active process evidence")
