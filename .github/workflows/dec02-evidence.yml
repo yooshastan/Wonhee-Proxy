@@ -1,0 +1,22 @@
+name: December 2 evidence schema regression
+
+on:
+  push:
+    branches: [feature/dec02-packet-qualification]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evidence-schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate offline evidence completeness checker
+        run: |
+          python3 -m py_compile scripts/wonhee-dec02-evidence.py
+          python3 scripts/wonhee-dec02-evidence.py --self-test
+          python3 scripts/wonhee-dec02-evidence.py --list-required
