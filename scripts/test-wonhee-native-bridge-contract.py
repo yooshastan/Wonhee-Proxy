@@ -325,7 +325,12 @@ assert 'recoveryRequested=stage.equals("preferred-network-migration")?requestedM
 assert 'NativeUnderlayPolicy.recoveryTarget(attempt,id(recoveryRequested),id(recoveryFrom),eligible)' in app_routing
 assert 'NativeUnderlayPolicy.handshakeBudget(speculative)' in app_routing and 'SystemClock.elapsedRealtime()+budget' in app_routing
 assert 'startupProbePending=true' in app_routing and 'if(startupProbePending){startupProbePending=false;runDnsTests(false,now);}' in app_routing
-assert 'if(!quicEstablished)synchronized(coldQuicGate)' in protected_dns
+# RC3: preserve single-flight cold startup, with interruptible lock acquisition.
+cold_gate=protected_dns.split('private byte[] exchangeQuic(byte[] query)throws Exception{',1)[1].split('private byte[] exchangeQuicInternal',1)[0]
+assert 'if(!quicEstablished)' in cold_gate and 'coldQuicGate.tryLock()' in cold_gate
+assert 'coldQuicGate.lockInterruptibly()' in cold_gate and 'finally{coldQuicGate.unlock();}' in cold_gate
+assert cold_gate.index('coldQuicGate.lockInterruptibly()') < cold_gate.index('exchangeQuicInternal(query)') < cold_gate.index('quicEstablished=true') < cold_gate.index('coldQuicGate.unlock()')
+assert 'coldQuicWaits.incrementAndGet()' in cold_gate and 'if(closed)throw new IOException("relay stopped")' in cold_gate
 assert 'quicEstablished=true' in protected_dns and 'exchangeQuicInternal(query)' in protected_dns
 assert 'peerDetails' in ui_activity and 'Inspect active routing' in ui_activity
 assert 'uidEvidence=Collections.unmodifiableMap(result)' in app_routing and 'uidEvidenceAt=0;uidEvidence=Collections.emptyMap()' in app_routing
@@ -719,7 +724,8 @@ assert 'Reclaimable()bool' in lan_native
 
 assert 'key.proto==6&&!syn?lan.tcpOwner(key,now):-1' in app_routing
 assert 'if(owner<0&&(syn||key.proto==17))' in app_routing
-assert 'scheduleWithFixedDelay(this::refreshProof,0,30,TimeUnit.MILLISECONDS)' in lan_relay
+assert 'scheduleWithFixedDelay(this::refreshProof,0,40,TimeUnit.MILLISECONDS)' in lan_relay
+assert 'MAX_AGE_MS=100' in (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanProof.java").read_text()
 assert 'proof.invalidate();' in lan_relay and 'proof.expired(now)' in lan_relay
 assert 'if(!openingAllowed(f,app,generation)||!service.protectLocal' in lan_relay
 assert 'long generation=openingProof();' in lan_relay
@@ -745,7 +751,12 @@ assert 'roleWork&&sessionUsable(underlay)&&protectedSockets()' in app_routing
 assert 'lastPacketWork>=50?8:2' in app_routing
 
 # Bounded per-flow idle polling; outbound traffic immediately re-arms polling.
-assert 'MAX_EMPTY_POLL_DELAY_MS=8' in lan_relay
+assert 'MAX_EMPTY_POLL_DELAY_MS=32' in lan_relay
+assert 'PENDING_CONNECT_MS=6000' in lan_relay and 'new ArrayBlockingQueue<>(LIMIT-8)' in lan_relay
+assert 'NativeLocalLanTcpReset.forSyn(first,k)' in lan_relay
+assert 'if(f.connectFailure||now-f.created>=PENDING_CONNECT_MS)' in lan_relay
+assert 'if(f.connectReset!=null){replies.add(f.connectReset);connectResets++;}' in lan_relay
+assert 'it.remove();retire(f);' in lan_relay
 assert 'now<f.nextPoll' in lan_relay and 'f.nextPoll=0;f.emptyPollDelay=0' in lan_relay
 assert 'f.nextPoll=now+f.emptyPollDelay' in lan_relay
 
