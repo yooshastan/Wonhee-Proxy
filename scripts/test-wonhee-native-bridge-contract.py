@@ -515,7 +515,7 @@ assert 'Retry saved lockdown connection' in ui_activity
 for action in ("DNS_FUNCTIONAL_TEST","DNS_TEST","ROLE_RECOVERY_TEST","RECOVERY_TEST","ISOLATION_TEST","GUARD_TEST"):
     line=next(x for x in app_routing.splitlines() if ("if("+action+".equals(action))") in x)
     assert "return restartPolicy();" in line and "START_NOT_STICKY" not in line
-assert "explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;" in app_routing
+assert 'explicitStop=true;qualificationEvent("STOP_AUTHORIZED");requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;' in app_routing
 assert "MANUAL_LOCKDOWN_RETRY" in app_routing and "setAction(NativeAppRoutingService.MANUAL_LOCKDOWN_RETRY)" in ui_activity
 audit=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeBootAudit.java").read_text()
 assert 'if(key.equals("manual"))edit.remove("manualOutcome")' in audit
@@ -782,3 +782,17 @@ assert 'styleInputs(shell);setContentView(shell);wireDraftAutosave();' in ui_act
 assert 'this::connectFromDashboard' in ui_activity and 'this::disconnectFromDashboard' in ui_activity
 assert 'NativeAppRoutingService.running()||disconnectInProgress||rootRecoveryBusy||archiveBusy||approvedLan!=null' in ui_activity
 assert 'appearance_v1' in ui_activity and 'PRIMARY_TEXT' in ui_activity
+
+# December 2 qualification markers: correlate lifecycle edges, never imply capture proof.
+assert 'qualificationEvent("TUN_ESTABLISHED_PERSISTENT")' in app_routing
+assert 'qualificationEvent("TUN_ESTABLISHED_MANUAL")' in app_routing
+assert app_routing.index('qualificationEvent("RECOVERY_HOLD_BEGIN")') < app_routing.index('qualificationEvent("RECOVERY_FORWARDING_RESUMED")')
+assert 'qualificationEvent("TUN_RELEASE_BEGIN");try{tun.close();qualificationEvent("TUN_RELEASE_RETURNED");}' in app_routing
+assert 'qualificationEvent("ANDROID_REVOKED")' in app_routing
+assert 'QUAL_LIFECYCLE event=' in app_routing and 'SystemClock.elapsedRealtimeNanos()' in app_routing
+assert 'QUAL_BOOTSTRAP event=' in bootstrap and 'query(host,1,slot)' in bootstrap and 'query("speed.cloudflare.com",1,3)' in bootstrap
+assert 'qualificationEvent("ATTEMPT_BEGIN",purpose,type,attempt)' in bootstrap
+assert 'qualificationEvent("ATTEMPT_FAILED",purpose,type,attempt)' in bootstrap
+assert 'emptyPolls++;f.emptyPollDelay=' in lan_relay and 'if(n>0)nonemptyPolls++' in lan_relay
+assert 'if(now<f.nextPoll){backoffSkips++;continue;}' in lan_relay
+assert 'List<byte[]> replies=Collections.emptyList();' in lan_relay and 'if(replies.isEmpty())replies=new ArrayList<>();' in lan_relay
