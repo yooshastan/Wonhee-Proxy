@@ -218,7 +218,7 @@ public final class NativeAppRoutingService extends VpnService {
             if(isAlwaysOn()||isLockdownEnabled()){Log.w(TAG,"LOCKDOWN — disable Android Always-on and Block connections without VPN in Settings before Stop");return restartPolicy();}
             if(!NativeRecoveryMonitor.pauseForDisconnect(this)){Log.w(TAG,"STOP — recovery pause not persisted");return restartPolicy();}
             Log.i(TAG,"STOP — authorized; signaling worker; capture retained until cleanup");
-            explicitStop=true;requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;
+            explicitStop=true;qualificationEvent("STOP_AUTHORIZED");requestStop();if(!started.get())stopSelf();return START_NOT_STICKY;
         }
         boolean systemStart=action==null||VpnService.SERVICE_INTERFACE.equals(action)||BOOT_RECOVERY.equals(action)||MONITOR_RECOVERY.equals(action);
         boolean userRetry=MANUAL_LOCKDOWN_RETRY.equals(action);
@@ -230,6 +230,7 @@ public final class NativeAppRoutingService extends VpnService {
         if(!START.equals(action)&&!systemStart&&!userRetry){if(!started.get())stopSelf();return restartPolicy();}
         if(!started.compareAndSet(false,true))return restartPolicy();
         persistentSession=systemStart||userRetry||lockdownActive();
+        qualificationEvent(persistentSession?"START_PERSISTENT_REQUESTED":"START_MANUAL_REQUESTED");
         automaticStart=systemStart;manualRetry=userRetry;
         if(automaticStart||manualRetry){
             String source=manualRetry?"Manual saved retry":MONITOR_RECOVERY.equals(action)?"Recovery monitor":BOOT_RECOVERY.equals(action)?"BOOT_COMPLETED":action==null?"sticky restart":"Android VPN start";
@@ -254,6 +255,10 @@ public final class NativeAppRoutingService extends VpnService {
         },"WonheeAppRoutingWorker");worker.start();
         return restartPolicy();
     }
+    // Redacted event markers for local capture correlation; not a proof of egress.
+    private void qualificationEvent(String event){
+        Log.i(TAG,"QUAL_LIFECYCLE event="+event+" elapsed_ns="+SystemClock.elapsedRealtimeNanos()+" pid="+android.os.Process.myPid());
+    }
     private void requestStop(){
         // Signal immediately. LAN/native teardown can wait on socket workers;
         // never run it on the Android main thread. The forwarding worker owns
@@ -262,8 +267,8 @@ public final class NativeAppRoutingService extends VpnService {
         synchronized(stopSignalLock){if(worker!=null&&!teardownStarted)worker.interrupt();}
         NativeEndpointBootstrap b=bootstrap;if(b!=null)b.close();
     }
-    @Override public void onRevoke(){NativeRecoveryMonitor.disarm(this,"Android revoked VPN");revoked=true;requestStop();super.onRevoke();}
-    @Override public void onDestroy(){requestStop();super.onDestroy();}
+    @Override public void onRevoke(){NativeRecoveryMonitor.disarm(this,"Android revoked VPN");revoked=true;qualificationEvent("ANDROID_REVOKED");requestStop();super.onRevoke();}
+    @Override public void onDestroy(){qualificationEvent("SERVICE_DESTROY");requestStop();super.onDestroy();}
     private ConnectivityManager cm(){return (ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);}
     boolean lockdownActive(){return Build.VERSION.SDK_INT>=29&&isAlwaysOn()&&isLockdownEnabled();}
     private boolean startupLinkUsable(Network n){return usable(n)||(persistentSession&&lockdownActive()&&eligibleLink(n));}
@@ -772,7 +777,7 @@ public final class NativeAppRoutingService extends VpnService {
                 // bootstrap DNS, or root journal cleanup.
                 stage="lockdown-held-capture";
                 if(stopping||!noVpn()||VpnService.prepare(this)!=null)throw new NativePeerProfiles.Rejected("LOCKDOWN_CAPTURE_REFUSED");
-                tun=establishCapture(home,homeCidr,apps);captured=true;
+                tun=establishCapture(home,homeCidr,apps);captured=true;qualificationEvent("TUN_ESTABLISHED_PERSISTENT");
                 report("STARTING — all-app capture held; verifying Android lockdown");
                 long until=SystemClock.elapsedRealtime()+20000;
                 while(!stopping&&!startupCaptureIntact()&&SystemClock.elapsedRealtime()<until){
@@ -793,6 +798,7 @@ public final class NativeAppRoutingService extends VpnService {
                 NativeEgressGuard.requireCleanFilterBeforeBootstrap(this);
             }
             stage="bootstrap";
+            qualificationEvent("ENDPOINT_BOOTSTRAP_BEGIN");
             if(persistentSession&&!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
             String[] addresses=new String[3],configs=null;
             NativeEndpointBootstrap resolver=new NativeEndpointBootstrap(this,underlay,intent.getIntExtra("bootstrapOption",0));bootstrap=resolver;
@@ -811,7 +817,7 @@ public final class NativeAppRoutingService extends VpnService {
                 }
                 stage="native-registration";
                 createPeers();
-            }finally{resolver.close();bootstrap=null;if(configs!=null)Arrays.fill(configs,null);}
+            }finally{resolver.close();bootstrap=null;qualificationEvent("ENDPOINT_BOOTSTRAP_END");if(configs!=null)Arrays.fill(configs,null);}
             stage="handshakes";
             long deadline=SystemClock.elapsedRealtime()+60000;
             while(!stopping){
@@ -840,7 +846,7 @@ public final class NativeAppRoutingService extends VpnService {
             }
             stage="establish";
             if(persistentSession&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
-            if(!captured){tun=establishCapture(home,homeCidr,apps);captured=true;}
+            if(!captured){tun=establishCapture(home,homeCidr,apps);captured=true;qualificationEvent("TUN_ESTABLISHED_MANUAL");}
             stage="vpn-visible";
             long visibleUntil=SystemClock.elapsedRealtime()+8000;
             while(!stopping&&!ownNetwork()){if(SystemClock.elapsedRealtime()>visibleUntil)throw new IllegalStateException();Thread.sleep(50);}
@@ -864,7 +870,7 @@ public final class NativeAppRoutingService extends VpnService {
             }
             lastVerifiedUnderlay=physicalLabel(underlay);lastAndroidValidated=usable(underlay);
             validationProbePending=guardedSession()&&!lastAndroidValidated;
-            stage="forwarding";report("ACTIVE — "+(homeUnavailable()?2:count)+" verified peers; "+(allApps?"all-app preview":apps.length+" selected apps")+"; configured "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel()+"; hosts="+blocklist.size()+"; IPv6 blocked");
+            stage="forwarding";qualificationEvent("FORWARDING_BEGIN");report("ACTIVE — "+(homeUnavailable()?2:count)+" verified peers; "+(allApps?"all-app preview":apps.length+" selected apps")+"; configured "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel()+"; hosts="+blocklist.size()+"; IPv6 blocked");
             long nextReport=0,nextHealth=0,guardWaitStarted=-1,lastPacketWork=SystemClock.elapsedRealtime();
             while(!stopping){
                 long now=SystemClock.elapsedRealtime();
@@ -926,10 +932,10 @@ public final class NativeAppRoutingService extends VpnService {
                     recoveryRequested=stage.equals("preferred-network-migration")?requestedMigration:recoveryFrom;
                     migration.reset();
                     if(validationBridge!=null)validationBridge.setRelay(null);
-                    report(stats("RECOVERING — "+stage+"; stopping forwarding"));
+                    qualificationEvent("RECOVERY_HOLD_BEGIN");report(stats("RECOVERING — "+stage+"; stopping forwarding"));
                     retireDns();if(!closePeers())cleanupFailed=true;ledger.entries.clear();
                     if(!recover())throw new IllegalStateException("recovery unavailable");
-                    stage="forwarding";nextHealth=0;nextReport=0;continue;
+                    stage="forwarding";qualificationEvent("RECOVERY_FORWARDING_RESUMED");nextHealth=0;nextReport=0;continue;
                 }
                 int roleRequest=roleRecoveryRequest.getAndSet(-1);
                 if(autoRecovery&&roleRequest>=0&&roleRequest<count){
@@ -969,6 +975,7 @@ public final class NativeAppRoutingService extends VpnService {
             if(!stopping){
                 String why=failure instanceof NativePeerProfiles.Rejected?((NativePeerProfiles.Rejected)failure).code:failure.getClass().getSimpleName();
                 if(captured){
+                    qualificationEvent("FAILURE_HOLD_REQUESTED");
                     final String blockedReason="BLOCKED — "+stage+"/"+why+"; captured apps held in TUN until Stop";
                     retireDns();
                     if(!closePeers())cleanupFailed=true;
@@ -1024,7 +1031,7 @@ public final class NativeAppRoutingService extends VpnService {
                 }else{egressGuard.retain();ok=false;}
             }
             if(validationBridge!=null)validationBridge.close();
-            if(tun!=null){try{tun.close();}catch(Exception e){ok=false;}tun=null;}
+            if(tun!=null){qualificationEvent("TUN_RELEASE_BEGIN");try{tun.close();qualificationEvent("TUN_RELEASE_RETURNED");}catch(Exception e){ok=false;qualificationEvent("TUN_RELEASE_ERROR");}tun=null;}
             Log.i(TAG,"STOP CLEANUP — TUN descriptor released; cleanup="+ok);
             if(stopping||captured){
                 String end=revoked?"CAPTURE LOST — Android revoked VPN; protection unconfirmed":
