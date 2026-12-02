@@ -17,7 +17,7 @@ final class NativeEndpointBootstrap {
     private static final byte[][] IPS={{1,1,1,1},{9,9,9,9},{94,(byte)140,14,14}};
     private final String tlsHost;
     private final byte[] resolverIp;
-    private final int port;
+    private final int port,option;
     static boolean validOption(int n){return n>=0&&n<OPTIONS.length;}
     private final Map<String,Cache> cache=new HashMap<>();
     private final String[] status={"numeric/override","numeric/override","numeric/override"};
@@ -48,7 +48,7 @@ final class NativeEndpointBootstrap {
         Cache(String ip,long expiry){this.ip=ip;this.expiry=expiry;}
     }
     NativeEndpointBootstrap(VpnService service,Network network){this(service,network,0);}
-    NativeEndpointBootstrap(VpnService service,Network network,int option){if(!validOption(option))throw new IllegalArgumentException();this.service=service;this.network=network;tlsHost=HOSTS[option/2];resolverIp=IPS[option/2].clone();port=option%2==0?443:853;}
+    NativeEndpointBootstrap(VpnService service,Network network,int option){if(!validOption(option))throw new IllegalArgumentException();this.service=service;this.network=network;this.option=option;tlsHost=HOSTS[option/2];resolverIp=IPS[option/2].clone();port=option%2==0?443:853;}
     private int timeout()throws IOException{
         long left=deadline-SystemClock.elapsedRealtime();if(left<=0)throw new IOException();
         return (int)Math.min(NativeRoutingSafety.BOOTSTRAP_IO_MS,left);
@@ -66,23 +66,30 @@ final class NativeEndpointBootstrap {
         catch(IOException invalid){throw new Failure("HOST_SYNTAX");}
         Cache hit=cache.get(host);long now=SystemClock.elapsedRealtime();
         if(hit!=null&&hit.expiry>now){status[slot]="secure-cache";return hit.ip;}
-        NativeEndpointDnsMessage.Answer a=query(host,1);
-        if(a==null)a=query(host,28);
+        NativeEndpointDnsMessage.Answer a=query(host,1,slot);
+        if(a==null)a=query(host,28,slot);
         if(a==null)throw new Failure("NO_USABLE_ANSWER");
         if(a.ttl>0)cache.put(host,new Cache(a.ip,SystemClock.elapsedRealtime()+a.ttl*1000L));
         status[slot]=port==443?"authenticated-DoH":"authenticated-DoT";
         return a.ip;
     }
     String resolveTransferTarget()throws Exception{
-        NativeEndpointDnsMessage.Answer answer=query("speed.cloudflare.com",1);
+        NativeEndpointDnsMessage.Answer answer=query("speed.cloudflare.com",1,3);
         if(answer==null)throw new Failure("TRANSFER_IPV4_MISSING");
         return answer.ip;
     }
     private synchronized boolean stopped(){return closed;}
-    private NativeEndpointDnsMessage.Answer query(String host,int type)throws Exception{
+    // Fixed purpose codes: 0/1/2=peer endpoint, 3=explicit transfer target.
+    // Never include hostnames, IPs, DNS payloads or profile details.
+    private void qualificationEvent(String event,int purpose,int type,int attempt){
+        android.util.Log.i("WonheeAppRouting","QUAL_BOOTSTRAP event="+event+" option="+option+" purpose="+purpose+" qtype="+type+" attempt="+attempt+" elapsed_ns="+SystemClock.elapsedRealtimeNanos()+" pid="+android.os.Process.myPid());
+    }
+    private NativeEndpointDnsMessage.Answer query(String host,int type,int purpose)throws Exception{
         for(int attempt=0;;attempt++){
-            try{return queryOnce(host,type);}
+            qualificationEvent("ATTEMPT_BEGIN",purpose,type,attempt);
+            try{NativeEndpointDnsMessage.Answer answer=queryOnce(host,type);qualificationEvent(answer==null?"NO_ANSWER":"AUTHENTICATED_ANSWER",purpose,type,attempt);return answer;}
             catch(Failure failure){
+                qualificationEvent("ATTEMPT_FAILED",purpose,type,attempt);
                 if(!NativeRoutingSafety.retryBootstrap(failure.code,attempt,deadline-SystemClock.elapsedRealtime(),stopped()||Thread.currentThread().isInterrupted()))throw failure;
                 retries++;
                 android.util.Log.i("WonheeAppRouting","BOOTSTRAP RETRY — same authenticated resolver; "+failure.code);
