@@ -191,3 +191,28 @@ func TestLanPacketBatchBounds(t *testing.T){
  if n:=f.DrainPackets(out);n!=2*(1280+2){t.Fatal("tail batch",n)}
  if f.DrainPackets(out)!=0{t.Fatal("nonempty batch")}
 }
+
+ // Exercise real TCP sockets instead of net.Pipe: EOF in one direction must
+ // leave the reverse direction open until the peer has sent its response.
+ func TestLanPhysicalHalfClosePreservesReverseDirection(t *testing.T){
+  pair:=func()(*net.TCPConn,*net.TCPConn){
+   l,e:=net.ListenTCP("tcp4",&net.TCPAddr{IP:net.IPv4(127,0,0,1)});if e!=nil{t.Fatal(e)};defer l.Close()
+   a,e:=net.DialTCP("tcp4",nil,l.Addr().(*net.TCPAddr));if e!=nil{t.Fatal(e)}
+   b,e:=l.AcceptTCP();if e!=nil{a.Close();t.Fatal(e)}
+   t.Cleanup(func(){a.Close();b.Close()})
+   return a,b
+  }
+  client,virtual:=pair();physical,server:=pair()
+  f:=&LanFlow{conn:physical,done:make(chan struct{}),created:time.Now()}
+  ended:=make(chan struct{});go func(){defer close(ended);f.serveTCPConn(virtual)}()
+  defer func(){client.Close();server.Close();physical.Close();virtual.Close();<-ended}()
+  for _,c:=range []*net.TCPConn{client,server}{if e:=c.SetDeadline(time.Now().Add(3*time.Second));e!=nil{t.Fatal(e)}}
+  if _,e:=client.Write([]byte("request"));e!=nil{t.Fatal(e)}
+  if e:=client.CloseWrite();e!=nil{t.Fatal(e)}
+  request,e:=io.ReadAll(server);if e!=nil||string(request)!="request"{t.Fatalf("upstream EOF: %q %v",request,e)}
+  if _,e:=server.Write([]byte("response after FIN"));e!=nil{t.Fatal(e)}
+  if e:=server.CloseWrite();e!=nil{t.Fatal(e)}
+  response,e:=io.ReadAll(client);if e!=nil||string(response)!="response after FIN"{t.Fatalf("reverse EOF: %q %v",response,e)}
+  select{case <-ended:case <-time.After(3*time.Second):t.Fatal("relay not finished")}
+  if f.streamError.Load()||f.finishedAt.Load()==0{t.Fatal("graceful half-close misclassified")}
+ }

@@ -103,7 +103,10 @@ final class NativeLocalLanRelay implements AutoCloseable {
         if(f!=null){
             if(f.uid!=uid||f.retired){denied++;return false;}
             f.at=now;f.nextPoll=0;f.emptyPollDelay=0;
-            if(f.handle<=0)return true; // pending or terminal connect failure; pump owns response
+            if(f.handle<=0){
+                if(key.proto==6&&(packet[33]&4)!=0){flows.remove(key);retire(f);completed++;resetReclaimed++;}
+                return true; // pending or terminal connect failure; pump owns response
+            }
             if(NativeLocalLanBridge.feed(f.handle,packet)==1){
                 sent++;
                 if(key.proto==6&&(packet[33]&4)!=0){flows.remove(key);retire(f);completed++;resetReclaimed++;}
