@@ -1449,11 +1449,12 @@ public final class NativeAppRoutingActivity extends Activity {
         EditText ranges=new EditText(this);ranges.setSingleLine(false);ranges.setSaveEnabled(false);
         ranges.setText(initial);
         ranges.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(128)});
-        CheckBox remember=new CheckBox(this);remember.setText("Save range and reuse approval on this Wi-Fi");remember.setChecked(savedPreset);
-        CheckBox trust=new CheckBox(this);trust.setText("Remember this secured Wi-Fi for future manual connects");trust.setChecked(false);trust.setEnabled(android.os.Build.VERSION.SDK_INT>=31);
+        CheckBox remember=new CheckBox(this);remember.setText("Save range");remember.setChecked(savedPreset);
+        CheckBox trust=new CheckBox(this);trust.setText("Remember this Wi-Fi");trust.setChecked(false);trust.setEnabled(android.os.Build.VERSION.SDK_INT>=31);
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(16),0,dp(16),0);content.addView(ranges);content.addView(remember);content.addView(trust);
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Approve local devices?")
-            .setMessage("Current Wi-Fi connected network: "+link.ranges+"\nLocal traffic is direct, not encrypted by Wonhee. Approve only trusted devices. Home routes must not overlap. DNS, discovery and IPv6 remain blocked. Saved ranges alone never authorize access. Optional remembered Wi-Fi recognition needs precise location permission; no location tracking or background location permission. Remembered approval replaces the previous remembered Wi-Fi.")
+        TextView identityStatus=new TextView(this);identityStatus.setTextColor(INK);identityStatus.setTextSize(14);content.addView(identityStatus);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Allow local devices?")
+            .setMessage("Wi-Fi: "+link.ranges+"\nLAN traffic is direct, not encrypted. Remembering Wi-Fi requires optional precise location permission and replaces the previous remembered network. No tracking.")
             .setView(content).setPositiveButton("Approve",null).setNegativeButton("Cancel",null).create();
         dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             try{
@@ -1462,15 +1463,16 @@ public final class NativeAppRoutingActivity extends Activity {
                 new NativeLocalLanPolicy.Scope(link.network.getNetworkHandle(),1,value,link.ranges,home.isChecked()?homeCidr.getText().toString().trim():"");
                 if(trust.isChecked()&&!NativeTrustedLan.permission(this)){
                     if(android.os.Build.VERSION.SDK_INT>=31)requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION},8350);
-                    ranges.setError("Grant optional precise location permission, then tap Approve again; or uncheck remembered Wi-Fi.");return;
+                    identityStatus.setText("Grant precise location, then tap Approve again; or uncheck Remember this Wi-Fi.");return;
                 }
                 if(remember.isChecked()||trust.isChecked()){
                     SortedSet<String> saved=savedLanRanges();saved.add(value);
                     if(saved.size()>12||!draft.edit().putStringSet(SAVED_LAN_RANGES,saved).commit())throw new IllegalArgumentException();
                 }
                 if(!observeLan(link,cm))throw new IllegalArgumentException();
-                if(trust.isChecked()&&!NativeTrustedLan.enroll(this,link,value)){
-                    clearLanApproval();ranges.setError("Secured Wi-Fi identity unavailable. Check precise location and system location, or approve for this connection only.");return;
+                if(trust.isChecked()){
+                    String reason=NativeTrustedLan.enroll(this,link,value);
+                    if(reason!=null){clearLanApproval();identityStatus.setText(reason+". Uncheck Remember this Wi-Fi to approve once.");return;}
                 }
                 approvedLan=link;approvedLanRanges=value;rememberLan=remember.isChecked()||trust.isChecked();trustedLan=trust.isChecked();updateLive();dialog.dismiss();
             }catch(IllegalArgumentException e){ranges.setError("Use connected private IPv4 ranges with no Home overlap. Check Wi-Fi and mode; at most 12 saved ranges.");}

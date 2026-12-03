@@ -655,6 +655,11 @@ assert 'saved_lan_ranges_v1' in ui_activity and 'putStringSet(SAVED_LAN_RANGES,s
 trusted_lan=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeTrustedLan.java").read_text()
 assert 'WifiInfo.SECURITY_TYPE_PSK' in trusted_lan and 'WifiInfo.SECURITY_TYPE_SAE' in trusted_lan
 assert 'getNetworkId()<0' in trusted_lan and '02:00:00:00:00:00' in trusted_lan
+assert 'FLAG_INCLUDE_LOCATION_INFO' in trusted_lan and 'link.network.equals(n)' in trusted_lan
+assert 'ready.await(750,TimeUnit.MILLISECONDS)' in trusted_lan and 'unregisterNetworkCallback(callback)' in trusted_lan
+assert 'getConnectionInfo(' not in trusted_lan and 'getIpAddress(' not in trusted_lan
+assert 'if(lm==null||!lm.isLocationEnabled())' in trusted_lan
+assert 'identityStatus.setText(reason+' in ui_activity
 assert 'link.same(NativeLocalLanLink.unique(cm))' in trusted_lan
 assert 'putString(SALT,salt).putString(ID,id).putString(RANGE,range)' in trusted_lan
 assert ui_activity.count('restoreTrustedLanForManualConnect();')==1

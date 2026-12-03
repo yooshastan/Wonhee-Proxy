@@ -5,6 +5,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.location.LocationManager;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -13,6 +17,9 @@ import java.io.DataOutputStream;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Optional, private, device-local remembered manual-Connect authorization.
  * A saved subnet alone never authorizes access. Android's secured Wi-Fi
@@ -31,49 +38,87 @@ final class NativeTrustedLan {
         for(byte x:b){int n=x&255;result.append(Character.forDigit(n>>>4,16)).append(Character.forDigit(n&15,16));}
         return result.toString();
     }
-    @SuppressWarnings("deprecation")
-    private static String fingerprint(Context c,NativeLocalLanLink link,String salt){
-        if(link==null||!permission(c)||salt==null||!salt.matches("[0-9a-f]{64}"))return null;
-        try{
-            ConnectivityManager cm=c.getSystemService(ConnectivityManager.class);
-            // getConnectionInfo exposes the primary associated Wi-Fi only.
-            // Refuse multiple eligible links and prove its address corresponds
-            // to the very same unique live Android Network before and after.
-            if(!link.same(NativeLocalLanLink.unique(cm)))return null;
-            WifiManager wm=c.getApplicationContext().getSystemService(WifiManager.class);
-            WifiInfo info=wm==null?null:wm.getConnectionInfo();
-            if(info==null||info.getNetworkId()<0)return null;
-            String ssid=info.getSSID(),bssid=info.getBSSID();
-            if(ssid==null||ssid.isEmpty()||WifiManager.UNKNOWN_SSID.equals(ssid)||bssid==null)return null;
-            bssid=bssid.toLowerCase(Locale.ROOT);
-            if(!bssid.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}")||"02:00:00:00:00:00".equals(bssid)
-                ||"00:00:00:00:00:00".equals(bssid)||(Integer.parseInt(bssid.substring(0,2),16)&1)!=0)return null;
-            int security=info.getCurrentSecurityType();
-            // Explicitly allow personal secured networks only. Open, WEP,
-            // unknown or redacted types never qualify for persistent trust.
-            if(security!=WifiInfo.SECURITY_TYPE_PSK&&security!=WifiInfo.SECURITY_TYPE_SAE)return null;
-            int ip=info.getIpAddress();
-            if(!link.local.equals(NativeLocalLanLink.addr(Integer.reverseBytes(ip)).getHostAddress()))return null;
-            if(!link.same(NativeLocalLanLink.unique(cm)))return null;
-            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-            try(DataOutputStream out=new DataOutputStream(bytes)){
-                out.writeUTF(salt);out.writeUTF(ssid);out.writeUTF(bssid);out.writeInt(info.getNetworkId());
-                out.writeInt(security);out.writeUTF(link.ranges);
-            }
-            return hex(MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()));
-        }catch(Exception|LinkageError e){return null;}
+    private static final class IdentityFailure extends Exception {
+        IdentityFailure(String reason){super(reason);}
     }
-    static boolean enroll(Context c,NativeLocalLanLink link,String range){
+    // One bounded, network-specific observation. Default callback dispatch is
+    // on Android's connectivity thread, not the calling Activity's main thread.
+    // Never scan, persist WifiInfo, or request another physical network.
+    private static WifiInfo observe(ConnectivityManager cm,NativeLocalLanLink link)throws Exception{
+        CountDownLatch ready=new CountDownLatch(1);
+        AtomicReference<WifiInfo> observed=new AtomicReference<>();
+        ConnectivityManager.NetworkCallback callback=new ConnectivityManager.NetworkCallback(
+            ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO){
+            @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities caps){
+                if(!link.network.equals(n))return;
+                observed.set(NativeLocalLanLink.validCapabilities(caps)&&caps.getTransportInfo() instanceof WifiInfo
+                    ?(WifiInfo)caps.getTransportInfo():null);
+                ready.countDown();
+            }
+            @Override public void onLost(Network n){
+                if(link.network.equals(n)){observed.set(null);ready.countDown();}
+            }
+        };
+        boolean registered=false;
+        try{
+            cm.registerNetworkCallback(new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),callback);
+            registered=true;
+            if(!ready.await(750,TimeUnit.MILLISECONDS))throw new IdentityFailure("Wi-Fi identity response timed out");
+            WifiInfo info=observed.get();
+            if(info==null)throw new IdentityFailure("Android did not expose the selected Wi-Fi");
+            return info;
+        }finally{
+            if(registered)try{cm.unregisterNetworkCallback(callback);}catch(RuntimeException ignored){}
+        }
+    }
+    private static String fingerprint(Context c,NativeLocalLanLink link,String salt)throws Exception{
+        if(!permission(c))throw new IdentityFailure("Precise location permission unavailable");
+        LocationManager lm=c.getSystemService(LocationManager.class);
+        if(lm==null||!lm.isLocationEnabled())throw new IdentityFailure("Android Location is off");
+        if(link==null||salt==null||!salt.matches("[0-9a-f]{64}"))throw new IdentityFailure("Wi-Fi link unavailable");
+        ConnectivityManager cm=c.getSystemService(ConnectivityManager.class);
+        if(!link.same(NativeLocalLanLink.unique(cm)))throw new IdentityFailure("Wi-Fi link changed");
+        WifiInfo info=observe(cm,link);
+        if(info.getNetworkId()<0)throw new IdentityFailure("Android hid the Wi-Fi configuration ID");
+        String ssid=info.getSSID(),bssid=info.getBSSID();
+        if(ssid==null||ssid.isEmpty()||WifiManager.UNKNOWN_SSID.equals(ssid)||bssid==null)
+            throw new IdentityFailure("Android hid the Wi-Fi name or access point");
+        bssid=bssid.toLowerCase(Locale.ROOT);
+        if(!bssid.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}")||"02:00:00:00:00:00".equals(bssid)
+            ||"00:00:00:00:00:00".equals(bssid)||(Integer.parseInt(bssid.substring(0,2),16)&1)!=0)
+            throw new IdentityFailure("Android hid the Wi-Fi access point");
+        int security=info.getCurrentSecurityType();
+        if(security!=WifiInfo.SECURITY_TYPE_PSK&&security!=WifiInfo.SECURITY_TYPE_SAE)
+            throw new IdentityFailure("Remembered access requires WPA2/WPA3 personal Wi-Fi");
+        // Network-specific callback already identifies the exact Network.
+        // LinkProperties supplies the live IPv4 evidence, not deprecated WifiInfo IP.
+        if(!link.same(NativeLocalLanLink.unique(cm)))throw new IdentityFailure("Wi-Fi link changed");
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try(DataOutputStream out=new DataOutputStream(bytes)){
+            out.writeUTF(salt);out.writeUTF(ssid);out.writeUTF(bssid);out.writeInt(info.getNetworkId());
+            out.writeInt(security);out.writeUTF(link.ranges);
+        }
+        return hex(MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()));
+    }
+    // Return a redacted reason on failure. No raw identifiers in UI or logs.
+    static String enroll(Context c,NativeLocalLanLink link,String range){
         byte[] saltBytes=new byte[32];new SecureRandom().nextBytes(saltBytes);String salt=hex(saltBytes);
-        String id=fingerprint(c,link,salt);
-        return id!=null&&prefs(c).edit().putString(SALT,salt).putString(ID,id).putString(RANGE,range).commit();
+        try{
+            String id=fingerprint(c,link,salt);
+            return prefs(c).edit().putString(SALT,salt).putString(ID,id).putString(RANGE,range).commit()?null:"Could not save authorization";
+        }catch(IdentityFailure e){return e.getMessage();}
+        catch(InterruptedException e){Thread.currentThread().interrupt();return "Wi-Fi check interrupted";}
+        catch(Exception|LinkageError e){return "Android Wi-Fi identity unavailable";}
     }
     static String match(Context c,NativeLocalLanLink link){
         SharedPreferences p=prefs(c);
         String range=p.getString(RANGE,""),expected=p.getString(ID,"");
         if(range.isEmpty()||expected.isEmpty())return null;
-        String current=fingerprint(c,link,p.getString(SALT,null));
-        return expected.equals(current)?range:null;
+        try{return expected.equals(fingerprint(c,link,p.getString(SALT,null)))?range:null;}
+        catch(InterruptedException e){Thread.currentThread().interrupt();return null;}
+        catch(Exception|LinkageError e){return null;}
     }
     static boolean matches(Context c,NativeLocalLanLink link,String range){return range!=null&&range.equals(match(c,link));}
 }
