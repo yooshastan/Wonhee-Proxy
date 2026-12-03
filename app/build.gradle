@@ -46,6 +46,12 @@ android {
         // This is a packaging experiment; review lab entry points before promotion.
         releaseCandidate {
             java.srcDir "src/debug/java"
+            // The shared native bridge is active production code; only the retired
+            // standalone lab activities, services and pilot implementations are excluded.
+            java.exclude '**/Rootlab*.java', '**/RootlessNativePeer*.java',
+                '**/RootlessNativeTransport*.java', '**/RootlessNativeTunPump*.java',
+                '**/RootlessTunTestPacketRouter.java'
+
             res.srcDir "src/debug/res"
             assets.srcDir "src/debug/assets"
             resources.srcDir "src/debug/resources"
