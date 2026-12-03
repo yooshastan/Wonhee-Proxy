@@ -68,6 +68,11 @@ jobs:
             echo "Retired standalone lab class still defined in production DEX" >&2
             exit 1
           fi
+          python3 scripts/test-wonhee-production-boundary.py /tmp/wonhee-candidate-dex.txt
+          if unzip -Z1 "$apk" | grep -Fx 'assets/wonhee-doh-arm64'; then
+            echo "Legacy root-only DNS helper packaged in production" >&2
+            exit 1
+          fi
           "$tools/zipalign" -c -P 16 4 "$apk"
           unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libwonhee_native.so'
           if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
