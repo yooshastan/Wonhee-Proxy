@@ -76,7 +76,7 @@ def main():
         excluded_names = {Path(p).stem for p in excluded}
         assert excluded_names <= files.keys()
         assert not excluded_names & reachable, sorted(excluded_names & reachable)
-        assert 'assets.exclude "wonhee-doh-arm64"' in gradle
+        assert 'assets.setSrcDirs([])' in gradle
         print("Explicit common-source production exclusions:", len(excluded))
         if len(__import__("sys").argv) == 2:
             dex = Path(__import__("sys").argv[1]).read_text()
