@@ -1,0 +1,69 @@
+name: Modern production native dependency qualification
+on:
+  push:
+    branches: [feature/modern-production-baseline]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upgrade-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Inventory and scan existing dependencies under modern compiler
+        working-directory: native
+        run: |
+          mkdir -p ../modernization-evidence
+          go version | tee ../modernization-evidence/go-version.txt
+          go list -m all | tee ../modernization-evidence/baseline-modules.txt
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          set +e
+          "$(go env GOPATH)/bin/govulncheck" ./... > ../modernization-evidence/baseline-scan.txt 2>&1
+          rc=$?
+          set -e
+          echo "$rc" > ../modernization-evidence/baseline-scan-exit.txt
+          cat ../modernization-evidence/baseline-scan.txt
+      - name: Resolve pinned modern QUIC dependency
+        working-directory: native
+        run: |
+          go get github.com/quic-go/quic-go@v0.66.0
+          go mod tidy
+          go mod verify
+          test "$(go list -m -f '{{.Version}}' github.com/quic-go/quic-go)" = v0.66.0
+          test "$(go list -m -f '{{.Version}}' golang.zx2c4.com/wireguard)" = v0.0.0-20261024220952-b3bc704ef0ee
+          go list -m all > ../modernization-evidence/modern-modules.txt
+          git diff -- go.mod go.sum > ../modernization-evidence/module-upgrade.patch
+          cp go.mod go.sum ../modernization-evidence/
+      - name: Native race and protocol regression
+        working-directory: native
+        run: |
+          set -o pipefail
+          go test -race -count=1 ./... 2>&1 | tee ../modernization-evidence/race-tests.txt
+      - name: Android ARM64 cross compile
+        working-directory: native
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: '0'
+        run: go build -mod=readonly ./...
+      - name: Scan upgraded dependencies (must pass)
+        if: always()
+        working-directory: native
+        run: |
+          set -o pipefail
+          test "$(go list -m -f '{{.Version}}' github.com/quic-go/quic-go)" = v0.66.0
+          "$(go env GOPATH)/bin/govulncheck" ./... 2>&1 | tee ../modernization-evidence/modern-scan.txt
+      - name: Preserve review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: modern-native-review
+          path: modernization-evidence/
+          if-no-files-found: error
