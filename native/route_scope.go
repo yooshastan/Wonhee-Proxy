@@ -122,8 +122,21 @@ func (s *RouteScope) outgoing(p []byte,now time.Time)bool{
  ttl:=60*time.Second;if key.Protocol==6{ttl=5*time.Minute}
  s.flows[key]=now.Add(ttl);return true
 }
-func (s *RouteScope) Incoming(p []byte)bool{return s.incoming(p,time.Now())}
-func (s *RouteScope) incoming(p []byte,now time.Time)bool{
- key,_,ok:=s.tuple(p,true);if !ok{return false}
- expiry,ok:=s.flows[key];return ok&&now.Before(expiry)
+// Stable reply classification for local aggregate diagnostics only.
+// No packet content or tuple is exported; every nonzero result remains denied.
+type RouteReplyRejection int
+const (
+ RouteReplyAccepted RouteReplyRejection = iota
+ RouteReplyInvalidOrOutOfScope
+ RouteReplyUnowned
+ RouteReplyExpired
+)
+func (s *RouteScope) Incoming(p []byte)bool{return s.IncomingRejection(p)==RouteReplyAccepted}
+func (s *RouteScope) incoming(p []byte,now time.Time)bool{return s.incomingRejection(p,now)==RouteReplyAccepted}
+func (s *RouteScope) IncomingRejection(p []byte)RouteReplyRejection{return s.incomingRejection(p,time.Now())}
+func (s *RouteScope) incomingRejection(p []byte,now time.Time)RouteReplyRejection{
+ key,_,ok:=s.tuple(p,true);if !ok{return RouteReplyInvalidOrOutOfScope}
+ expiry,ok:=s.flows[key];if !ok{return RouteReplyUnowned}
+ if !now.Before(expiry){return RouteReplyExpired}
+ return RouteReplyAccepted
 }

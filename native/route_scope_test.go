@@ -40,3 +40,21 @@ func TestRouteScopeAllowedIPs(t *testing.T){
  if _,_,e:=NewRouteScope("home",limited,"10.1.2.3","10.0.0.0/16");e==nil{t.Fatal("expanded home permission")}
  if _,_,e:=NewRouteScope("home",limited,"10.1.2.3","10.0.0.0/24,10.6.0.0/24");e==nil{t.Fatal("partially unauthorized Home scope")}
 }
+
+func TestReplyRejectionClassification(t *testing.T){
+ now:=time.Now()
+ remote:=[4]byte{1,1,1,1}
+ a:=&RouteScope{local:netip.MustParseAddr("10.1.2.3"),flows:make(map[RouteTuple]time.Time)}
+ b:=&RouteScope{local:a.local,flows:make(map[RouteTuple]time.Time)}
+ reply:=routePacket(remote,6,true,false)
+ if !a.outgoing(routePacket(remote,6,false,true),now){t.Fatal("fixture")}
+ if a.incomingRejection(reply,now)!=RouteReplyAccepted{t.Fatal("owned reply")}
+ if b.incomingRejection(reply,now)!=RouteReplyUnowned||b.incoming(reply,now){t.Fatal("cross-role reply")}
+ if a.incomingRejection(reply,now.Add(5*time.Minute))!=RouteReplyExpired||a.incoming(reply,now.Add(5*time.Minute)){t.Fatal("expired reply")}
+ malformed:=append([]byte(nil),reply...);malformed[0]=0x60
+ if a.incomingRejection(malformed,now)!=RouteReplyInvalidOrOutOfScope||a.incoming(malformed,now){t.Fatal("invalid reply")}
+ privateReply:=routePacket([4]byte{10,0,0,1},6,true,false)
+ if a.incomingRejection(privateReply,now)!=RouteReplyInvalidOrOutOfScope||a.incoming(privateReply,now){t.Fatal("out-of-scope reply")}
+ fresh:=&RouteScope{local:a.local,flows:make(map[RouteTuple]time.Time)}
+ if fresh.incomingRejection(reply,now)!=RouteReplyUnowned||fresh.incoming(reply,now){t.Fatal("new generation accepted old tuple")}
+}
