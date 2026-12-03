@@ -289,7 +289,8 @@ egress = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuar
 egress_plan = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardPlan.java").read_text()
 egress_runtime = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardRuntime.java").read_text()
 assert 'getBooleanExtra("rootEgressGuard",false)' in app_routing
-assert app_routing.index('if(!captured){tun=establishCapture(') < app_routing.index('egressGuard.install(') < app_routing.index('stage="dns-relay";')
+assert app_routing.index('if(!captured){tun=establishCapture(') < app_routing.index('stage="dns-relay";')
+assert 'egressGuard.install(' not in app_routing and 'new NativeEgressGuard(' not in app_routing
 assert 'egressGuard.failed()' in app_routing and 'egressGuard.retain()' in app_routing and 'egressGuard.remove(()->NativeGuardLifecycle.intentionalRelease' in app_routing
 assert 'EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE' in app_routing
 assert 'rootEgressGuard' in ui_activity and 'Recover owned root guard (offline)' in ui_activity
@@ -373,8 +374,8 @@ assert 'udpWorker6,tcpWorker6' in validation_bridge
 # 0.26.6: missing IPv6 NAT is not fatal to the base VPN.
 assert 'validationRoot=1' in egress_plan and 'rootOnly||dual' in egress_plan
 assert 'static boolean validationDualAvailable' in egress and 'VALIDATION_IPV4_NAT_UNAVAILABLE' in egress
-assert 'validationDual=NativeEgressGuard.validationDualAvailable(this)' in app_routing
-assert app_routing.index('validationBridge=new NativeValidationDnsBridge(validationDual)') < app_routing.index('if(!captured){tun=establishCapture(')
+assert 'NativeEgressGuard.validationDualAvailable(this)' not in app_routing
+assert 'new NativeValidationDnsBridge(' not in app_routing
 assert 'report(stats(blockedReason))' in app_routing
 assert 'if(udp6!=null)udp6.close()' in validation_bridge
 
@@ -490,11 +491,12 @@ lockdown = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLockdown
 assert "isAlwaysOn()&&isLockdownEnabled()" in app_routing
 assert "NativeLockdownSnapshot.restore(this)" in app_routing
 assert "NativeGuardLifecycle.keepSticky(started.get(),persistentSession,stopping,explicitStop,revoked)?START_STICKY:START_NOT_STICKY" in app_routing
-assert "NativeEgressGuard.reconcileUnderLockdown(this)" in app_routing
+assert "NativeEgressGuard.reconcileUnderLockdown(this)" not in app_routing
 assert "if(persistentSession&&!lockdownActive())return false;" in app_routing
 assert "NativeLockdownSnapshot.save(this,config)" in ui_activity
 assert "profileFingerprint" in lockdown and "MessageDigest.isEqual" in lockdown
-assert "strict(intent)" in lockdown and "getSharedPreferences" in lockdown
+assert '&&standard(intent);' in lockdown and "getSharedPreferences" in lockdown
+assert 'if(!eligible(intent))throw new NativePeerProfiles.Rejected("EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD")' in lockdown
 assert "p.mode!=NativeEgressGuardPlan.STRICT_IP" in egress and "runtime.remove(p)" in egress
 
 # F5 fallback: boot request is not permission to connect. Actual lockdown
@@ -509,7 +511,7 @@ assert 'NativeBootAudit.record(this,manualRetry?"manualOutcome":"outcome"' in ap
 # Android 16's VPN owner query requires a running interface. Persistent startup
 # holds full capture first, then validates both flags before bootstrap or cleanup.
 assert 'persistentSession=systemStart||userRetry||lockdownActive()' in app_routing
-assert app_routing.index('stage="lockdown-held-capture"') < app_routing.index('if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE")') < app_routing.index('NativeEgressGuard.reconcileUnderLockdown(this)') < app_routing.index('stage="bootstrap";')
+assert app_routing.index('stage="lockdown-held-capture"') < app_routing.index('if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE")') < app_routing.index('stage="bootstrap";')
 assert 'return persistentSession?captureIntact()&&lockdownActive():noVpn();' in app_routing
 assert 'if(captured)discardCaptured();' in app_routing
 assert 'persistentSession&&!startupCaptureIntact()' in app_routing
@@ -527,7 +529,8 @@ assert 'if(key.equals("manual"))edit.remove("manualOutcome")' in audit
 assert 'if(key.equals("automatic"))edit.remove("outcome")' in audit
 
 # Unjournaled filter remnants must not be hidden by a fresh random token.
-assert app_routing.index('NativeEgressGuard.reconcileUnderLockdown(this)') < app_routing.index('NativeEgressGuard.requireCleanFilterBeforeBootstrap(this)') < app_routing.index('stage="bootstrap";')
+assert 'NativeEgressGuard.requireCleanFilterBeforeBootstrap(this)' not in app_routing
+assert app_routing.index('if(NativeEgressGuard.pending(this))throw') < app_routing.index('stage="bootstrap";')
 assert 'runtime.requireNoRetainedFilterObjects();' in egress
 assert 'rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy)' in ui_activity
 
@@ -545,7 +548,7 @@ assert 'attempts+1' in monitor and 'VpnService.prepare(context)' in monitor
 
 # Guided persistent protection reuses the validated strict snapshot and read-only preflight.
 assert 'this::guidePersistentProtection' in ui_activity and 'this::retryPersistentConnection' in ui_activity
-assert 'NativeEgressGuard.requireCleanFilterBeforeBootstrap(this)' in ui_activity
+assert 'NativeEgressGuard.requireCleanFilterBeforeBootstrap(this)' not in ui_activity
 assert 'guidedSelection=true' in ui_activity and 'if(guidedSelection)return' in ui_activity
 assert 'allApps.setChecked(true)' in ui_activity and 'protectionMode.setSelection(PROTECT_STRICT)' in ui_activity
 assert 'NativeLockdownSnapshot.save(this,config)' in ui_activity and 'NativeRecoveryMonitor.enable(this)' in ui_activity
@@ -603,9 +606,9 @@ assert 'relay.invalidateWeb()' in app_routing and 'webEpoch==epoch' not in prote
 # Issue #101: separate Standard snapshot, no root journal reconciliation or privileged setup.
 assert 'schemaMatches(schema,mode(intent))' in lockdown
 assert 'if(standardPersistent&&NativeEgressGuard.pending(this))throw' in app_routing
-assert 'if(persistentSession&&!standardPersistent&&NativeEgressGuard.pending(this))' in app_routing
+assert 'if(persistentSession&&!standardPersistent&&NativeEgressGuard.pending(this))' not in app_routing
 assert 'if(standardPersistent&&!standardLockdownProof())return false;' in app_routing
-assert 'saveGuidedPersistentProtection(false);return;' in ui_activity
+assert 'saveGuidedPersistentProtection();' in ui_activity
 assert 'standardMonitorAllowed(' in app_routing
 
 # Explicit single-peer scope. Unavailable assigned exits cannot be silently remapped, including managed DNS.
@@ -672,12 +675,12 @@ standard_draft=ui_activity.split("private boolean canStageStandard(){",1)[1].spl
 assert '!NativeAppRoutingService.running()&&!rootRecoveryBusy&&!disconnectInProgress' in standard_draft
 assert '!archiveBusy&&!NativeEgressGuard.pending(this)' in standard_draft
 standard_only=standard_draft.split('private void chooseEverydayVpn(){',1)[1]
-enhanced_only=standard_draft.split('private void chooseEnhancedVpn(){',1)[1].split('private void chooseEverydayVpn(){',1)[0]
+assert 'private void chooseEnhancedVpn()' not in ui_activity
 assert standard_only.count('if(!canStageStandard())')==2
-assert 'if(!canStageStandard())' in enhanced_only
-assert 'if(!canStageStandard()||!NativeRecoveryMonitor.pauseForDisconnect(this))' in enhanced_only
-assert 'protectionMode.setSelection(index+PROTECT_DNS)' in enhanced_only
-assert enhanced_only.index('NativeRecoveryMonitor.pauseForDisconnect(this)') < enhanced_only.index('protectionMode.setSelection(index+PROTECT_DNS)')
+assert 'protectionMode.setSelection(index+PROTECT_DNS)' not in ui_activity
+assert 'private boolean rootExperiments(){return false;}' in ui_activity
+assert 'if(guard||strict||bridge||discovery)throw new NativePeerProfiles.Rejected("EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD")' in ui_activity
+assert 'saveGuidedPersistentProtection(boolean enhanced)' not in ui_activity
 assert 'NativeRecoveryMonitor.pauseForDisconnect(this)' in standard_draft
 assert 'protectionMode.setSelection(PROTECT_OFF)' in standard_draft
 assert 'updateSwitchesOff' not in standard_draft and 'Settings.Secure' not in standard_draft
@@ -710,7 +713,8 @@ assert 'NativeLocalLanLink.unique(cm)' in ui_activity and 'lanObserver==null' in
 assert 'onDestroy(){clearLanApproval();super.onDestroy();}' in ui_activity
 assert 'rootExperiments()?protectionMode.getSelectedItemPosition():PROTECT_OFF' in ui_activity
 assert 'EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD' in app_routing
-assert app_routing.index('EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD') < app_routing.index('NativeEgressGuard.reconcileUnderLockdown(this)')
+assert app_routing.index('EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD') < app_routing.index('stage="bootstrap";')
+assert 'ApplicationInfo.FLAG_DEBUGGABLE' not in app_routing
 
 # Shutdown must signal before heavy cleanup and not depend on capture visibility.
 disconnect=app_routing.split('static String disconnectState(){',1)[1].split('static boolean liveLockdownProof()',1)[0]
@@ -769,7 +773,7 @@ assert "RootlessNativeBridge.validateRouteScope(" in app_routing
 assert profiles.index('if(pair.equals(identity(other)))') < profiles.index('new SecureTunnelProfileStore(context).save(')
 assert 'DUPLICATE_SLOT_NAME' in profiles
 assert 'Verify saved profiles' in ui_activity and 'NativePeerProfiles.audit(this,' in ui_activity
-assert 'SETUP REFUSED' in ui_activity and 'Select Enhanced Mode' in ui_activity
+assert 'SETUP REFUSED' in ui_activity and 'Select Enhanced Mode' not in ui_activity
 
 # Shared offline validation must not silently replace the persistent snapshot.
 assert 'NativePeerProfiles.validateOffline(this,config)' in ui_activity
