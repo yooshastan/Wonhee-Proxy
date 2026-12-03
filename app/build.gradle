@@ -46,7 +46,7 @@ android {
         // candidate compiles only the reviewed subset of the common sources.
         main {
             java.setSrcDirs([])
-            assets.exclude "wonhee-doh-arm64"
+            assets.setSrcDirs([])
         }
         debug {
             java.srcDir "src/main/java"
