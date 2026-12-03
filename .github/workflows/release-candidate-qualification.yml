@@ -32,6 +32,8 @@ jobs:
         run: |
           bash -n scripts/wonhee-sign-rc3.1-local.sh
           python3 -m py_compile scripts/wonhee-device-acceptance.py
+      - name: Verify production source boundary and inventory dependencies
+        run: python3 scripts/test-wonhee-production-boundary.py
       - name: Compile unsigned production-identity candidate
         run: ./gradlew :app:assembleReleaseCandidate --no-daemon --console=plain
       - name: Verify APK identity, launcher, service, native payload and unsigned state
