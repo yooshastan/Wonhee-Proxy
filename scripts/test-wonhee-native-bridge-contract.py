@@ -717,7 +717,7 @@ assert 'MAX_EMPTY_POLL_DELAY_MS=32' in lan_relay
 assert 'PENDING_CONNECT_MS=6000' in lan_relay and 'new ArrayBlockingQueue<>(LIMIT-8)' in lan_relay
 assert 'NativeLocalLanTcpReset.forSyn(first,k)' in lan_relay
 assert 'if(f.connectFailure||now-f.created>=PENDING_CONNECT_MS)' in lan_relay
-assert 'if(f.connectReset!=null){replies.add(f.connectReset);connectResets++;}' in lan_relay
+assert 'if(f.connectReset!=null){if(replies==null)replies=new ArrayList<>();replies.add(f.connectReset);connectResets++;}' in lan_relay
 assert 'it.remove();retire(f);' in lan_relay
 assert 'now<f.nextPoll' in lan_relay and 'f.nextPoll=0;f.emptyPollDelay=0' in lan_relay
 assert 'f.nextPoll=now+f.emptyPollDelay' in lan_relay
