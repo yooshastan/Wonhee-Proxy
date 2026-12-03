@@ -35,11 +35,13 @@ public final class NativeAppRoutingActivity extends Activity {
     private int BG=0xfffbf7ff, INK=0xff30233e, ACCENT=0xff68449b, SURFACE=0xffefe6fa, PINK=0xfff9e0ed, MUTED=0xff62546e, CARD=0xffffffff;
     private int PRIMARY_TEXT=0xffffffff;
     private boolean darkAppearance;
+    private LinearLayout appearanceShell;
     private TextView connectionMode, tunnelOverview, tunnelImportStatus;
     private void applyAppearance(){
         int appearance=draft.getInt("appearance_v1",0);
         boolean dark=appearance==2||(appearance==0&&(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES);
         darkAppearance=dark;
+        BG=0xfffbf7ff;INK=0xff30233e;ACCENT=0xff68449b;SURFACE=0xffefe6fa;PINK=0xfff9e0ed;MUTED=0xff62546e;CARD=0xffffffff;PRIMARY_TEXT=0xffffffff;
         if(dark){BG=0xff18141f;INK=0xfff3eaf9;ACCENT=0xffc5a5ee;SURFACE=0xff352943;PINK=0xff482c40;MUTED=0xffc6b7d0;CARD=0xff251e30;PRIMARY_TEXT=0xff23152e;}
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(dark?0:android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -48,9 +50,57 @@ public final class NativeAppRoutingActivity extends Activity {
         new android.app.AlertDialog.Builder(this).setTitle("Appearance")
             .setSingleChoiceItems(new String[]{"Follow system","Soft light","Midnight lavender"},draft.getInt("appearance_v1",0),(d,i)->{
                 d.dismiss();if(i==draft.getInt("appearance_v1",0))return;
-                if(NativeAppRoutingService.running()||disconnectInProgress||rootRecoveryBusy||archiveBusy||approvedLan!=null){notice.setText("Change appearance after disconnecting and finishing pending operations.");return;}
-                if(draft.edit().putInt("appearance_v1",i).commit()){autoSave();recreate();}
+                if(draft.edit().putInt("appearance_v1",i).commit())refreshAppearance();
+                else notice.setText("Appearance preference could not be saved.");
             }).setNegativeButton("Cancel",null).show();
+    }
+    // Repaint existing views. Never recreate the activity, autosave routing,
+    // renew LAN approval or interact with the live VPN for a cosmetic change.
+    private void refreshAppearance(){
+        int oldCard=CARD,oldSurface=SURFACE,oldPink=PINK,oldMuted=MUTED;
+        applyAppearance();
+        if(appearanceShell==null)return;
+        appearanceShell.setBackgroundColor(BG);
+        recolorAppearance(appearanceShell,oldCard,oldSurface,oldPink,oldMuted);
+        styleInputs(appearanceShell);
+        for(int i=0;i<tabs.length;i++){
+            tabs[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==page?ACCENT:SURFACE));
+            tabs[i].setTextColor(i==page?PRIMARY_TEXT:INK);
+        }
+    }
+    private void recolorAppearance(View view,int oldCard,int oldSurface,int oldPink,int oldMuted){
+        if(view instanceof Button){
+            Button button=(Button)view;
+            for(Button tab:tabs)if(tab==button)return;
+            styleButton(button,button==startButton?ACCENT:SURFACE,button==startButton?PRIMARY_TEXT:INK);
+        }else if(view instanceof Spinner){
+            Spinner spinner=(Spinner)view;
+            spinner.setPopupBackgroundDrawable(round(CARD,12));
+            View selected=spinner.getSelectedView();
+            if(selected instanceof TextView)((TextView)selected).setTextColor(INK);
+            // Keep the existing adapter and selection. Its renderers read the current palette.
+            return;
+        }else{
+            if(view instanceof TextView&&!(view instanceof EditText)&&!(view instanceof CheckBox)){
+                TextView text=(TextView)view;
+                text.setTextColor(text.getCurrentTextColor()==oldMuted?MUTED:INK);
+            }
+            android.graphics.drawable.Drawable bg=view.getBackground();
+            if(bg instanceof android.graphics.drawable.GradientDrawable){
+                android.graphics.drawable.GradientDrawable shape=(android.graphics.drawable.GradientDrawable)bg;
+                android.content.res.ColorStateList colors=shape.getColor();
+                if(colors!=null){
+                    int color=colors.getDefaultColor();
+                    if(color==oldCard)shape.setColor(CARD);
+                    else if(color==oldSurface)shape.setColor(SURFACE);
+                    else if(color==oldPink)shape.setColor(PINK);
+                }
+            }
+        }
+        if(view instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++)recolorAppearance(group.getChildAt(i),oldCard,oldSurface,oldPink,oldMuted);
+        }
     }
     private static final String[] SECTIONS={"Home","Tunnels","Routing","Protection","Activity"};
     private EditText homeCidr;
@@ -132,7 +182,7 @@ public final class NativeAppRoutingActivity extends Activity {
         super.onCreate(state);
         draft=getSharedPreferences("native_app_route_draft_v1",MODE_PRIVATE);
         applyAppearance();
-        LinearLayout shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
+        LinearLayout shell=new LinearLayout(this);appearanceShell=shell;shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
