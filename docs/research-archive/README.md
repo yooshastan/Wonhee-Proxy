@@ -32,3 +32,9 @@ Historical physical-device outcomes in the existing dossiers are owner-reported,
 ## Release gate
 
 No deletion based solely on class name, hidden UI, or apparent inaccessibility. No automatic execution of privileged migration on stock devices. An old owned-firewall journal must be either safely resolved through a separately retained historical recovery path with explicit user action or fail closed with precise recovery instructions. No broad iptables flush, SELinux changes, KPM, mandatory root, telemetry or new networking architecture. This is an inventory and preservation record; code deletion and APK absence are not yet verified.
+
+## Batch M retirement milestone
+
+The shared activity and service now retire Enhanced startup in all build variants, including debug. New root flags are rejected before endpoint bootstrap; the service no longer constructs/installs NativeEgressGuard or the root-only validation bridge, and never automatically reconciles an old firewall journal. Legacy Enhanced settings imports and saved startup snapshots are refused, not silently downgraded; existing stored data remains intact until the owner explicitly saves Standard. Retained owned-firewall journals still block connection and may be inspected or recovered through existing explicit offline cleanup with verified shutdown. No automatic root request for a clean Standard installation. Keep historical root guard and rollback tests until remaining migration dependencies are isolated. These changes require fresh CI and actual migration qualification; do not claim all root code has been physically removed.
+
+The 60c274f packaging run compiled successfully and verified absence of 140 additional common-source DEX classes, but rejected the retained generated root-only DNS executable. The corrective main asset source-set separation must pass the unchanged APK asset absence audit before qualification. No changed build 220 artifact is published.
