@@ -546,11 +546,12 @@ assert 'NativeRecoveryMonitor.disarm(this,"Android revoked VPN")' in app_routing
 assert 'NativeRecoveryMonitor.disable(this);NativeLockdownSnapshot.forget(this)' in ui_activity
 assert 'attempts+1' in monitor and 'VpnService.prepare(context)' in monitor
 
-# Guided persistent protection reuses the validated strict snapshot and read-only preflight.
+# Guided persistent protection accepts only the Standard snapshot and denies retained journals.
 assert 'this::guidePersistentProtection' in ui_activity and 'this::retryPersistentConnection' in ui_activity
 assert 'NativeEgressGuard.requireCleanFilterBeforeBootstrap(this)' not in ui_activity
 assert 'guidedSelection=true' in ui_activity and 'if(guidedSelection)return' in ui_activity
-assert 'allApps.setChecked(true)' in ui_activity and 'protectionMode.setSelection(PROTECT_STRICT)' in ui_activity
+assert 'allApps.setChecked(true)' in ui_activity and 'protectionMode.setSelection(PROTECT_OFF)' in ui_activity
+assert 'protectionMode.setSelection(PROTECT_STRICT)' not in ui_activity
 assert 'NativeLockdownSnapshot.save(this,config)' in ui_activity and 'NativeRecoveryMonitor.enable(this)' in ui_activity
 assert 'EGRESS_JOURNAL_READBACK_FAILED' in egress and egress.index('EGRESS_JOURNAL_READBACK_FAILED') < egress.index('runtime.installStrict(plan)')
 
