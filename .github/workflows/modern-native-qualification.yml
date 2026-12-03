@@ -53,6 +53,18 @@ jobs:
           GOARCH: arm64
           CGO_ENABLED: '0'
         run: go build -mod=readonly ./...
+      - name: Build real Android JNI library with modern Go and existing pinned NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          # Probe only: adjust the existing build's explicit QUIC version check.
+          # Never publish the modified workspace or sign this library.
+          sed -i 's/= v0\.50\.0/= v0.66.0/' scripts/build-wonhee-native-android.sh
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          bash scripts/build-wonhee-native-android.sh "$RUNNER_TEMP/modern-jni"
+          library="$RUNNER_TEMP/modern-jni/arm64-v8a/libwonhee_native.so"
+          go version -m "$library" | tee modernization-evidence/android-binary-modules.txt
+          set -o pipefail
+          "$(go env GOPATH)/bin/govulncheck" -mode binary "$library" 2>&1 | tee modernization-evidence/android-binary-scan.txt
       - name: Scan upgraded dependencies (must pass)
         if: always()
         working-directory: native
