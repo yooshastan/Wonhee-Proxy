@@ -6,11 +6,11 @@ SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 NDK="${ANDROID_NDK_HOME:-}"
 if [[ -z "$NDK" ]]; then
   [[ -n "$SDK" ]] || { echo "ANDROID_HOME/ANDROID_SDK_ROOT is required." >&2; exit 2; }
-  NDK="$SDK/ndk/27.2.12479018"
+  NDK="$SDK/ndk/30.0.16248370"
 fi
 HOST_TAG=linux-x86_64
 CC="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/aarch64-linux-android26-clang"
-[[ -x "$CC" ]] || { echo "Android NDK 27.2.12479018 ARM64 compiler not found: $CC" >&2; exit 2; }
+[[ -x "$CC" ]] || { echo "Android NDK 30.0.16248370 ARM64 compiler not found: $CC" >&2; exit 2; }
 mkdir -p "$OUT/arm64-v8a"
 OUT="$(cd "$OUT" && pwd)"
 staging="$(mktemp -d "${TMPDIR:-/tmp}/wonhee-native-build.XXXXXXXX")"
