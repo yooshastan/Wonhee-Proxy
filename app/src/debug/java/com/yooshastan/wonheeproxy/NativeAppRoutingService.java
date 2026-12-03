@@ -680,13 +680,12 @@ public final class NativeAppRoutingService extends VpnService {
             if(manualRetry&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_SWITCHES_NOT_ENABLED");
             // Production is Standard-only, including old saved lockdown snapshots.
             // Never silently reinterpret an Enhanced configuration as Standard.
-            if((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0
-                &&(intent.getBooleanExtra("rootEgressGuard",false)||intent.getBooleanExtra("strictIpGuard",false)
-                ||intent.getBooleanExtra("validationCompat",false)||intent.getBooleanExtra("rootLocalDiscovery",false)))
+            if(intent.getBooleanExtra("rootEgressGuard",false)||intent.getBooleanExtra("strictIpGuard",false)
+                ||intent.getBooleanExtra("validationCompat",false)||intent.getBooleanExtra("rootLocalDiscovery",false))
                 throw new NativePeerProfiles.Rejected("EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD");
             if(persistentSession&&!NativeLockdownSnapshot.eligible(intent))throw new NativePeerProfiles.Rejected("LOCKDOWN_CONFIG_REQUIRED");
             standardPersistent=persistentSession&&NativeLockdownSnapshot.standard(intent);
-            if(NativeEgressGuard.pending(this)&&(!persistentSession||standardPersistent))throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
+            if(NativeEgressGuard.pending(this))throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
             boolean rootGuard=intent.getBooleanExtra("rootEgressGuard",false);
             boolean validationCompat=intent.getBooleanExtra("validationCompat",false);
             boolean strictIp=intent.getBooleanExtra("strictIpGuard",false);
@@ -788,15 +787,6 @@ public final class NativeAppRoutingService extends VpnService {
                 Log.i(TAG,"LOCKDOWN — held capture established; Always-on and lockdown confirmed");
             }
             if(standardPersistent&&NativeEgressGuard.pending(this))throw new NativePeerProfiles.Rejected("EGRESS_JOURNAL_PENDING_RECOVER_OFFLINE");
-            if(persistentSession&&!standardPersistent&&NativeEgressGuard.pending(this)){
-                stage="lockdown-owned-guard-reconcile";
-                if(!startupCaptureIntact()||stopping)throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
-                NativeEgressGuard.reconcileUnderLockdown(this);
-            }
-            if(rootGuard){
-                stage="retained-filter-preflight";
-                NativeEgressGuard.requireCleanFilterBeforeBootstrap(this);
-            }
             stage="bootstrap";
             qualificationEvent("ENDPOINT_BOOTSTRAP_BEGIN");
             if(persistentSession&&!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
@@ -835,15 +825,6 @@ public final class NativeAppRoutingService extends VpnService {
                 Thread.sleep(250);
             }
             if(stopping)return;
-            boolean validationDual=false;
-            if(validationCompat){
-                stage="validation-nat-preflight";
-                validationDual=NativeEgressGuard.validationDualAvailable(this);
-                Log.i(TAG,"VALIDATION CAPABILITY — "+(validationDual?"IPv4 + IPv6 NAT available":"IPv4 NAT available; IPv6 NAT unavailable/unverified; IPv6 DNS remains blocked"));
-                stage="validation-listener-preflight";
-                validationBridge=new NativeValidationDnsBridge(validationDual);
-                if(stopping)return;
-            }
             stage="establish";
             if(persistentSession&&!lockdownActive())throw new NativePeerProfiles.Rejected("LOCKDOWN_CHANGED");
             if(!captured){tun=establishCapture(home,homeCidr,apps);captured=true;qualificationEvent("TUN_ESTABLISHED_MANUAL");}
@@ -851,14 +832,6 @@ public final class NativeAppRoutingService extends VpnService {
             long visibleUntil=SystemClock.elapsedRealtime()+8000;
             while(!stopping&&!ownNetwork()){if(SystemClock.elapsedRealtime()>visibleUntil)throw new IllegalStateException();Thread.sleep(50);}
             if(stopping)return;
-            if(rootGuard){
-                stage="root-egress-guard";
-                Network vpn=vpnNetwork();LinkProperties link=vpn==null?null:cm().getLinkProperties(vpn);
-                if(link==null)throw new NativePeerProfiles.Rejected("EGRESS_TUN_NOT_IDENTIFIED");
-                egressGuard=new NativeEgressGuard(this);
-                egressGuard.install(link.getInterfaceName(),sessionConfigs,intent.getBooleanExtra("rootLocalDiscovery",false),validationBridge==null?0:validationBridge.port(),validationDual,strictIp);
-                if(stopping)return;
-            }
             stage="dns-relay";
             newRelay();
             if(lanLink!=null){
