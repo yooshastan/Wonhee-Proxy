@@ -68,6 +68,23 @@ def main():
     print("Potential next retirement candidates (not a deletion list):")
     for name in sorted(files.keys() - reachable - retired_names):
         print(" ", files[name].relative_to(ROOT))
+    # These explicit paths are a checked-in production compilation denylist;
+    # fail if a later dependency makes one reachable. Never infer safe deletion.
+    excluded = set(re.findall(r"'(com/yooshastan/wonheeproxy/[A-Za-z0-9_/]+\.java)'", gradle))
+    if excluded:
+        assert len(excluded) >= 140
+        excluded_names = {Path(p).stem for p in excluded}
+        assert excluded_names <= files.keys()
+        assert not excluded_names & reachable, sorted(excluded_names & reachable)
+        assert 'assets.exclude "wonhee-doh-arm64"' in gradle
+        print("Explicit common-source production exclusions:", len(excluded))
+        if len(__import__("sys").argv) == 2:
+            dex = Path(__import__("sys").argv[1]).read_text()
+            # apkanalyzer dex packages --defined-only names, including nested classes.
+            present = [p for p in excluded if re.search(r"(?<![\w.$])" +
+                       re.escape(p[:-5].replace("/", ".")) + r"(?![\w.])", dex)]
+            assert not present, present
+            print("Explicit retired common-source DEX class absence PASS")
     assert "NativeEgressGuard" in reachable, "legacy journal safety must remain"
     print("Production boundary source checks PASS; APK absence requires packaging CI.")
 
