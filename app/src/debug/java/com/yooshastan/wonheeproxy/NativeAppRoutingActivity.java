@@ -35,21 +35,29 @@ public final class NativeAppRoutingActivity extends Activity {
     private int BG=0xfffbf7ff, INK=0xff30233e, ACCENT=0xff68449b, SURFACE=0xffefe6fa, PINK=0xfff9e0ed, MUTED=0xff62546e, CARD=0xffffffff;
     private int PRIMARY_TEXT=0xffffffff;
     private boolean darkAppearance;
+    private static final String[] APPEARANCES={"Follow system","Soft light","Midnight lavender","Peach Bloom","Pearl Mint","Starlight"};
+    private int appearanceChoice(){int i=draft.getInt("appearance_v1",0);return i>=0&&i<APPEARANCES.length?i:0;}
     private LinearLayout appearanceShell;
     private TextView connectionMode, tunnelOverview, tunnelImportStatus;
     private final TextView[] tunnelBadges=new TextView[3];
     private void applyAppearance(){
-        int appearance=draft.getInt("appearance_v1",0);
-        boolean dark=appearance==2||(appearance==0&&(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        int appearance=appearanceChoice();
+        if(appearance==0)appearance=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES?2:1;
+        boolean dark=appearance==2||appearance==5;
         darkAppearance=dark;
-        BG=0xfffbf7ff;INK=0xff30233e;ACCENT=0xff68449b;SURFACE=0xffefe6fa;PINK=0xfff9e0ed;MUTED=0xff62546e;CARD=0xffffffff;PRIMARY_TEXT=0xffffffff;
-        if(dark){BG=0xff18141f;INK=0xfff3eaf9;ACCENT=0xffc5a5ee;SURFACE=0xff352943;PINK=0xff482c40;MUTED=0xffc6b7d0;CARD=0xff251e30;PRIMARY_TEXT=0xff23152e;}
+        switch(appearance){
+            case 2:BG=0xff18141f;INK=0xfff3eaf9;ACCENT=0xffc5a5ee;SURFACE=0xff352943;PINK=0xff482c40;MUTED=0xffc6b7d0;CARD=0xff251e30;PRIMARY_TEXT=0xff23152e;break;
+            case 3:BG=0xfffff4f2;INK=0xff593244;ACCENT=0xffa34f72;SURFACE=0xfff7ddd9;PINK=0xfff6d7e5;MUTED=0xff784653;CARD=0xfffffcfa;PRIMARY_TEXT=0xffffffff;break;
+            case 4:BG=0xfff0faf7;INK=0xff244e47;ACCENT=0xff286d61;SURFACE=0xffdceee9;PINK=0xffd8e9f3;MUTED=0xff426960;CARD=0xfffcfffe;PRIMARY_TEXT=0xffffffff;break;
+            case 5:BG=0xff111323;INK=0xffeef0ff;ACCENT=0xffa7b8fc;SURFACE=0xff252941;PINK=0xff3a294b;MUTED=0xffb4bbd9;CARD=0xff1b1e32;PRIMARY_TEXT=0xff171b35;break;
+            default:BG=0xfffbf7ff;INK=0xff30233e;ACCENT=0xff68449b;SURFACE=0xffefe6fa;PINK=0xfff9e0ed;MUTED=0xff62546e;CARD=0xffffffff;PRIMARY_TEXT=0xffffffff;break;
+        }
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(dark?0:android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     }
     private void chooseAppearance(){
-        new android.app.AlertDialog.Builder(this).setTitle("Appearance")
-            .setSingleChoiceItems(new String[]{"Follow system","Soft light","Midnight lavender"},draft.getInt("appearance_v1",0),(d,i)->{
+        new android.app.AlertDialog.Builder(this,darkAppearance?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("Appearance")
+            .setSingleChoiceItems(APPEARANCES,appearanceChoice(),(d,i)->{
                 d.dismiss();if(i==draft.getInt("appearance_v1",0))return;
                 if(draft.edit().putInt("appearance_v1",i).commit())refreshAppearance();
                 else notice.setText("Appearance preference could not be saved.");

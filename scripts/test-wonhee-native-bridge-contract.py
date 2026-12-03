@@ -758,7 +758,27 @@ assert 'recolorAppearance(appearanceShell' in appearance and 'styleInputs(appear
 assert 'i==page?ACCENT:SURFACE' in appearance and 'i==page?PRIMARY_TEXT:INK' in appearance
 assert 'getSelectedView()' in appearance and '!(view instanceof CompoundButton)' in appearance
 palette=ui_activity.split('private void applyAppearance(){',1)[1].split('private void chooseAppearance(){',1)[0]
-assert palette.index('BG=0xfffbf7ff') < palette.index('if(dark){BG=0xff18141f')
+# Stable existing preference IDs; only new palettes appended. All themes free.
+assert 'APPEARANCES={"Follow system","Soft light","Midnight lavender","Peach Bloom","Pearl Mint","Starlight"}' in ui_activity
+assert 'i>=0&&i<APPEARANCES.length?i:0' in ui_activity
+assert 'boolean dark=appearance==2||appearance==5' in palette
+assert 'case 2:BG=0xff18141f' in palette and 'default:BG=0xfffbf7ff' in palette
+import re
+colors=re.findall(r'(?:case [2345]|default):BG=0xff([0-9a-f]{6});INK=0xff([0-9a-f]{6});ACCENT=0xff([0-9a-f]{6});SURFACE=0xff([0-9a-f]{6});PINK=0xff([0-9a-f]{6});MUTED=0xff([0-9a-f]{6});CARD=0xff([0-9a-f]{6});PRIMARY_TEXT=0xff([0-9a-f]{6});break;',palette)
+assert len(colors)==5
+def palette_luminance(rgb):
+    components=[int(rgb[i:i+2],16)/255 for i in (0,2,4)]
+    linear=[v/12.92 if v<=0.04045 else ((v+0.055)/1.055)**2.4 for v in components]
+    return sum(a*b for a,b in zip(linear,(0.2126,0.7152,0.0722)))
+def palette_contrast(a,b):
+    x,y=sorted((palette_luminance(a),palette_luminance(b)))
+    return (y+0.05)/(x+0.05)
+for bg,ink,accent,surface,pink,muted,card,primary in colors:
+    assert len({surface,pink,card})==3, 'ambiguous repaint surface'
+    for background in (bg,surface,pink,card):
+        for foreground in (ink,muted):
+            assert palette_contrast(background,foreground)>=4.5,(background,foreground)
+    assert palette_contrast(accent,primary)>=4.5
 
 
 # RC3.1: proof deadline miss retires all old sockets without retaining stale trust.
