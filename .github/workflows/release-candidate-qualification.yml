@@ -55,7 +55,7 @@ jobs:
           grep -F 'NativeAppRoutingService' /tmp/wonhee-candidate-manifest.txt
           grep -F 'android.permission.BIND_VPN_SERVICE' /tmp/wonhee-candidate-manifest.txt
           grep -F 'RootlabApplication' /tmp/wonhee-candidate-manifest.txt
-          if grep -E 'RootlabTwoPeerActivity|RootlessNativePeer(Activity|Service)|RootlabReadinessActivity' /tmp/wonhee-candidate-manifest.txt; then
+          if grep -E 'RootlabTwoPeerActivity|RootlessNativePeer(Activity|Service)|RootlabReadinessActivity|RootDualKernelActivity|RootMultiKernelActivity' /tmp/wonhee-candidate-manifest.txt; then
             echo "Unexpected legacy lab component in candidate" >&2
             exit 1
           fi
