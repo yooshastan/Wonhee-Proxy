@@ -182,7 +182,10 @@ public final class NativeAppRoutingActivity extends Activity {
         super.onCreate(state);
         draft=getSharedPreferences("native_app_route_draft_v1",MODE_PRIVATE);
         applyAppearance();
-        LinearLayout shell=new LinearLayout(this);appearanceShell=shell;shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
+        LinearLayout shell=new LinearLayout(this);appearanceShell=shell;
+        // Wonhee owns its palette; Android automatic force-dark must not transform it again.
+        if(android.os.Build.VERSION.SDK_INT>=29){shell.setForceDarkAllowed(false);getWindow().getDecorView().setForceDarkAllowed(false);}
+        shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
         shell.setFitsSystemWindows(true);
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(18),dp(12),dp(18),dp(6));shell.addView(header);
         TextView brand=label(header,"wonhee  ✦",26);brand.setTypeface(null,android.graphics.Typeface.BOLD);
@@ -203,6 +206,7 @@ public final class NativeAppRoutingActivity extends Activity {
         LinearLayout dashboard=panel(root,CARD);
         connectionMode=label(dashboard,"STANDARD · NEXT CONNECTION",12);connectionMode.setGravity(android.view.Gravity.CENTER);
         headline=label(dashboard,"Disconnected",28);headline.setGravity(android.view.Gravity.CENTER);headline.setTypeface(null,android.graphics.Typeface.BOLD);headline.setPadding(dp(14),dp(16),dp(14),dp(8));headline.setBackground(round(SURFACE,18));
+        tunnelOverview=label(dashboard,"Tunnel status · not connected",15);
         underlayStatus=label(dashboard,"Physical connection · disconnected",14);
         speed=label(dashboard,"↓ 0 B/s   ↑ 0 B/s",20);speed.setPadding(dp(12),dp(12),dp(12),dp(8));
         blocked=label(dashboard,"Blocked DNS · 0",17);blocked.setPadding(dp(12),dp(8),dp(12),dp(12));blocked.setBackground(round(PINK,14));
@@ -212,7 +216,6 @@ public final class NativeAppRoutingActivity extends Activity {
         stopButton=button(dashboard,"Disconnect",this::disconnectFromDashboard);stopButton.setMinHeight(dp(64));
         finishDisconnectButton=button(dashboard,"Finish disconnect",this::finishDisconnect);
         finishDisconnectButton.setVisibility(View.GONE);
-        tunnelOverview=label(dashboard,"Tunnel status · not connected",15);
         notice=label(root,"",14);
         connectionHelp=label(root,"",15);connectionHelp.setBackground(round(PINK,14));connectionHelp.setPadding(dp(12),dp(8),dp(12),dp(8));connectionHelp.setVisibility(View.GONE);
         button(root,"Verify saved profiles",this::showProfileAudit);
@@ -414,8 +417,8 @@ public final class NativeAppRoutingActivity extends Activity {
         root=pages[2];
         label(root,"Routing",23);
         label(root,"Choose which apps use the VPN and where their traffic goes. Changes apply to your next connection.",14);
-        allApps=new CheckBox(this);allApps.setText("Capture all apps in this Android user (preview)");allApps.setChecked(draft.getBoolean("allApps",!draft.contains("home")));root.addView(allApps);
-        allApps.setOnCheckedChangeListener((v,on)->{if(guidedSelection)return;if(on)new android.app.AlertDialog.Builder(this).setTitle("All-app preview").setMessage("All app traffic in this Android user is captured after VPN startup. Unknown owners, conflicting shared UIDs, unsupported protocols and IPv6 are blocked. Some system or LAN services may stop working. Stop restores normal networking. Not an always-on kill switch.").setPositiveButton("Use all-app preview",(d,b)->autoSave()).setNegativeButton("Keep selected apps",(d,b)->allApps.setChecked(false)).setOnCancelListener(d->allApps.setChecked(false)).show();else autoSave();});
+        allApps=new CheckBox(this);allApps.setText("Capture all apps in this Android user");allApps.setChecked(draft.getBoolean("allApps",!draft.contains("home")));root.addView(allApps);
+        allApps.setOnCheckedChangeListener((v,on)->{if(guidedSelection)return;if(on)new android.app.AlertDialog.Builder(this).setTitle("All-app capture").setMessage("All app traffic in this Android user is captured after VPN startup. Unknown owners, conflicting shared UIDs, unsupported protocols and IPv6 are blocked. Some system or LAN services may stop working. Stop restores normal networking. Not an always-on kill switch.").setPositiveButton("Use all-app capture",(d,b)->autoSave()).setNegativeButton("Keep selected apps",(d,b)->allApps.setChecked(false)).setOnCancelListener(d->allApps.setChecked(false)).show();else autoSave();});
         label(root,"Local network access",18);
         localLanReceipt=label(root,"Off · approve the current Wi-Fi for the next manual connection",14);
         localLanButton=button(root,"Allow local network access",this::chooseLocalLan);
@@ -488,7 +491,7 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Save & return home",()->{try{confirmHomeSelection();save();notice.setText("Saved. Stop and Start to apply changes.");showPage(0);}catch(Exception e){notice.setText("Home route not saved: "+preflightReason(e));showPage(0);}});
         root=pages[4];
         label(root,"Activity",23);
-        label(root,"Routing evidence · open two browsers assigned to different exits, test their public IPs, and stream Moka. Per-port flow counts below show admitted connections, not verified remote identities.",13);
+        label(root,"Review connection activity and export redacted diagnostics. Flow counts show admitted connections, not verified remote identities.",13);
         LinearLayout activityRoot=root;
         root=fold(activityRoot,"Detailed connection counters");
         status=label(root,"",14);
@@ -498,7 +501,7 @@ public final class NativeAppRoutingActivity extends Activity {
             android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
             if(clipboard!=null)clipboard.setPrimaryClip(ClipData.newPlainText("Wonhee diagnostics",healthReport()));
         });
-        root=fold(activityRoot,"Developer connection tests");
+        root=fold(activityRoot,"Advanced connection diagnostics");
         button(root,"Test one route held (90 seconds)",()->new android.app.AlertDialog.Builder(this).setTitle("Route isolation simulation").setItems(new String[]{"Exit A","Exit B","Home"},(d,role)->new android.app.AlertDialog.Builder(this).setMessage("Temporarily drop traffic assigned to this route without changing its peer or rerouting packets. In Global DNS mode the configured DNS exit cannot be held. In split modes DNS traffic assigned to the held exit is blocked too. Other routes should continue. The timer is 90 seconds, including recovery time; a recovery does not cancel the hold.").setPositiveButton("Test",(x,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.ISOLATION_TEST).putExtra("role",role))).setNegativeButton("Cancel",null).show()).setNegativeButton("Cancel",null).show());
         button(root,"End route isolation test",()->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.ISOLATION_TEST).putExtra("role",-1)));
         button(root,"Test independent peer restart",()->new android.app.AlertDialog.Builder(this).setTitle("Restart one peer").setItems(new String[]{"Exit A","Exit B","Home"},(d,role)->new android.app.AlertDialog.Builder(this).setMessage("Restart only the selected native peer. Its traffic is held until a fresh handshake. Enable automatic recovery first. Global DNS may be unavailable if its assigned exit is restarted.").setPositiveButton("Test",(x,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.ROLE_RECOVERY_TEST).putExtra("role",role))).setNegativeButton("Cancel",null).show()).setNegativeButton("Cancel",null).show());
@@ -582,10 +585,14 @@ public final class NativeAppRoutingActivity extends Activity {
         if(!busy&&NativeEgressGuard.pending(this))headline.setText(disconnectInProgress?"Finishing disconnect…":NativeEgressGuard.rebootCheckAvailable(this)?"Reboot detected · protection unconfirmed":"VPN stopped · firewall cleanup needed");
         else if(disconnectInProgress)headline.setText("Disconnecting…");
         if(peerDetailsStatus!=null)peerDetailsStatus.setText(state.equals("ACTIVE")?prefs.getString("peerDetails","Awaiting peer evidence")+"\n"+prefs.getString("trialStatus","No recovery trial"):state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")?report:"Not active");
-        if(underlayStatus!=null)underlayStatus.setText(busy?"Physical connection · "+prefs.getString("underlay","pending")+"\n"+prefs.getString("networkPreference","")+" · migrations "+prefs.getLong("networkMigrations",0)+"\nPeer evidence: "+prefs.getString("peerEvidence","Not verified")+" · validation losses "+prefs.getLong("validationLosses",0)+"\nLast recovery: "+prefs.getString("lastRecoveryReason","none")+" · "+prefs.getLong("lastRecoveryMs",0)+" ms":"Physical connection · disconnected");
+        if(underlayStatus!=null)underlayStatus.setText(busy?"Physical connection · "+prefs.getString("underlay","pending"):"Physical connection · disconnected");
         speed.setText("↓ "+NativeRoutingMetrics.rate(state.equals("ACTIVE")?prefs.getLong("downRate",0):0)+"    ↑ "+NativeRoutingMetrics.rate(state.equals("ACTIVE")?prefs.getLong("upRate",0):0));
         blocked.setText("Blocked DNS · "+prefs.getLong("blocked",0));
         boolean active=state.equals("ACTIVE");
+        if(notice!=null&&"Starting…".contentEquals(notice.getText())){
+            if(active)notice.setText("");
+            else if(state.equals("FAILED")||state.equals("BLOCKED")||state.equals("CAPTURE_LOST")||state.equals("INACTIVE")||state.equals("STALE")||state.equals("STOPPED"))notice.setText(headline.getText());
+        }
         if(connectionMode!=null)connectionMode.setText(active?"CURRENT CONNECTION":(rootGuardSelected()?"ENHANCED":"STANDARD")+" · NEXT CONNECTION");
         if(tunnelOverview!=null){int ready=active?prefs.getInt("readyPeerMask",0):0;int total=active?prefs.getInt("activePeerCount",0):0;StringBuilder overview=new StringBuilder(active?Integer.bitCount(ready)+" / "+total+" tunnels verified":"Tunnel status · not connected");for(int i=0;i<total&&i<3;i++)overview.append("\n").append(NativePeerProfiles.SLOTS[i]).append(" · ").append((ready&(1<<i))!=0?"Authenticated":"Not verified");tunnelOverview.setText(overview.toString());}
         boolean freshGuard=active&&prefs.getString("egressGuardStatus","").startsWith("Verified");
@@ -596,6 +603,7 @@ public final class NativeAppRoutingActivity extends Activity {
             +"\nEncrypted DNS · "+(active?prefs.getString("dnsActiveConfig","Not reported"):"Not active")
             +"\nRoot firewall · "+(freshGuard?"Verified in latest service report":active?"Not verified":"No current proof")
             +"\nPeer evidence · "+(active?prefs.getString("peerEvidence","Not reported"):"Not active")
+            +(active?"\n"+prefs.getString("networkPreference","")+" · migrations "+prefs.getLong("networkMigrations",0)+" · validation losses "+prefs.getLong("validationLosses",0)+"\nLast recovery: "+prefs.getString("lastRecoveryReason","none")+" · "+prefs.getLong("lastRecoveryMs",0)+" ms":"")
             +"\nSaved startup · "+(NativeLockdownSnapshot.present(this)?"Present":"None"));
         if(webTestStatus!=null){webTestStatus.setVisibility(active&&rootExperiments()?View.VISIBLE:View.GONE);webTestStatus.setText("Protected internet · "+(active?prefs.getString("protectedWebTest","Not tested"):"Not active"));}
         if(webTestButton!=null){webTestButton.setVisibility(active&&rootExperiments()?View.VISIBLE:View.GONE);webTestButton.setEnabled(freshGuard);}
@@ -645,7 +653,7 @@ public final class NativeAppRoutingActivity extends Activity {
                 connectionHelp.setText(failureGuidance(report)+"\n\nReason: "+firstLine+"\nOpen Activity for the complete local report.");
             }
         }
-        if(summary!=null)summary.setText("Next connection · "+(allApps.isChecked()?"All-app preview":selected+" apps selected")+" · "+(singleExit.isChecked()?"1 exit · Exit A":home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
+        if(summary!=null)summary.setText("Next connection · "+(allApps.isChecked()?"All-app capture":selected+" apps selected")+" · "+(singleExit.isChecked()?"1 exit · Exit A":home.isChecked()?"2 exits + Home":"2 exits")+"\nProtection: "+PROTECTION_MODES[Math.max(0,Math.min(PROTECT_STRICT,protection()))]+"\nChanges apply on next Start.");
         if(validationStatus!=null)validationStatus.setText("Validation bridge · "+(busy?prefs.getString("validationStatus","Pending"):"Off"));
         if(rootGuardStatus!=null)rootGuardStatus.setText("Root guard · "+(state.equals("STALE")?"Service heartbeat stale · protection unconfirmed":busy?prefs.getString("egressGuardStatus","Waiting for VPN") : NativeEgressGuard.staleStatus(this)));
         if(rootInspectButton!=null)rootInspectButton.setEnabled(!busy&&!rootRecoveryBusy);
