@@ -652,6 +652,16 @@ assert 'return src==0x0afd0001&&dst==f.ip&&sp==f.lp&&dp==f.rp' in lan_native
 assert 'intent.hasExtra("localLanRanges")' in lockdown
 assert 'startForegroundService(config);if(!rememberLan)clearLanApproval();' in ui_activity
 assert 'saved_lan_ranges_v1' in ui_activity and 'putStringSet(SAVED_LAN_RANGES,saved)' in ui_activity
+trusted_lan=(root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeTrustedLan.java").read_text()
+assert 'WifiInfo.SECURITY_TYPE_PSK' in trusted_lan and 'WifiInfo.SECURITY_TYPE_SAE' in trusted_lan
+assert 'getNetworkId()<0' in trusted_lan and '02:00:00:00:00:00' in trusted_lan
+assert 'link.same(NativeLocalLanLink.unique(cm))' in trusted_lan
+assert 'putString(SALT,salt).putString(ID,id).putString(RANGE,range)' in trusted_lan
+assert ui_activity.count('restoreTrustedLanForManualConnect();')==1
+assert 'restoreTrustedLanForManualConnect();Intent config=makeIntent()' in ui_activity
+assert 'rememberedLan&&!NativeTrustedLan.matches(this,lanLink,lanRanges)' in app_routing
+assert 'ACCESS_BACKGROUND_LOCATION' not in manifest
+assert 'if(!NativeTrustedLan.forget(this))' in ui_activity
 assert 'unregisterNetworkCallback(lanObserver)' in ui_activity
 assert 'onLost(android.net.Network n)' in ui_activity and 'revokeLanOnChange(this)' in ui_activity
 assert 'NativeLocalLanLink.unique(cm)' in ui_activity and 'lanObserver==null' in ui_activity

@@ -728,6 +728,7 @@ public final class NativeAppRoutingService extends VpnService {
             homeDnsHosts=NativePeerProfiles.requireSavedHomeDns(this,homeCidr,homeDns);
             policy=NativeAppRoutingPolicy.forHomeRanges(home?homeCidr:null,intent.getIntExtra("default",0),intent.getIntArrayExtra("categories"),intent.getIntArrayExtra("protocols"),requestedCount);
             String lanRanges=intent.getStringExtra("localLanRanges");
+            boolean rememberedLan=intent.getBooleanExtra("localLanTrusted",false);
             NativeLocalLanLink lanLink=null;
             NativeLocalLanPolicy.Scope lanScope=null;
             if(lanRanges!=null&&!lanRanges.isEmpty()){
@@ -741,6 +742,9 @@ public final class NativeAppRoutingService extends VpnService {
                     throw new NativePeerProfiles.Rejected("LAN_LINK_CHANGED");
                 try{lanScope=new NativeLocalLanPolicy.Scope(lanLink.network.getNetworkHandle(),1,lanRanges,lanLink.ranges,homeCidr);}
                 catch(IllegalArgumentException e){throw new NativePeerProfiles.Rejected("LAN_SCOPE_REFUSED");}
+                if(rememberedLan&&!NativeTrustedLan.matches(this,lanLink,lanRanges)){
+                    lanLink=null;lanScope=null;Log.i(TAG,"LAN TRUST — identity unavailable; continuing without LAN");
+                }
             }
             stage="protection-config/DNS_SELECTION";
             dnsStrategy=intent.getIntExtra("dnsStrategy",0);
@@ -846,10 +850,15 @@ public final class NativeAppRoutingService extends VpnService {
             newRelay();
             if(lanLink!=null){
                 final Network approved=lanLink.network;
-                if(!callbacksRegistered||!lanLink.same(NativeLocalLanLink.read(cm(),approved))||!localLanLive(approved))
-                    throw new NativePeerProfiles.Rejected("LAN_LINK_CHANGED");
-                localLan=new NativeLocalLanRelay(this,lanLink,lanScope,policy,()->localLanLive(approved),()->localLanFast(approved));
-                localLan.startVerifier();
+                if(!callbacksRegistered||!lanLink.same(NativeLocalLanLink.read(cm(),approved))||!localLanLive(approved)){
+                    if(!rememberedLan)throw new NativePeerProfiles.Rejected("LAN_LINK_CHANGED");
+                    Log.i(TAG,"LAN TRUST — live link changed; continuing without LAN");
+                }else if(rememberedLan&&!NativeTrustedLan.matches(this,lanLink,lanRanges)){
+                    Log.i(TAG,"LAN TRUST — identity no longer available; continuing without LAN");
+                }else{
+                    localLan=new NativeLocalLanRelay(this,lanLink,lanScope,policy,()->localLanLive(approved),()->localLanFast(approved));
+                    localLan.startVerifier();
+                }
             }
             lastVerifiedUnderlay=physicalLabel(underlay);lastAndroidValidated=usable(underlay);
             stage="forwarding";qualificationEvent("FORWARDING_BEGIN");report("ACTIVE — "+(homeUnavailable()?2:count)+" verified peers; "+(allApps?"all-app preview":apps.length+" selected apps")+"; configured "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel()+"; hosts="+blocklist.size()+"; IPv6 blocked");
