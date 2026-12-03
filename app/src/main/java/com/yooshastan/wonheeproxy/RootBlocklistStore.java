@@ -83,17 +83,19 @@ final class RootBlocklistStore {
                 if (line.length() > MAX_LINE) throw new IOException("Blocklist line too long.");
                 String value = line.trim();
                 if (value.isEmpty() || value.startsWith("#") || value.startsWith("!")) continue;
-                String[] fields = value.split("\\s+");
-                int begin;
-                if (fields.length == 1) {
-                    begin = 0;
-                } else if (fields.length >= 2 && sinkAddress(fields[0])) {
-                    begin = 1;
-                } else {
-                    throw new IOException("Unsupported blocklist syntax. Import HOSTS or plain domains.");
+                // The old split("\\s+") accepted ASCII regex whitespace only.
+                // Scan tokens directly; keep HOSTS syntax and validation unchanged.
+                int first=tokenEnd(value,0),at=0;
+                if(first<value.length()){
+                    if(!sinkAddress(value.substring(0,first)))throw new IOException("Unsupported blocklist syntax. Import HOSTS or plain domains.");
+                    at=first;
                 }
-                for (int index = begin; index < fields.length; index++) {
-                    String name = fields[index].toLowerCase(Locale.ROOT);
+                while(at<value.length()){
+                    while(at<value.length()&&tokenSpace(value.charAt(at)))at++;
+                    if(at==value.length())break;
+                    int end=tokenEnd(value,at);
+                    String name=value.substring(at,end).toLowerCase(Locale.ROOT);
+                    at=end;
                     if (name.startsWith("#")) break;
                     if (skipLocal(name)) continue;
                     if (!RootTrackerPolicy.validDomain(name)) {
@@ -111,6 +113,13 @@ final class RootBlocklistStore {
         return new Snapshot(result, checksum(result));
     }
 
+    private static boolean tokenSpace(char c){
+        return c==' '||c=='\t'||c=='\n'||c=='\r'||c=='\f'||c==0x0b;
+    }
+    private static int tokenEnd(String value,int at){
+        while(at<value.length()&&!tokenSpace(value.charAt(at)))at++;
+        return at;
+    }
     private static boolean sinkAddress(String addr) {
         return addr.equals("0.0.0.0") || addr.equals("127.0.0.1")
                 || addr.equals("::") || addr.equals("::1") || addr.equals("0");

@@ -146,22 +146,24 @@ final class RootTrackerPolicy {
     }
 
     static boolean validDomain(String value) {
-        if (value.isEmpty() || value.length() > 253 || !value.contains(".") || value.endsWith(".")
-                || value.matches("[0-9]+(\\.[0-9]+){3}")) {
-            return false;
-        }
-        String[] labels = value.split("\\.", -1);
-        for (String label : labels) {
-            if (label.isEmpty() || label.length() > 63 || label.startsWith("-")
-                    || label.endsWith("-")) return false;
-            for (int i = 0; i < label.length(); i++) {
-                char c = label.charAt(i);
-                if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-') {
-                    return false;
-                }
+        // Same ASCII label rules as the original regex implementation, without
+        // compiling ICU regexes or allocating a label array for every domain.
+        int length=value.length();
+        if(length==0||length>253)return false;
+        int label=0,dots=0;boolean numeric=true;
+        for(int i=0;i<length;i++){
+            char c=value.charAt(i);
+            if(c=='.'){
+                if(label==0||value.charAt(i-1)=='-')return false;
+                label=0;dots++;continue;
             }
+            boolean digit=c>='0'&&c<='9';
+            if(!digit&&!(c>='a'&&c<='z')&&c!='-')return false;
+            if(label==0&&c=='-')return false;
+            if(++label>63)return false;
+            if(!digit)numeric=false;
         }
-        return true;
+        return label>0&&dots>0&&value.charAt(length-1)!='-'&&!(numeric&&dots==3);
     }
 
     private static boolean matches(String name, String suffix) {

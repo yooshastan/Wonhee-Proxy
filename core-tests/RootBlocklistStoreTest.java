@@ -19,6 +19,21 @@ public final class RootBlocklistStoreTest {
     }
 
     public static void main(String[] args) throws Exception {
+        // Compare allocation-free validation against the previous exact rule.
+        java.util.Random random=new java.util.Random(222);
+        String alphabet="abcxyz0123456789.-_ABC ";
+        for(int k=0;k<20000;k++){
+            StringBuilder name=new StringBuilder();int length=random.nextInt(96);
+            for(int j=0;j<length;j++)name.append(alphabet.charAt(random.nextInt(alphabet.length())));
+            String v=name.toString();
+            boolean prior=!v.isEmpty()&&v.length()<=253&&v.contains(".")&&!v.endsWith(".")&&!v.matches("[0-9]+(\\.[0-9]+){3}");
+            if(prior)for(String label:v.split("\\.",-1))if(label.isEmpty()||label.length()>63||label.startsWith("-")||label.endsWith("-")||!label.matches("[a-z0-9-]+")){prior=false;break;}
+            check(prior==RootTrackerPolicy.validDomain(v),"domain parser equivalence: "+v);
+        }
+        for(String v:new String[]{"1.2.3.4","12.34.56.789","a.b","1.2.3","1.2.3.4.5","a..b","a-.b","-a.b","a."+ "x".repeat(64)})
+            check(RootTrackerPolicy.validDomain(v)==java.util.Arrays.asList("a.b","1.2.3","1.2.3.4.5").contains(v),"boundary "+v);
+        RootBlocklistStore.Snapshot whitespace=RootBlocklistStore.parse(input("0.0.0.0\tAD.EXAMPLE.NET\fother.example.net # comment\nthird.example.net\n"));
+        check(whitespace.domains.equals(java.util.Arrays.asList("ad.example.net","other.example.net","third.example.net")),"HOSTS whitespace and inline comment");
         Path dir = Files.createTempDirectory("wonhee-blocklist-");
         try {
             String hosts = "# sample HOSTS list\n"

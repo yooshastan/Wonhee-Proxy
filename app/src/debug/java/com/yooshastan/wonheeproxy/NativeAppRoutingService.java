@@ -67,6 +67,10 @@ public final class NativeAppRoutingService extends VpnService {
     private String sessionHomeCidr="";
     private Set<Integer> homeDnsHosts=Collections.emptySet();
     private volatile NativeLocalLanRelay localLan;
+    // One capture network per established descriptor. Never substitute a new VPN
+    // just because its virtual address happens to match.
+    private volatile Network captureNetwork;
+    private volatile boolean captureLossLatched;
     private String localLanStatus(){NativeLocalLanRelay relay=localLan;return relay==null?"Off":relay.status();}
     private void retireLocalLan(){NativeLocalLanRelay relay=localLan;if(relay!=null)relay.close();}
     private boolean localLanFast(Network n){
@@ -440,7 +444,13 @@ public final class NativeAppRoutingService extends VpnService {
             +" health classification="+NativeUnderlayPolicy.healthLabel(eligibleLink(underlay),usable(underlay),NativeRoutingSafety.anyInternetReady(count,peerAge)&&protectedSockets(),false)
             +" VPN Android validation="+vpnValidation()+" candidate cooldowns="+underlayCooldown.size()+" trial="+trialStatus;
     }
-    private boolean captureIntact(){return tun!=null&&ownNetwork()&&VpnService.prepare(this)==null;}
+    private boolean captureIntact(){return !captureLossLatched&&!revoked&&tun!=null&&ownNetwork()&&VpnService.prepare(this)==null;}
+    private void heapReceipt(String stage){
+        Runtime runtime=Runtime.getRuntime();
+        Log.i(TAG,"HEAP STAGE "+stage+" java used="+(runtime.totalMemory()-runtime.freeMemory())
+            +" java committed="+runtime.totalMemory()+" native allocated="+android.os.Debug.getNativeHeapAllocatedSize()
+            +" native heap="+android.os.Debug.getNativeHeapSize()+" hosts="+blocklist.size());
+    }
     private void discardCaptured(){
         if(tun==null)return;
         for(int k=0;k<128;k++){
@@ -634,12 +644,23 @@ public final class NativeAppRoutingService extends VpnService {
         }
         return false;
     }
-    private Network vpnNetwork(){
+    private synchronized Network vpnNetwork(){
+        if(tun==null||captureLossLatched||revoked)return null;
+        Network found=null;
         for(Network n:cm().getAllNetworks()){
+            if(captureNetwork!=null&&!captureNetwork.equals(n))continue;
             NetworkCapabilities c=cm().getNetworkCapabilities(n);if(c==null||!c.hasTransport(NetworkCapabilities.TRANSPORT_VPN))continue;
-            LinkProperties lp=cm().getLinkProperties(n);if(lp!=null)for(LinkAddress a:lp.getLinkAddresses())if(a.getPrefixLength()==32&&"10.253.0.1".equals(a.getAddress().getHostAddress()))return n;
+            // API 30+ exposes the owner to the owning VPN. Refuse a known foreign
+            // owner; older/redacted observations still require the exact pinned handle.
+            if(Build.VERSION.SDK_INT>=30&&c.getOwnerUid()>=0&&c.getOwnerUid()!=android.os.Process.myUid())continue;
+            LinkProperties lp=cm().getLinkProperties(n);
+            if(lp!=null)for(LinkAddress a:lp.getLinkAddresses())if(a.getPrefixLength()==32&&"10.253.0.1".equals(a.getAddress().getHostAddress())){
+                if(found!=null&&!found.equals(n))return null;
+                found=n;break;
+            }
         }
-        return null;
+        if(found!=null&&captureNetwork==null)captureNetwork=found;
+        return found;
     }
     private ParcelFileDescriptor establishCapture(boolean home,String homeCidr,String[] apps)throws Exception{
             Builder builder=new Builder().setSession(allApps?"Wonhee all-app preview":"Wonhee selected apps").setMtu(1280).setBlocking(false)
@@ -727,11 +748,13 @@ public final class NativeAppRoutingService extends VpnService {
             if(dnsStrategy<0||dnsStrategy>2||!NativeDnsTransportPolicy.supports(dnsProvider,dnsMode)||dnsRole<0||dnsRole>=Math.min(2,requestedCount)||dnsAlternate<0||dnsAlternate>1)throw new IllegalArgumentException();
             blockExternal853=intent.getBooleanExtra("blockExternal853",true);
             stage="protection-config/HOSTS";
+            heapReceipt("HOSTS_BEFORE");
             if(intent.getBooleanExtra("hostsEnabled",false)){
                 RootBlocklistStore.Snapshot snapshot=RootBlocklistStore.current(getFilesDir());
                 if(snapshot==null)throw new IllegalStateException("missing hosts snapshot");
                 blocklist=Collections.unmodifiableSet(new HashSet<>(snapshot.domains));
             }
+            heapReceipt("HOSTS_AFTER");
             stage="app-config";
             allApps=intent.getBooleanExtra("allApps",false);
             String[] apps=intent.getStringArrayExtra("apps");int[] categories=intent.getIntArrayExtra("appCategories"),roles=intent.getIntArrayExtra("appRoles");
@@ -838,7 +861,7 @@ public final class NativeAppRoutingService extends VpnService {
                 String reason=null;Network requestedMigration=null;
                 if(now>=nextHealth||networkDirty.getAndSet(false)){
                     if(!dnsOff()){stage="private-dns-changed";throw new IllegalStateException();}
-                    if(!captureIntact()){stage="vpn-capture-lost";throw new IllegalStateException();}
+                    if(!captureIntact()){captureLossLatched=true;stage="vpn-capture-lost";qualificationEvent("CAPTURE_PROOF_LOST");throw new IllegalStateException();}
                     boolean androidValidated=usable(underlay);
                     ready();
                     boolean socketProof=protectedSockets();
@@ -910,16 +933,22 @@ public final class NativeAppRoutingService extends VpnService {
                 if(captured){
                     qualificationEvent("FAILURE_HOLD_REQUESTED");
                     final String blockedReason="BLOCKED — "+stage+"/"+why+"; captured apps held in TUN until Stop";
+                    final String lostReason="CAPTURE LOST — VPN capture unconfirmed ("+stage+"/"+why+"); blocking cannot be guaranteed; press Stop";
+                    // Publish loss before potentially slow DNS/peer teardown. A
+                    // later visible network is not evidence of uninterrupted capture.
+                    if(!captureIntact()){captureLossLatched=true;report(lostReason);}
                     retireDns();
                     if(!closePeers())cleanupFailed=true;
-                    report(stats(captureIntact()?blockedReason:"CAPTURE LOST — VPN visibility lost; blocking cannot be guaranteed; press Stop"));
+                    if(!captureIntact())captureLossLatched=true;
+                    report(stats(captureLossLatched?lostReason:blockedReason));
                     // Keep the default routes in the established VPN; discard rather
                     // than silently release selected applications to direct Internet.
                     long nextBlockedReport=0;
                     while(!stopping){
                         long now=SystemClock.elapsedRealtime();if(now>=nextBlockedReport){
-                            if(captureIntact())report(stats(blockedReason));
-                            else report("CAPTURE LOST — VPN visibility lost; blocking cannot be guaranteed; press Stop");
+                            if(!captureIntact())captureLossLatched=true;
+                            if(captureLossLatched)report(lostReason);
+                            else report(stats(blockedReason));
                             nextBlockedReport=now+2000;
                         }
                         discardCaptured();
@@ -937,6 +966,8 @@ public final class NativeAppRoutingService extends VpnService {
             Log.i(TAG,"STOP CLEANUP — retiring LAN and DNS");
             retireDns();
             Log.i(TAG,"STOP CLEANUP — LAN and DNS retired");
+            blocklist=Collections.emptySet();
+            heapReceipt("AFTER_RELAY_RETIRE");
             if(sessionConfigs!=null)Arrays.fill(sessionConfigs,null);
             if(sessionAddresses!=null)Arrays.fill(sessionAddresses,null);
             boolean ok=closePeers()&&!cleanupFailed;

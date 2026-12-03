@@ -128,6 +128,11 @@ assert 'sessionConfigs=configs.clone()' in app_routing and 'Arrays.fill(sessionC
 assert 'retireDns();if(!closePeers())cleanupFailed=true;ledger.entries.clear()' in app_routing
 assert 'if(!recover())throw new IllegalStateException' in app_routing
 assert 'CAPTURE LOST' in app_routing and 'controlled-recovery-test' in app_routing
+assert 'captureNetwork!=null&&!captureNetwork.equals(n)' in app_routing
+assert 'if(found!=null&&captureNetwork==null)captureNetwork=found' in app_routing
+assert 'if(!captureIntact())captureLossLatched=true' in app_routing
+assert 'if(captureLossLatched)report(lostReason)' in app_routing
+assert 'heapReceipt("HOSTS_BEFORE")' in app_routing and 'heapReceipt("HOSTS_AFTER")' in app_routing
 assert app_routing.count('builder.establish()')==1
 assert 'SUPPORTS_ALWAYS_ON" android:value="true"' in manifest
 
