@@ -740,8 +740,15 @@ public final class NativeAppRoutingService extends VpnService {
                 lanReceipt("Not enabled · Connect: "+uiLanReason);
             if(lanRanges!=null&&!lanRanges.isEmpty()){
                 lanReceipt("Checking approved Wi-Fi");
-                if(persistentSession||rootGuard||isAlwaysOn()||isLockdownEnabled()||!intent.getBooleanExtra("allApps",false))
-                    throw new NativePeerProfiles.Rejected("LAN_MANUAL_STANDARD_ONLY");
+                // The live service, not Activity Settings.Secure hints, owns
+                // this gate. A remembered grant must never block VPN-only use.
+                if(persistentSession||rootGuard||isAlwaysOn()||isLockdownEnabled()||!intent.getBooleanExtra("allApps",false)){
+                    if(!rememberedLan)throw new NativePeerProfiles.Rejected("LAN_MANUAL_STANDARD_ONLY");
+                    lanReceipt("Not enabled · service requires manual Standard all-app mode and both Android VPN switches off");
+                    lanRanges=null;
+                }
+            }
+            if(lanRanges!=null&&!lanRanges.isEmpty()){
                 lanLink=NativeLocalLanLink.read(cm(),underlay);
                 boolean linkMatches=lanLink!=null&&lanLink.network.getNetworkHandle()==intent.getLongExtra("localLanNetwork",0)
                     &&lanLink.ranges.equals(intent.getStringExtra("localLanConnected"))

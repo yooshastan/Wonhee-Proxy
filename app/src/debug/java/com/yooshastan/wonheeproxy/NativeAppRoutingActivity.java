@@ -158,18 +158,19 @@ public final class NativeAppRoutingActivity extends Activity {
             return true;
         }catch(RuntimeException e){clearLanApproval();return false;}
     }
-    private boolean manualLanAllowed(){
-        try{return !rootGuardSelected()&&allApps.isChecked()&&NativeGuardLifecycle.switchesOff(
-            android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_app"),
-            android.provider.Settings.Secure.getString(getContentResolver(),"always_on_vpn_lockdown"));}
-        catch(RuntimeException e){return false;}
+    // This is draft eligibility only, not authority to enable direct sockets.
+    // Settings.Secure VPN keys are not a reliable public Activity API.
+    // The VpnService independently checks both live Android switches at startup,
+    // after capture, and at each socket/proof gate. Never infer them here.
+    private boolean manualLanDraftEligible(){
+        return !rootGuardSelected()&&allApps.isChecked();
     }
     // Only explicit Connect invokes this. Saving lockdown, offline review,
     // Android startup and tunnel recovery must never restore a saved grant.
     private void restoreTrustedLanForManualConnect(){
         lanRestoreReason="";
         if(approvedLan!=null||!NativeTrustedLan.saved(this))return;
-        if(!manualLanAllowed()){lanRestoreReason="Manual Standard all-app mode with both Android VPN switches off required";return;}
+        if(!manualLanDraftEligible()){lanRestoreReason="Manual Standard all-app mode required";return;}
         android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
         NativeLocalLanLink link=NativeLocalLanLink.unique(cm);
         NativeTrustedLan.Match match=NativeTrustedLan.check(this,link);
@@ -1512,7 +1513,7 @@ public final class NativeAppRoutingActivity extends Activity {
         // A remembered approval is optional: if no longer eligible, don't
         // prevent an otherwise valid VPN-only manual connection.
         if(trustedLan&&approvedLan!=null){
-            boolean allowed=manualLanAllowed()&&lanObserver!=null&&approvedLan.same(NativeLocalLanLink.unique(getSystemService(android.net.ConnectivityManager.class)));
+            boolean allowed=manualLanDraftEligible()&&lanObserver!=null&&approvedLan.same(NativeLocalLanLink.unique(getSystemService(android.net.ConnectivityManager.class)));
             if(allowed)try{new NativeLocalLanPolicy.Scope(approvedLan.network.getNetworkHandle(),1,approvedLanRanges,approvedLan.ranges,useHome?cidr:"");}
             catch(IllegalArgumentException e){allowed=false;}
             if(!allowed){clearLanApproval();lanRestoreReason="Approved Wi-Fi or scope changed before Connect";}

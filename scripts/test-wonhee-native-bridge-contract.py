@@ -639,6 +639,13 @@ lan_native=(root / "native/local_lan.go").read_text()
 assert 'builder.excludeRoute(' not in app_routing and '.allowBypass(' not in app_routing
 assert 'LAN_MANUAL_STANDARD_ONLY' in app_routing and 'LAN_SCOPE_REFUSED' in app_routing
 assert 'if(persistentSession||rootGuard||isAlwaysOn()||isLockdownEnabled()||!intent.getBooleanExtra("allApps",false))' in app_routing
+draft_gate=ui_activity.split('private boolean manualLanDraftEligible(){',1)[1].split('}',1)[0]
+assert 'return !rootGuardSelected()&&allApps.isChecked();' in draft_gate
+assert 'Settings.Secure' not in draft_gate and 'switchesOff' not in draft_gate
+assert 'manualLanAllowed()' not in ui_activity
+assert 'if(!rememberedLan)throw new NativePeerProfiles.Rejected("LAN_MANUAL_STANDARD_ONLY");' in app_routing
+assert 'lanRanges=null;' in app_routing
+assert '!isAlwaysOn()&&!isLockdownEnabled()&&captureIntact()' in app_routing
 assert 'localLanLive(n)||!super.protect(fd)' in app_routing and 'n.bindSocket(copy.getFileDescriptor());return localLanLive(n)' in app_routing
 assert 'if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.stream().noneMatch(h->h.contains(key.remote)))' in app_routing
 assert 'continue; // never fall through to an Internet exit or Home' in app_routing
