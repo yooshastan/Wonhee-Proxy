@@ -736,6 +736,18 @@ assert 'styleInputs(shell);setContentView(shell);wireDraftAutosave();' in ui_act
 assert 'this::connectFromDashboard' in ui_activity and 'this::disconnectFromDashboard' in ui_activity
 assert 'NativeAppRoutingService.running()||disconnectInProgress||rootRecoveryBusy||archiveBusy||approvedLan!=null' in ui_activity
 assert 'appearance_v1' in ui_activity and 'PRIMARY_TEXT' in ui_activity
+# Appearance is independent of VPN and LAN authorization state. In-place repaint
+# must preserve current views, selected tab, spinner choices and live approvals.
+appearance=ui_activity.split('private void chooseAppearance(){',1)[1].split('private static final String[] SECTIONS=',1)[0]
+assert 'putInt("appearance_v1",i).commit())refreshAppearance()' in appearance
+for forbidden in ('recreate(', 'autoSave(', 'clearLanApproval(', 'startForegroundService(', 'NativeAppRoutingService.running()', 'approvedLan=', 'setSelection(', 'setAdapter(', 'showPage('):
+    assert forbidden not in appearance, forbidden
+assert 'recolorAppearance(appearanceShell' in appearance and 'styleInputs(appearanceShell)' in appearance
+assert 'i==page?ACCENT:SURFACE' in appearance and 'i==page?PRIMARY_TEXT:INK' in appearance
+assert 'getSelectedView()' in appearance and '!(view instanceof CompoundButton)' in appearance
+palette=ui_activity.split('private void applyAppearance(){',1)[1].split('private void chooseAppearance(){',1)[0]
+assert palette.index('BG=0xfffbf7ff') < palette.index('if(dark){BG=0xff18141f')
+
 
 # RC3.1: proof deadline miss retires all old sockets without retaining stale trust.
 assert 'if(proof.expired(now)){holdExpiredProof(now);return false;}' in lan_relay
