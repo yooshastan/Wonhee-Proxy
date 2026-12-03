@@ -315,8 +315,9 @@ assert 'FAILED_TRIAL_COOLDOWN_MS' in app_routing and 'UNDERLAY TRIAL — ' in ap
 assert 'if(!captureIntact()||(persistentSession&&!lockdownActive())||(standardPersistent&&!standardLockdownProof())||!dnsOff()||!sessionUsable(next)||!protectedSockets()' in app_routing
 assert 'isolationRole=-1;isolationUntil=0;' not in app_routing[app_routing.index('if(recoveryTest||reason!=null)'):app_routing.index('if(dnsTest.getAndSet(false))')]
 assert 'retained "+NativePeerProfiles.SLOTS[isolationRole]+" through recovery; original deadline unchanged' in app_routing
-assert 'UNDERLAY PROBE — encrypted DNS through non-held exits; diagnostic only' in app_routing
-assert 'nextValidationProbe=now+30000' in app_routing
+assert 'UNDERLAY PROBE — encrypted DNS through non-held exits; diagnostic only' not in app_routing
+assert 'nextValidationProbe' not in app_routing
+assert 'if(dnsTest.getAndSet(false))runDnsTests(false,now);' in app_routing
 assert 'guardedSession()' not in app_routing
 assert 'peerEvidence' in ui_activity and 'validationLosses' in ui_activity
 assert 'per-rule counters unavailable' in egress_runtime and 'DNS53=' in egress_runtime
@@ -357,7 +358,7 @@ assert 'validationCompat' in ui_activity and 'validationStatus' in app_routing
 # 0.26.4: partition existing terminal drops, never add a DNS bypass.
 assert 'for(int owner:new int[]{1051,1073,0,1000})' in egress_plan
 assert 'base.add("-o wlan0 -p "+proto+" --dport 53 -m owner --uid-owner "+owner+" -j DROP")' in egress_plan
-assert 'diagnostics=1' in egress_plan and 'validationPort,true,validationDual,validationPort!=0)' in egress
+assert 'diagnostics=1' in egress_plan and 'runtime.remove(p.validationPlan())' in egress
 assert 'DNS53 Wi-Fi owner 1051=' in egress_runtime and 'other/unmatched=' in egress_runtime
 assert 'append("NAT IPv").append(f).append(" redirect UDP=")' in egress_runtime and 'IPv6 redirect not installed' in egress_runtime
 assert 'runtime.validationCounters(' not in egress
