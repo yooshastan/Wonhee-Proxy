@@ -39,8 +39,8 @@ android {
         }
     }
     namespace 'com.yooshastan.wonheeproxy'
-    compileSdk 37
-    buildToolsVersion '37.0.0'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
     sourceSets {
         // Keep historical Java paths stable for research fixtures. The old
         // release/debug variants retain their source inventory; the production
