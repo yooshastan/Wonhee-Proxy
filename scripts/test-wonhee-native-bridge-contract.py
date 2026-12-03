@@ -734,7 +734,12 @@ assert 'int total=active?prefs.getInt("activePeerCount",0):0' in ui_activity
 assert 'shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));shell.addView(nav);' in ui_activity
 assert 'styleInputs(shell);setContentView(shell);wireDraftAutosave();' in ui_activity
 assert 'this::connectFromDashboard' in ui_activity and 'this::disconnectFromDashboard' in ui_activity
-assert 'NativeAppRoutingService.running()||disconnectInProgress||rootRecoveryBusy||archiveBusy||approvedLan!=null' in ui_activity
+assert 'NativeAppRoutingService.running()||disconnectInProgress||rootRecoveryBusy||archiveBusy||approvedLan!=null' not in ui_activity
+assert 'shell.setForceDarkAllowed(false)' in ui_activity
+assert 'if(notice!=null&&"Starting…".contentEquals(notice.getText()))' in ui_activity
+assert 'if(active)notice.setText("");' in ui_activity
+assert ui_activity.index('tunnelOverview=label(dashboard,') < ui_activity.index('underlayStatus=label(dashboard,')
+assert 'Advanced connection diagnostics' in ui_activity and 'Developer connection tests' not in ui_activity
 assert 'appearance_v1' in ui_activity and 'PRIMARY_TEXT' in ui_activity
 # Appearance is independent of VPN and LAN authorization state. In-place repaint
 # must preserve current views, selected tab, spinner choices and live approvals.
