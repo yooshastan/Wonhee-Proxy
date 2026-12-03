@@ -659,7 +659,10 @@ assert 'link.same(NativeLocalLanLink.unique(cm))' in trusted_lan
 assert 'putString(SALT,salt).putString(ID,id).putString(RANGE,range)' in trusted_lan
 assert ui_activity.count('restoreTrustedLanForManualConnect();')==1
 assert 'restoreTrustedLanForManualConnect();Intent config=makeIntent()' in ui_activity
-assert 'rememberedLan&&!NativeTrustedLan.matches(this,lanLink,lanRanges)' in app_routing
+assert 'rememberedLan&&lanLink!=null&&!NativeTrustedLan.matches(this,lanLink,lanRanges)' in app_routing
+assert 'LAN TRUST — selected underlay differs; continuing without LAN' in app_routing
+assert 'LAN TRUST — scope refused; continuing without LAN' in app_routing
+assert 'return replies==null?Collections.emptyList():replies' in lan_relay
 assert 'ACCESS_BACKGROUND_LOCATION' not in manifest
 assert 'if(!NativeTrustedLan.forget(this))' in ui_activity
 assert 'unregisterNetworkCallback(lanObserver)' in ui_activity

@@ -207,7 +207,9 @@ final class NativeLocalLanRelay implements AutoCloseable {
     }
     synchronized List<byte[]> poll(long now,Map<Integer,NativeAppRoutingPolicy.App> owners){
         if(!current())return Collections.emptyList();
-        List<byte[]> replies=new ArrayList<>();
+        // Idle polls and backoff skips should not allocate a result list.
+        // Keep the existing 32 ms polling cap and all proof deadlines.
+        List<byte[]> replies=null;
         Iterator<Flow> it=flows.values().iterator();
         while(it.hasNext()){
             Flow f=it.next();
@@ -217,7 +219,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
             if(f.handle<=0){
                 if(f.connectFailure||now-f.created>=PENDING_CONNECT_MS){
                     if(!f.connectFailure){pendingExpired++;failed++;}
-                    if(f.connectReset!=null){replies.add(f.connectReset);connectResets++;}
+                    if(f.connectReset!=null){if(replies==null)replies=new ArrayList<>();replies.add(f.connectReset);connectResets++;}
                     it.remove();retire(f);
                 }
                 continue;
@@ -238,12 +240,13 @@ final class NativeLocalLanRelay implements AutoCloseable {
                     if(len<28||len>1280||len>n-offset){failed++;nativeFailed++;finished=true;break;}
                     byte[] b=Arrays.copyOfRange(output,offset,offset+len);offset+=len;
                     if(!f.key.equals(NativeAppRoutingPolicy.key(b,true))){denied++;continue;}
+                    if(replies==null)replies=new ArrayList<>();
                     replies.add(b);received++;batchPackets++;f.at=now;
                 }
             }
             if(finished){it.remove();retire(f);completed++;}
         }
-        return replies;
+        return replies==null?Collections.emptyList():replies;
     }
     void linkChanged(Network n,boolean lost){
         if(!link.network.equals(n))return;
@@ -261,7 +264,7 @@ final class NativeLocalLanRelay implements AutoCloseable {
         if(!link.same(NativeLocalLanLink.fromProperties(n,properties)))close("approved link properties changed");
     }
     synchronized boolean closed(){return closed;}
-    synchronized String status(){return (closed?"Suspended · approve again for next connection · reason "+suspensionReason:!proof.valid(SystemClock.elapsedRealtime())?"Holding · verifying approved Wi-Fi":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed+" · peak/cap "+peakFlows+"/"+LIMIT+" · UID lookup/reuse "+ownerLookups+"/"+ownerReuse+" · UID total/max us "+ownerNanos/1000+"/"+ownerMaxNanos/1000+" · link proof checks "+proofChecks.get()+" total/max us "+proofNanos.get()/1000+"/"+proofMaxNanos.get()/1000+" · proof held "+proofHeld+" · reclaim reset/handshake/complete/error/idle/replaced/policy "+resetReclaimed+"/"+handshakeExpired+"/"+streamCompleted+"/"+streamFailed+"/"+idleReclaimed+"/"+replaced+"/"+policyReclaimed+" · native queue drops "+queueDrops+" · batch polls/packets "+batchPolls+"/"+batchPackets+" · empty polls "+emptyPolls+" · nonempty polls "+nonemptyPolls+" · backoff skips "+backoffSkips+" · connect resets queued "+connectResets+" · pending expired "+pendingExpired+" · proof expiry holds "+proofExpiryHolds+" · proof retired flows "+proofRetiredFlows;}
+    synchronized String status(){return (closed?"Suspended · next manual Connect rechecks approval · reason "+suspensionReason:!proof.valid(SystemClock.elapsedRealtime())?"Holding · verifying approved Wi-Fi":"Approved current Wi-Fi · active flows "+flows.size())+" · packets out/in "+sent+"/"+received+" · denied "+denied+" · failed "+failed+" · reclaimed "+completed+" · capacity denied "+capacityDenied+" · owner denied "+ownerDenied+" · policy denied "+policyDenied+" · bind/protect/connect/timeout/native/feed failures "+bindFailed+"/"+protectFailed+"/"+connectFailed+"/"+connectTimeout+"/"+nativeFailed+"/"+feedFailed+" · peak/cap "+peakFlows+"/"+LIMIT+" · UID lookup/reuse "+ownerLookups+"/"+ownerReuse+" · UID total/max us "+ownerNanos/1000+"/"+ownerMaxNanos/1000+" · link proof checks "+proofChecks.get()+" total/max us "+proofNanos.get()/1000+"/"+proofMaxNanos.get()/1000+" · proof held "+proofHeld+" · reclaim reset/handshake/complete/error/idle/replaced/policy "+resetReclaimed+"/"+handshakeExpired+"/"+streamCompleted+"/"+streamFailed+"/"+idleReclaimed+"/"+replaced+"/"+policyReclaimed+" · native queue drops "+queueDrops+" · batch polls/packets "+batchPolls+"/"+batchPackets+" · empty polls "+emptyPolls+" · nonempty polls "+nonemptyPolls+" · backoff skips "+backoffSkips+" · connect resets queued "+connectResets+" · pending expired "+pendingExpired+" · proof expiry holds "+proofExpiryHolds+" · proof retired flows "+proofRetiredFlows;}
     private void retire(Flow f){
         f.retired=true;
         if(f.handle>0){NativeLocalLanBridge.close(f.handle);f.handle=0;}

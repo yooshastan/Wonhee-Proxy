@@ -28,7 +28,7 @@ jobs:
         run: sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
       - name: Validate local qualification helpers
         run: |
-          bash -n scripts/wonhee-sign-rc4.1-local.sh
+          bash -n scripts/wonhee-sign-rc4.2-local.sh
           python3 -m py_compile scripts/wonhee-device-acceptance.py
       - name: Verify production source boundary and inventory dependencies
         run: python3 scripts/test-wonhee-production-boundary.py
@@ -43,7 +43,7 @@ jobs:
           apk="${apks[0]}"
           tools="$ANDROID_HOME/build-tools/35.0.0"
           badging="$("$tools/aapt" dump badging "$apk")"
-          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy' versionCode='222' versionName='0.36.0-rc4.1'"
+          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy' versionCode='223' versionName='0.36.0-rc4.2'"
           launchers="$(printf '%s\n' "$badging" | grep '^launchable-activity:')"
           test "$(printf '%s\n' "$launchers" | wc -l)" -eq 1
           printf '%s\n' "$launchers" | grep -F "name='com.yooshastan.wonheeproxy.NativeAppRoutingActivity'"
@@ -78,10 +78,10 @@ jobs:
             exit 1
           fi
           mkdir -p qualification
-          cp "$apk" qualification/wonhee-0.36.0-rc4.1-UNSIGNED.apk
+          cp "$apk" qualification/wonhee-0.36.0-rc4.2-UNSIGNED.apk
           (
             cd qualification
-            sha256sum wonhee-0.36.0-rc4.1-UNSIGNED.apk > SHA256SUMS
+            sha256sum wonhee-0.36.0-rc4.2-UNSIGNED.apk > SHA256SUMS
             git rev-parse HEAD > SOURCE_COMMIT
           )
           {
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/feature/batch-m-production-cleanup'
         with:
-          name: wonhee-0.36.0-rc4.1-unsigned-qualification
+          name: wonhee-0.36.0-rc4.2-unsigned-qualification
           path: qualification/
           if-no-files-found: error
           retention-days: 14

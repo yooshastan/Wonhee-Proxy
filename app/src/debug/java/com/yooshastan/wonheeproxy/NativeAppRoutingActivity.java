@@ -179,6 +179,7 @@ public final class NativeAppRoutingActivity extends Activity {
     }
     @Override protected void onDestroy(){clearLanApproval();super.onDestroy();}
     private TextView localLanReceipt;
+    private Button forgetTrustedLanButton;
     private Button localLanButton;
     private CheckBox home,allApps,singleExit;
     private Spinner fallback,dnsProvider,dnsRole,dnsMode,dnsAlternate,networkPreference,bootstrapOption,dnsStrategy;
@@ -332,7 +333,7 @@ public final class NativeAppRoutingActivity extends Activity {
         prepareUpdateProtection=button(root,"Prepare for update",()->{if(rootExperiments())prepareForUpdate();else prepareStockUpdate();});
         button(root,"Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
         button(root,"Retry Android lockdown connection",this::retryPersistentConnection);
-        label(root,"Saving persistent protection does not enable Android lockdown. Enable both Android VPN switches before retrying. For everyday VPN without lockdown, use Connect.",14);
+        label(root,"Stop Wonhee before changing Android lockdown. Changing it during a connection can replace the VPN network. Save persistent protection, then enable both Android VPN switches before retrying.",14);
         LinearLayout protectionRoot=root;
         root=fold(protectionRoot,rootExperiments()?"Protection modes & firewall":"Connection recovery");
         label(root,"Advanced protection and diagnostics",18);
@@ -467,7 +468,7 @@ public final class NativeAppRoutingActivity extends Activity {
         localLanButton=button(root,"Allow local network access",this::chooseLocalLan);
         label(root,"Direct IPv4 access to approved devices. Remember one secured Wi-Fi for future manual connects. Off during lockdown.",13);
         label(fold(root,"How LAN approval works"),"Separate from remote Home. Remembering a Wi-Fi requires optional precise location permission to recognize the secured network and access point; only a private fingerprint and range stay on this device. Network recognition is not cryptographic device authentication. A fresh verified link is required on every manual Connect. No local DNS, discovery or IPv6. Never enabled by Android lockdown or automatic recovery.",13);
-        button(root,"Forget remembered Wi-Fi",()->{
+        forgetTrustedLanButton=button(root,"Forget remembered Wi-Fi",()->{
             if(NativeAppRoutingService.running())return;
             new android.app.AlertDialog.Builder(this).setMessage("Remove remembered Wi-Fi authorization? Saved range presets are kept.")
                 .setPositiveButton("Forget",(d,b)->{if(NativeTrustedLan.forget(this)){clearLanApproval();updateLive();}})
@@ -644,6 +645,7 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean busy=NativeAppRoutingService.running();
         if(approvedLan!=null&&busy&&prefs.getString("localLanStatus","").startsWith("Suspended")&&!disconnectInProgress)clearLanApproval();
         if(localLanButton!=null){localLanButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);localLanButton.setText(approvedLan==null?"Select / approve saved LAN":"Review / remove LAN approval");}
+        if(forgetTrustedLanButton!=null){forgetTrustedLanButton.setVisibility(NativeTrustedLan.saved(this)?View.VISIBLE:View.GONE);forgetTrustedLanButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);}
         if(localLanReceipt!=null)localLanReceipt.setText(busy?"Local LAN · "+getSharedPreferences(NativeAppRoutingService.PREFS,MODE_PRIVATE).getString("localLanStatus","Not active"):approvedLan==null?(NativeTrustedLan.saved(this)?"Remembered Wi-Fi · rechecked on manual Connect":"Off · "+savedLanRanges().size()+" saved LAN range(s) · select and approve"):"Next Connect · approved "+approvedLanRanges+(trustedLan?" · remembered Wi-Fi":rememberLan?" · current live link":" · once"));
         int heldRole=prefs.getInt("isolationRole",-1);
         long holdSeconds=Math.max(0,(prefs.getLong("isolationUntil",0)-android.os.SystemClock.elapsedRealtime()+999)/1000);
@@ -1494,6 +1496,14 @@ public final class NativeAppRoutingActivity extends Activity {
         String homeDns=useHome?draft.getString(HOME_DNS,""):"";
         if(useHome){NativePeerProfiles.requireSavedHomeRoute(this,cidr);NativePeerProfiles.requireSavedHomeDns(this,cidr,homeDns);}
         NativeAppRoutingPolicy.forHomeRanges(useHome?cidr:null,def,cat,proto,requestedCount);
+        // A remembered approval is optional: if no longer eligible, don't
+        // prevent an otherwise valid VPN-only manual connection.
+        if(trustedLan&&approvedLan!=null){
+            boolean allowed=manualLanAllowed()&&lanObserver!=null&&approvedLan.same(NativeLocalLanLink.unique(getSystemService(android.net.ConnectivityManager.class)));
+            if(allowed)try{new NativeLocalLanPolicy.Scope(approvedLan.network.getNetworkHandle(),1,approvedLanRanges,approvedLan.ranges,useHome?cidr:"");}
+            catch(IllegalArgumentException e){allowed=false;}
+            if(!allowed)clearLanApproval();
+        }
         if(approvedLan!=null){
             if(rootGuardSelected()||!allApps.isChecked())throw new NativePeerProfiles.Rejected("LAN_MANUAL_STANDARD_ONLY");
             if(lanObserver==null||!approvedLan.same(NativeLocalLanLink.unique(getSystemService(android.net.ConnectivityManager.class))))

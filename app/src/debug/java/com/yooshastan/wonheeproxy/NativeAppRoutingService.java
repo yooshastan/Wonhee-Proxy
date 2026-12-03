@@ -74,7 +74,7 @@ public final class NativeAppRoutingService extends VpnService {
     private String localLanStatus(){NativeLocalLanRelay relay=localLan;return relay==null?"Off":relay.status();}
     private void retireLocalLan(){NativeLocalLanRelay relay=localLan;if(relay!=null)relay.close();}
     private boolean localLanFast(Network n){
-        return !stopping&&!persistentSession&&n!=null&&n.equals(underlay)&&tun!=null
+        return !stopping&&!revoked&&!captureLossLatched&&!persistentSession&&n!=null&&n.equals(underlay)&&tun!=null
             &&internetReady()&&isolationRole<0&&!roleRetry[0].pending&&!roleRetry[1].pending;
     }
     private boolean localLanLive(Network n){
@@ -735,14 +735,22 @@ public final class NativeAppRoutingService extends VpnService {
                 if(persistentSession||rootGuard||isAlwaysOn()||isLockdownEnabled()||!intent.getBooleanExtra("allApps",false))
                     throw new NativePeerProfiles.Rejected("LAN_MANUAL_STANDARD_ONLY");
                 lanLink=NativeLocalLanLink.read(cm(),underlay);
-                if(lanLink==null||lanLink.network.getNetworkHandle()!=intent.getLongExtra("localLanNetwork",0)
-                    ||!lanLink.ranges.equals(intent.getStringExtra("localLanConnected"))
-                    ||!lanLink.local.equals(intent.getStringExtra("localLanAddress"))
-                    ||!lanLink.iface.equals(intent.getStringExtra("localLanInterface")))
-                    throw new NativePeerProfiles.Rejected("LAN_LINK_CHANGED");
-                try{lanScope=new NativeLocalLanPolicy.Scope(lanLink.network.getNetworkHandle(),1,lanRanges,lanLink.ranges,homeCidr);}
-                catch(IllegalArgumentException e){throw new NativePeerProfiles.Rejected("LAN_SCOPE_REFUSED");}
-                if(rememberedLan&&!NativeTrustedLan.matches(this,lanLink,lanRanges)){
+                boolean linkMatches=lanLink!=null&&lanLink.network.getNetworkHandle()==intent.getLongExtra("localLanNetwork",0)
+                    &&lanLink.ranges.equals(intent.getStringExtra("localLanConnected"))
+                    &&lanLink.local.equals(intent.getStringExtra("localLanAddress"))
+                    &&lanLink.iface.equals(intent.getStringExtra("localLanInterface"));
+                if(!linkMatches){
+                    if(!rememberedLan)throw new NativePeerProfiles.Rejected("LAN_LINK_CHANGED");
+                    lanLink=null;Log.i(TAG,"LAN TRUST — selected underlay differs; continuing without LAN");
+                }
+                if(lanLink!=null){
+                    try{lanScope=new NativeLocalLanPolicy.Scope(lanLink.network.getNetworkHandle(),1,lanRanges,lanLink.ranges,homeCidr);}
+                    catch(IllegalArgumentException e){
+                        if(!rememberedLan)throw new NativePeerProfiles.Rejected("LAN_SCOPE_REFUSED");
+                        lanLink=null;lanScope=null;Log.i(TAG,"LAN TRUST — scope refused; continuing without LAN");
+                    }
+                }
+                if(rememberedLan&&lanLink!=null&&!NativeTrustedLan.matches(this,lanLink,lanRanges)){
                     lanLink=null;lanScope=null;Log.i(TAG,"LAN TRUST — identity unavailable; continuing without LAN");
                 }
             }
@@ -861,6 +869,7 @@ public final class NativeAppRoutingService extends VpnService {
                 }
             }
             lastVerifiedUnderlay=physicalLabel(underlay);lastAndroidValidated=usable(underlay);
+            heapReceipt("FORWARDING_BEGIN");
             stage="forwarding";qualificationEvent("FORWARDING_BEGIN");report("ACTIVE — "+(homeUnavailable()?2:count)+" verified peers; "+(allApps?"all-app preview":apps.length+" selected apps")+"; configured "+NativeDnsTransportPolicy.LABELS[dnsMode]+" · "+dnsRouteLabel()+"; hosts="+blocklist.size()+"; IPv6 blocked");
             long nextReport=0,nextHealth=0,lastPacketWork=SystemClock.elapsedRealtime();
             while(!stopping){
@@ -945,7 +954,7 @@ public final class NativeAppRoutingService extends VpnService {
                     final String lostReason="CAPTURE LOST — VPN capture unconfirmed ("+stage+"/"+why+"); blocking cannot be guaranteed; press Stop";
                     // Publish loss before potentially slow DNS/peer teardown. A
                     // later visible network is not evidence of uninterrupted capture.
-                    if(!captureIntact()){captureLossLatched=true;report(lostReason);}
+                    if(!captureIntact()){captureLossLatched=true;retireLocalLan();report(lostReason);}
                     retireDns();
                     if(!closePeers())cleanupFailed=true;
                     if(!captureIntact())captureLossLatched=true;
