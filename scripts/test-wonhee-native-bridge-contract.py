@@ -846,3 +846,14 @@ assert 'case dualwg.RouteReplyUnowned:return -5' in go
 assert 'case dualwg.RouteReplyExpired:return -6' in go
 assert 'if(n==-4||n==-5||n==-6){foreignReply++;nativeReplyDrop[i]++;' in app_routing
 assert 'nativeInvalidReplyDrop[i]++' in app_routing and 'nativeUnownedReplyDrop[i]++' in app_routing and 'nativeExpiredReplyDrop[i]++' in app_routing
+
+# RC5.3: uncertain observation holds and retires sockets, but does not stop retry.
+assert 'if(!acceptObservation(verifyLink()))return;' in lan_relay
+assert 'if(!acceptObservation(verifyLink()))return -1;' in lan_relay
+assert 'if(observed==Observation.UNCERTAIN){holdUncertainProof();return false;}' in lan_relay
+assert 'if(observed==Observation.RETIRE){close(' in lan_relay
+hold=lan_relay.split('private synchronized void holdUncertainProof(){',1)[1].split('private boolean acceptObservation',1)[0]
+assert 'proof.hold();' in hold and 'retire(f);flows.clear();' in hold and 'shutdown' not in hold
+assert 'if(lost)close("approved Wi-Fi lost");' in lan_relay
+assert 'if(!NativeLocalLanLink.validCapabilities(caps))close(' in lan_relay
+assert 'return isAlwaysOn()||isLockdownEnabled();' in app_routing

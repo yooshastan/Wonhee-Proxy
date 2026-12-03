@@ -80,6 +80,13 @@ public final class NativeAppRoutingService extends VpnService {
         return !stopping&&!revoked&&!captureLossLatched&&!persistentSession&&n!=null&&n.equals(underlay)&&tun!=null
             &&internetReady()&&isolationRole<0&&!roleRetry[0].pending&&!roleRetry[1].pending;
     }
+    // Confirmed restrictions retire the LAN session; a Binder exception is
+    // uncertainty, never permission. localLanLive still must succeed.
+    boolean localLanHardDenied(Network n){
+        if(!localLanFast(n))return true;
+        try{return isAlwaysOn()||isLockdownEnabled();}
+        catch(RuntimeException e){return false;}
+    }
     private boolean localLanLive(Network n){
         try{return localLanFast(n)&&!isAlwaysOn()&&!isLockdownEnabled()&&captureIntact();}
         catch(RuntimeException e){return false;}
