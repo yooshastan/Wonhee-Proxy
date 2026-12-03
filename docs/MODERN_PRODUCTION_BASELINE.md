@@ -20,3 +20,6 @@ RC4.3/224 (b195ca929074f71e3c821bda718a3383293fd9cd) remains the frozen LAN comp
 - https://developer.android.com/privacy-and-security/local-network-permission
 - https://developer.android.com/build/releases/agp-9-5-0-release-notes
 - https://developer.android.com/ndk/downloads
+
+### Native migration iteration 2
+The first probe resolved Go 1.27.4 and quic-go 0.66.0, but compilation failed on removed quic.Connection/EarlyConnection types. Migrate the three production references to *quic.Conn (same protected PacketConn, endpoint, TLS 1.3, explicit HTTP/3 handshake wait, timeout, cancellation and no redial). Baseline scan now uses an isolated original-source worktree and prepares module checksums before scanning. Record resolved module files for review. This branch is intentionally not a normal APK candidate until module pins/checksums and all normal build workflows are reconciled.

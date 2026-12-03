@@ -13,6 +13,8 @@ jobs:
       GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.4'
@@ -22,14 +24,22 @@ jobs:
         run: |
           mkdir -p ../modernization-evidence
           go version | tee ../modernization-evidence/go-version.txt
-          go list -m all | tee ../modernization-evidence/baseline-modules.txt
+          evidence="$(cd ../modernization-evidence && pwd)"
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          set +e
-          "$(go env GOPATH)/bin/govulncheck" ./... > ../modernization-evidence/baseline-scan.txt 2>&1
-          rc=$?
-          set -e
-          echo "$rc" > ../modernization-evidence/baseline-scan-exit.txt
-          cat ../modernization-evidence/baseline-scan.txt
+          git worktree add --detach "$RUNNER_TEMP/modern-baseline" b195ca929074f71e3c821bda718a3383293fd9cd
+          (
+            cd "$RUNNER_TEMP/modern-baseline/native"
+            go mod tidy
+            go mod verify
+            go list -m all | tee "$evidence/baseline-modules.txt"
+            set +e
+            "$(go env GOPATH)/bin/govulncheck" ./... > "$evidence/baseline-scan.txt" 2>&1
+            rc=$?
+            set -e
+            echo "$rc" > "$evidence/baseline-scan-exit.txt"
+            cat "$evidence/baseline-scan.txt"
+          )
+          git worktree remove --force "$RUNNER_TEMP/modern-baseline"
       - name: Resolve pinned modern QUIC dependency
         working-directory: native
         run: |
@@ -41,11 +51,13 @@ jobs:
           go list -m all > ../modernization-evidence/modern-modules.txt
           git diff -- go.mod go.sum > ../modernization-evidence/module-upgrade.patch
           cp go.mod go.sum ../modernization-evidence/
+          echo 'MODERN_GO_MOD_BEGIN'; cat go.mod; echo 'MODERN_GO_MOD_END'
+          echo 'MODERN_GO_SUM_BEGIN'; cat go.sum; echo 'MODERN_GO_SUM_END'
       - name: Native race and protocol regression
         working-directory: native
         run: |
           set -o pipefail
-          go test -race -count=1 ./... 2>&1 | tee ../modernization-evidence/race-tests.txt
+          go test -mod=readonly -race -count=1 ./... 2>&1 | tee ../modernization-evidence/race-tests.txt
       - name: Android ARM64 cross compile
         working-directory: native
         env:
