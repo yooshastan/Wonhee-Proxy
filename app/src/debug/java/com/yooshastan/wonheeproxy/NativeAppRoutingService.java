@@ -246,7 +246,8 @@ public final class NativeAppRoutingService extends VpnService {
             if(persistentSession){
                 try{chosen=NativeLockdownSnapshot.restore(this);}
                 catch(Exception|LinkageError failure){
-                    report("NOT STARTED — saved lockdown configuration missing, changed or invalid; check Protection and Android VPN settings");
+                    boolean retired=failure instanceof NativePeerProfiles.Rejected&&"EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD".equals(((NativePeerProfiles.Rejected)failure).code);
+                    report(retired?"NOT STARTED — legacy Enhanced configuration retired; resolve any owned firewall journal offline and explicitly save Standard persistent protection":"NOT STARTED — saved lockdown configuration missing, changed or invalid; check Protection and Android VPN settings");
                     serviceRunning=false;if(currentService==this)currentService=null;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return;
                 }
             }
