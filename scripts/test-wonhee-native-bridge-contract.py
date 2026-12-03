@@ -664,7 +664,14 @@ assert 'link.same(NativeLocalLanLink.unique(cm))' in trusted_lan
 assert 'putString(SALT,salt).putString(ID,id).putString(RANGE,range)' in trusted_lan
 assert ui_activity.count('restoreTrustedLanForManualConnect();')==1
 assert 'restoreTrustedLanForManualConnect();Intent config=makeIntent()' in ui_activity
-assert 'rememberedLan&&lanLink!=null&&!NativeTrustedLan.matches(this,lanLink,lanRanges)' in app_routing
+assert 'if(rememberedLan&&lanLink!=null)' in app_routing
+assert app_routing.count('NativeTrustedLan.refusal(this,lanLink,lanRanges)')==2
+assert 'lanReceipt("Not enabled · service preflight: "+refusal)' in app_routing
+assert 'lanReceipt("Not enabled · post-capture: "+refusal)' in app_routing
+assert 'config.putExtra("localLanRestoreReason",lanRestoreReason)' in ui_activity
+assert 'p.getString("localLanStatus","Not reported")' in ui_activity
+assert 'Wonhee VPN 0.34.5 · local health report' not in ui_activity
+assert 'localLanSummary' in app_routing and 'localLanSummary' in ui_activity
 assert 'LAN TRUST — selected underlay differs; continuing without LAN' in app_routing
 assert 'LAN TRUST — scope refused; continuing without LAN' in app_routing
 assert 'return replies==null?Collections.emptyList():replies' in lan_relay

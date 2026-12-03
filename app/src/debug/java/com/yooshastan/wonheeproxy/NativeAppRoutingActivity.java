@@ -118,6 +118,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private String approvedLanRanges="";
     private static final String SAVED_LAN_RANGES="saved_lan_ranges_v1";
     private boolean rememberLan,trustedLan;
+    private String lanRestoreReason="";
     private boolean rootExperiments(){return false;}
     private android.net.ConnectivityManager.NetworkCallback lanObserver;
     // Saved ranges are presets, not authorization. An explicit trusted-Wi-Fi
@@ -166,16 +167,19 @@ public final class NativeAppRoutingActivity extends Activity {
     // Only explicit Connect invokes this. Saving lockdown, offline review,
     // Android startup and tunnel recovery must never restore a saved grant.
     private void restoreTrustedLanForManualConnect(){
-        if(approvedLan!=null||!NativeTrustedLan.saved(this)||!manualLanAllowed())return;
+        lanRestoreReason="";
+        if(approvedLan!=null||!NativeTrustedLan.saved(this))return;
+        if(!manualLanAllowed()){lanRestoreReason="Manual Standard all-app mode with both Android VPN switches off required";return;}
         android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
         NativeLocalLanLink link=NativeLocalLanLink.unique(cm);
-        String ranges=NativeTrustedLan.match(this,link);
-        if(ranges==null)return;
+        NativeTrustedLan.Match match=NativeTrustedLan.check(this,link);
+        String ranges=match.range;
+        if(ranges==null){lanRestoreReason=match.reason;return;}
         try{
             new NativeLocalLanPolicy.Scope(link.network.getNetworkHandle(),1,ranges,link.ranges,home.isChecked()?homeCidr.getText().toString().trim():"");
-            if(!observeLan(link,cm))return;
+            if(!observeLan(link,cm)){lanRestoreReason="Wi-Fi observer or link unavailable";return;}
             approvedLan=link;approvedLanRanges=ranges;rememberLan=true;trustedLan=true;
-        }catch(RuntimeException e){clearLanApproval();}
+        }catch(RuntimeException e){clearLanApproval();lanRestoreReason="Saved range invalid or overlaps Home";}
     }
     @Override protected void onDestroy(){clearLanApproval();super.onDestroy();}
     private TextView localLanReceipt;
@@ -678,6 +682,7 @@ public final class NativeAppRoutingActivity extends Activity {
             +"\nPhysical network · "+(active?prefs.getString("underlay","Unknown"):"Not active")
             +"\nAndroid VPN validation · "+(active?prefs.getString("vpnAndroidValidation","Unknown"):"Not active")
             +(active&&prefs.getBoolean("wifiValidationMismatch",false)?"\nAndroid Wi-Fi check failed while VPN is validated. This does not prove leak protection or full app reachability. See Protection.":"")
+            +"\nLocal LAN · "+(active?prefs.getString("localLanSummary","Not reported"):"Not active")
             +"\nEncrypted DNS · "+(active?prefs.getString("dnsActiveConfig","Not reported"):"Not active")
             +"\nRoot firewall · "+(freshGuard?"Verified in latest service report":active?"Not verified":"No current proof")
             +"\nPeer evidence · "+(active?prefs.getString("peerEvidence","Not reported"):"Not active")
@@ -1239,7 +1244,9 @@ public final class NativeAppRoutingActivity extends Activity {
         boolean live=NativeAppRoutingService.running()&&age>=0&&age<=8000;
         String state=p.getString("state","IDLE");
         if(!NativeGuardLifecycle.liveState(state)&&!"STOPPED".equals(state)&&!"FAILED".equals(state)&&!"IDLE".equals(state))state="UNKNOWN";
-        StringBuilder out=new StringBuilder("Wonhee VPN 0.34.5 · local health report\n").append(new java.util.Date())
+        String installedVersion="Version unavailable";
+        try{installedVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+        StringBuilder out=new StringBuilder("Wonhee VPN "+installedVersion+" · local health report\n").append(new java.util.Date())
             .append("\nAndroid SDK: ").append(android.os.Build.VERSION.SDK_INT)
             .append("\nUID: ").append(android.os.Process.myUid())
             .append("\nService running: ").append(NativeAppRoutingService.running())
@@ -1256,6 +1263,10 @@ public final class NativeAppRoutingActivity extends Activity {
             .append("\nAndroid VPN validation (fresh active only): ").append(live&&"ACTIVE".equals(state)?p.getString("vpnAndroidValidation","Unknown"):"Unknown")
             .append("\nValidation DNS bridge (fresh active only): ").append(live&&"ACTIVE".equals(state)?(p.getString("validationStatus","Off").equals("Off")?"Off":"Configured; see Protection"):"Unknown")
             .append("\nProtected HTTPS check (fresh active only): ").append(live&&"ACTIVE".equals(state)?p.getString("protectedWebTest","Not tested"):"Not active")
+            .append("\nRemembered LAN saved: ").append(NativeTrustedLan.saved(this))
+            .append("\nLocal LAN (fresh active only): ").append(live&&"ACTIVE".equals(state)?p.getString("localLanStatus","Not reported"):"Not active")
+            .append("\nPhysical network (fresh active only): ").append(live&&"ACTIVE".equals(state)?p.getString("underlay","Unknown"):"Not active")
+            .append("\nHome peer available (fresh active only): ").append(live&&"ACTIVE".equals(state)&&(p.getInt("readyPeerMask",0)&4)!=0)
             .append("\nValidation losses (last recorded): ").append(p.getLong("validationLosses",0))
             .append("\nDNS provider index: ").append(p.getInt("dnsActiveProvider",-1))
             .append("\nDNS transport index: ").append(p.getInt("dnsActiveMode",-1))
@@ -1504,7 +1515,7 @@ public final class NativeAppRoutingActivity extends Activity {
             boolean allowed=manualLanAllowed()&&lanObserver!=null&&approvedLan.same(NativeLocalLanLink.unique(getSystemService(android.net.ConnectivityManager.class)));
             if(allowed)try{new NativeLocalLanPolicy.Scope(approvedLan.network.getNetworkHandle(),1,approvedLanRanges,approvedLan.ranges,useHome?cidr:"");}
             catch(IllegalArgumentException e){allowed=false;}
-            if(!allowed)clearLanApproval();
+            if(!allowed){clearLanApproval();lanRestoreReason="Approved Wi-Fi or scope changed before Connect";}
         }
         if(approvedLan!=null){
             if(rootGuardSelected()||!allApps.isChecked())throw new NativePeerProfiles.Rejected("LAN_MANUAL_STANDARD_ONLY");
@@ -1566,7 +1577,7 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         return e instanceof IllegalArgumentException?"Check Home CIDR, routing and DNS selections.":e.getClass().getSimpleName();
     }
-    private void launch(){if(rootRecoveryBusy||disconnectInProgress)return;try{restoreTrustedLanForManualConnect();Intent config=makeIntent();if(!NativeRecoveryMonitor.resumeAfterExplicitConnect(this))throw new IllegalStateException("Recovery resume not saved");startForegroundService(config);if(!rememberLan)clearLanApproval();notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
+    private void launch(){if(rootRecoveryBusy||disconnectInProgress)return;try{restoreTrustedLanForManualConnect();Intent config=makeIntent();if(!lanRestoreReason.isEmpty())config.putExtra("localLanRestoreReason",lanRestoreReason);if(!NativeRecoveryMonitor.resumeAfterExplicitConnect(this))throw new IllegalStateException("Recovery resume not saved");startForegroundService(config);if(!rememberLan)clearLanApproval();notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
     private void renameProfile(int slot){
         if(slot<0||slot>=3||!profileInventoryReady||!profilePresent[slot]||NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress)return;
         final String identity=profileIdentities[slot];

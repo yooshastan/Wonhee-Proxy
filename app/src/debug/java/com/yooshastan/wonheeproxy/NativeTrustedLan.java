@@ -115,13 +115,26 @@ final class NativeTrustedLan {
         catch(InterruptedException e){Thread.currentThread().interrupt();return "Wi-Fi check interrupted";}
         catch(Exception|LinkageError e){return "Android Wi-Fi identity unavailable";}
     }
-    static String match(Context c,NativeLocalLanLink link){
+    static final class Match {
+        final String range,reason;
+        Match(String range,String reason){this.range=range;this.reason=reason;}
+    }
+    static Match check(Context c,NativeLocalLanLink link){
         SharedPreferences p=prefs(c);
         String range=p.getString(RANGE,""),expected=p.getString(ID,"");
-        if(range.isEmpty()||expected.isEmpty())return null;
-        try{return expected.equals(fingerprint(c,link,p.getString(SALT,null)))?range:null;}
-        catch(InterruptedException e){Thread.currentThread().interrupt();return null;}
-        catch(Exception|LinkageError e){return null;}
+        if(range.isEmpty()||expected.isEmpty())return new Match(null,"No remembered authorization");
+        try{
+            return expected.equals(fingerprint(c,link,p.getString(SALT,null)))
+                ?new Match(range,"Matched")
+                :new Match(null,"Saved Wi-Fi identity differs");
+        }catch(IdentityFailure e){return new Match(null,e.getMessage());}
+        catch(InterruptedException e){Thread.currentThread().interrupt();return new Match(null,"Wi-Fi check interrupted");}
+        catch(Exception|LinkageError e){return new Match(null,"Android Wi-Fi identity unavailable");}
     }
+    static String match(Context c,NativeLocalLanLink link){return check(c,link).range;}
     static boolean matches(Context c,NativeLocalLanLink link,String range){return range!=null&&range.equals(match(c,link));}
+    static String refusal(Context c,NativeLocalLanLink link,String range){
+        Match m=check(c,link);
+        return m.range==null?m.reason:!m.range.equals(range)?"Saved range differs":null;
+    }
 }
