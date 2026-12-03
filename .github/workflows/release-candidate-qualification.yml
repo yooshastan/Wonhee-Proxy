@@ -2,7 +2,7 @@ name: Wonhee production-identity candidate qualification
 
 on:
   push:
-    branches: ['fix/rc3-lan-security-qualification']
+    branches: ['fix/rc3-lan-security-qualification', 'feature/batch-m-production-cleanup']
   workflow_dispatch:
 
 permissions:
@@ -54,9 +54,16 @@ jobs:
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/wonhee-candidate-manifest.txt
           grep -F 'NativeAppRoutingService' /tmp/wonhee-candidate-manifest.txt
           grep -F 'android.permission.BIND_VPN_SERVICE' /tmp/wonhee-candidate-manifest.txt
-          grep -F 'RootlabApplication' /tmp/wonhee-candidate-manifest.txt
-          if grep -E 'RootlabTwoPeerActivity|RootlessNativePeer(Activity|Service)|RootlabReadinessActivity|RootDualKernelActivity|RootMultiKernelActivity' /tmp/wonhee-candidate-manifest.txt; then
+          grep -F 'android.app.Application' /tmp/wonhee-candidate-manifest.txt
+          if grep -E 'Rootlab[A-Za-z]+|RootlessNative(Peer|Transport|TunPump)(Activity|Service)|RootDualKernelActivity|RootMultiKernelActivity|WonheeDashboardPreviewActivity|\\.(VpnActivity|TunnelProfileSettingsActivity|AppRoutingActivity|AppProtocolRulesActivity|MainActivity)"' /tmp/wonhee-candidate-manifest.txt; then
             echo "Unexpected legacy lab component in candidate" >&2
+            exit 1
+          fi
+          analyzer="$(find "$ANDROID_HOME/cmdline-tools" -type f -name apkanalyzer -print -quit)"
+          test -x "$analyzer"
+          "$analyzer" dex packages --defined-only "$apk" > /tmp/wonhee-candidate-dex.txt
+          if grep -E 'Rootlab[A-Za-z]+|RootlessNative(Peer|Transport|TunPump)[A-Za-z]+|RootlessTunTestPacketRouter' /tmp/wonhee-candidate-dex.txt; then
+            echo "Retired standalone lab class still defined in production DEX" >&2
             exit 1
           fi
           "$tools/zipalign" -c -P 16 4 "$apk"
@@ -79,6 +86,7 @@ jobs:
             echo "- Runtime equivalence, lab-entry-point review, signing, device qualification and release approval remain outstanding."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/fix/rc3-lan-security-qualification'
         with:
           name: wonhee-0.36.0-rc3.1-unsigned-qualification
           path: qualification/
