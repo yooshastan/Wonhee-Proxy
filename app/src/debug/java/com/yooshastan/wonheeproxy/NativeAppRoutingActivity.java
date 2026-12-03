@@ -37,6 +37,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private boolean darkAppearance;
     private LinearLayout appearanceShell;
     private TextView connectionMode, tunnelOverview, tunnelImportStatus;
+    private final TextView[] tunnelBadges=new TextView[3];
     private void applyAppearance(){
         int appearance=draft.getInt("appearance_v1",0);
         boolean dark=appearance==2||(appearance==0&&(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES);
@@ -66,6 +67,7 @@ public final class NativeAppRoutingActivity extends Activity {
         for(int i=0;i<tabs.length;i++){
             tabs[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==page?ACCENT:SURFACE));
             tabs[i].setTextColor(i==page?PRIMARY_TEXT:INK);
+            tabs[i].setCompoundDrawablesWithIntrinsicBounds(null,navIcon(i,i==page?PRIMARY_TEXT:INK),null,null);
         }
     }
     private void recolorAppearance(View view,int oldCard,int oldSurface,int oldPink,int oldMuted){
@@ -194,8 +196,8 @@ public final class NativeAppRoutingActivity extends Activity {
         label(header,"WONHEE VPN  ·  "+installedVersion,12);
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(4),dp(8),dp(8));
         for(int i=0;i<tabs.length;i++){
-            final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
-            t.setOnClickListener(v->showPage(at));LinearLayout.LayoutParams navParams=new LinearLayout.LayoutParams(0,dp(48),1);navParams.setMargins(dp(2),0,dp(2),0);nav.addView(t,navParams);tabs[i]=t;
+            final int at=i;Button t=new Button(this);t.setAllCaps(false);t.setText(i==3?"Protect":SECTIONS[i]);t.setContentDescription(SECTIONS[i]);t.setSingleLine(true);t.setCompoundDrawablePadding(dp(2));t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);t.setMinWidth(0);t.setMinimumWidth(0);t.setPadding(dp(2),0,dp(2),0);t.setBackground(round(SURFACE,14));
+            t.setOnClickListener(v->showPage(at));LinearLayout.LayoutParams navParams=new LinearLayout.LayoutParams(0,dp(60),1);navParams.setMargins(dp(2),0,dp(2),0);nav.addView(t,navParams);tabs[i]=t;
         }
         scroll=new ScrollView(this);scroll.setFillViewport(true);shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));shell.addView(nav);
         android.widget.FrameLayout holder=new android.widget.FrameLayout(this);scroll.addView(holder);
@@ -207,6 +209,11 @@ public final class NativeAppRoutingActivity extends Activity {
         connectionMode=label(dashboard,"STANDARD · NEXT CONNECTION",12);connectionMode.setGravity(android.view.Gravity.CENTER);
         headline=label(dashboard,"Disconnected",28);headline.setGravity(android.view.Gravity.CENTER);headline.setTypeface(null,android.graphics.Typeface.BOLD);headline.setPadding(dp(14),dp(16),dp(14),dp(8));headline.setBackground(round(SURFACE,18));
         tunnelOverview=label(dashboard,"Tunnel status · not connected",15);
+        LinearLayout peerCards=new LinearLayout(this);peerCards.setOrientation(LinearLayout.HORIZONTAL);dashboard.addView(peerCards);
+        for(int i=0;i<3;i++){
+            TextView badge=new TextView(this);badge.setTextColor(INK);badge.setTextSize(12);badge.setGravity(android.view.Gravity.CENTER);badge.setPadding(dp(5),dp(10),dp(5),dp(10));badge.setBackground(round(SURFACE,14));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(2),dp(2),dp(2),dp(4));peerCards.addView(badge,lp);badge.setVisibility(View.GONE);tunnelBadges[i]=badge;
+        }
         underlayStatus=label(dashboard,"Physical connection · disconnected",14);
         speed=label(dashboard,"↓ 0 B/s   ↑ 0 B/s",20);speed.setPadding(dp(12),dp(12),dp(12),dp(8));
         blocked=label(dashboard,"Blocked DNS · 0",17);blocked.setPadding(dp(12),dp(8),dp(12),dp(12));blocked.setBackground(round(PINK,14));
@@ -244,11 +251,11 @@ public final class NativeAppRoutingActivity extends Activity {
         button(homeTools,"Enable traffic notification",()->{if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},8330);else notice.setText("Notification permission already available.");});
         root=pages[1];
         label(root,"Your connections",23);
-        label(root,"Use your own WireGuard configurations. Choose one exit, two exits, or two exits plus your private Home network.",14);
+        label(root,"Bring your own WireGuard profiles. Connect one exit, two exits, or two exits plus Home.",13);
         label(root,"1 · Choose your connection",18);
         topologyButton=button(root,"Choose connection type",this::chooseTopology);
         label(root,"2 · Import your encrypted WireGuard profiles",18);
-        label(root,"Importing a profile saves it. Only the connection type you choose determines which tunnels are enabled. You can keep unused profiles for later.",14);
+        label(root,"Profiles are saved encrypted; connection type selects which ones are used.",13);
         profiles=label(root,"",14);
         tunnelImportStatus=label(root,"",14);
         button(root,"Verify saved profiles",this::showProfileAudit);
@@ -270,18 +277,21 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"3 · Home networks (only needed for A + B + Home)",18);
         homeCidr=new EditText(this);homeCidr.setSingleLine(false);homeCidr.setSaveEnabled(false);homeCidr.setHint("No confirmed Home networks");homeCidr.setText(restoreHomeSelection());homeCidr.setKeyListener(null);homeCidr.setFocusable(false);homeCidr.setContentDescription("Home network review; use Configure your home network to edit");root.addView(homeCidr);
         button(root,"Configure your home network",this::pickHomeRoute);
-        label(root,"Effective Home networks only · separate multiple ranges with commas. The imported profile is unchanged. IPv6 remains blocked in this preview.",13);
+        label(root,"Choose private IPv4 destinations for Home. Imported profiles stay unchanged.",13);
         label(root,"Default Internet exit",15);fallback=spinner(root,new String[]{"Exit A","Exit B"},draft.getInt("default",0));
         LinearLayout tunnelRoot=root;root=fold(tunnelRoot,"Advanced connection & peer health");
         label(root,"Secure endpoint bootstrap (before VPN)",15);
         bootstrapOption=spinner(root,NativeEndpointBootstrap.OPTIONS,draft.getInt("bootstrapOption",0));
-        label(root,"Default Cloudflare DoH is the tested control. Alternatives are explicit, no fallback. Overrides apply only to hostname profiles. For a saved numeric endpoint, re-import the profile with the corrected endpoint.",13);
+        label(root,"Secure hostname lookup before connecting. No automatic fallback.",13);
+        label(fold(root,"Endpoint lookup details"),"Cloudflare DoH is the tested default. Overrides are numeric addresses for hostname profiles only. Re-import a numeric endpoint profile to change its address.",13);
         label(root,"Physical connection preference",15);
         networkPreference=spinner(root,NativeUnderlayPolicy.LABELS,draft.getInt("networkPreference",NativeUnderlayPolicy.WIFI_FIRST));
-        label(root,"Wi-Fi or cellular preferences use the other eligible network if needed. With the root guard active, a candidate can be tried even without Android validation, but fresh authenticated peer handshakes are required. Prefer Wi-Fi returns to eligible Wi-Fi after a stable selection and cooldown. Alternate trials have a 15-second handshake budget; failures prefer the prior eligible link. Android best available does not guarantee return to Wi-Fi. Migration requires automatic recovery. Changes apply on next Start.",13);
+        label(root,"Prefer a network and recover through an eligible alternative.",13);
+        label(fold(root,"Network recovery details"),"Changes apply next Connect. Automatic recovery is required for migration. A verified Android lockdown session may try an eligible unvalidated network; authenticated handshakes are required. Prefer Wi-Fi returns after a stable selection and cooldown. Alternate trials have a 15-second budget; failures prefer the prior eligible link. Android best available does not guarantee Wi-Fi return.",13);
         label(root,"Live peer evidence",18);
         peerDetailsStatus=label(root,"Not active",14);
-        label(root,"All enabled Internet exits must authenticate. If Home alone is unavailable after the handshake budget, its traffic stays blocked; the existing Home peer remains open for authentication. Peer handshake age and encrypted byte counters are transport evidence, not proof that every app can reach its destination. Use Prefer Wi-Fi for automatic Wi-Fi return. Controlled recovery tries the current eligible network first.",13);
+        label(root,"Internet exits must authenticate. Unavailable Home traffic stays blocked.",13);
+        label(fold(root,"Reading peer evidence"),"Home can authenticate later on its existing peer. Handshake age and encrypted byte counters do not prove app reachability. Controlled recovery tries the current eligible network first.",13);
         root=tunnelRoot;
         button(root,"Save & return home",()->{try{confirmHomeSelection();save();showPage(0);}catch(Exception e){new android.app.AlertDialog.Builder(this).setMessage(preflightReason(e)).setPositiveButton("OK",null).show();}});
         root=pages[3];
@@ -298,9 +308,10 @@ public final class NativeAppRoutingActivity extends Activity {
         LinearLayout protectionRoot=root;
         root=fold(protectionRoot,rootExperiments()?"Protection modes & firewall":"Connection recovery");
         label(root,"Advanced protection and diagnostics",18);
-        label(root,"Local UDP and TCP DNS use the selected authenticated encrypted transport and DNS routing strategy. DoT and QUIC reuse authenticated connections. No transport fallback. Application-owned DoH is not intercepted. Captured IPv6 is blocked. Standard uses the Android VPN; enable Android Always-on and Block connections without VPN for persistent protection.",14);
+        label(root,"Managed DNS is encrypted; captured IPv6 is blocked. App-owned DoH is not intercepted.",13);
+        label(fold(root,"DNS and protection limits"),"Local UDP and TCP DNS use the configured authenticated transport without fallback. DoT and QUIC reuse connections. For persistent protection, enable Android Always-on and Block connections without VPN.",13);
         autoRecovery=new CheckBox(this);autoRecovery.setText("Recover tunnels automatically while VPN remains established");autoRecovery.setChecked(draft.getBoolean("autoRecovery",true));root.addView(autoRecovery);
-        label(root,"Recovery keeps selected apps inside the existing TUN. It uses the current session's endpoints and stops after five attempts. No protection guarantee if Android revokes or kills VPN.",13);
+        label(root,"Recovery holds captured traffic while retrying, up to five attempts. Android revocation or termination can remove protection.",13);
         if(rootExperiments())label(root,"Operating mode · Standard or Enhanced",18);
         // Preserve the existing draft and service intent keys. Strict wins if
         // a legacy draft had conflicting selections; never auto-start VPN.
@@ -346,7 +357,8 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         root=fold(protectionRoot,"Startup, recovery & Android lockdown");
         label(root,"Persistent protection · Android Always-on",18);
-        label(root,"Optional persistent all-app configuration. Stop the connection, choose Standard (VPN only), enable automatic recovery, save below, then open Android VPN settings and enable both Always-on VPN and Block connections without VPN. Android may block all app networking until the phone is unlocked and the saved tunnels authenticate. The VPN provider, system exemptions and rooted traffic are outside a universal lockdown guarantee. To release networking, disable both Android settings, then Stop or recover retained rules. No root boot script is installed.",13);
+        label(root,"Save an all-app configuration with recovery enabled, then enable both Android VPN switches. Networking may be blocked until unlock and authentication.",13);
+        label(fold(root,"Lockdown limitations and stopping"),"Enable Always-on VPN and Block connections without VPN in Android. Provider traffic, system exemptions and rooted traffic are outside a universal lockdown guarantee. To release networking, disable both switches, then Stop or recover any retained legacy rules.",13);
         lockdownStatus=label(root,"Saved startup configuration · none",14);
         bootAuditStatus=label(root,"Automatic startup receipt · none",13);
         lockdownSave=button(root,"Save configuration for Android lockdown",()->{
@@ -371,8 +383,9 @@ public final class NativeAppRoutingActivity extends Activity {
         });
         button(root,"Retry saved lockdown connection",this::retryPersistentConnection);
         button(root,"Open Android VPN settings",()->startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS)));
-        label(root,"Background recovery monitor · experimental",18);
-        label(root,"Optional: an inexact Android alarm checks for a missing VPN service after a verified Android lockdown session. Up to three unattended requests and two guarded transient-hold restarts per boot or explicit re-enable. Only a verified, journaled guard and actual Android lockdown allow a transient-hold restart. Other failures remain held for inspection. Android may delay or deny background starts. No recovery without a saved eligible configuration and fresh lockdown verification; no force-stop bypass.",13);
+        label(root,"Background recovery monitor",18);
+        label(root,"Optional checks after verified lockdown can request a missing VPN service up to three times.",13);
+        label(fold(root,"Recovery monitor limits"),"Android may delay or deny alarms and starts. Requires saved eligible configuration, verified lockdown, unlock and consent. Does not bypass force-stop or restart a blocked service automatically. Other failures stay held for inspection.",13);
         recoveryMonitorStatus=label(root,NativeRecoveryMonitor.summary(this),13);
         button(root,"Enable / reset recovery monitor",()->{
             if(!NativeLockdownSnapshot.present(this)){new android.app.AlertDialog.Builder(this).setMessage("Save an Android lockdown configuration first.").setPositiveButton("OK",null).show();return;}
@@ -384,12 +397,14 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"Encrypted DNS",20);
         label(root,"Encrypted DNS protocol",14);
         dnsMode=spinner(root,NativeDnsTransportPolicy.LABELS,draft.getInt("dnsMode",0));
-        label(root,"DoT: all four providers. DoQ: Quad9 or AdGuard. DoH3: Cloudflare, Quad9 or AdGuard (experimental). Unsupported combinations are refused; select a supported provider before Start. Endpoint bootstrap is configured separately in Tunnels. No plaintext fallback.",13);
+        label(root,"Choose a supported provider and transport. No plaintext fallback.",13);
+        label(fold(root,"Supported DNS transports"),"DoT: all four providers. DoQ: Quad9 or AdGuard. DoH3: Cloudflare, Quad9 or AdGuard (experimental). Unsupported combinations are refused. Endpoint bootstrap is configured in Tunnels.",13);
         label(root,"Encrypted DNS provider",14);
         dnsProvider=spinner(root,NativeProtectedDnsRelay.NAMES,draft.getInt("dnsProvider",0));
         label(root,"Managed DNS routing",14);
         dnsStrategy=spinner(root,new String[]{"Global · one DNS exit","Follow app/DNS rules · shared resolver exit","Strict · deny unattributed DNS"},draft.getInt("dnsStrategy",0));
-        label(root,"Follow uses the app's active route or explicit DNS port override. Android can hide the originating app behind a shared resolver. Follow sends these unattributed queries through the selected shared DNS exit; Strict drops them and may break Android DNS. Both split modes use separate encrypted caches/connections per exit. No failover.",13);
+        label(root,"Follow uses app routing; Strict blocks unattributed DNS and may disrupt apps.",13);
+        label(fold(root,"DNS routing explained"),"Global uses one DNS exit. Follow honors active app or explicit DNS port routes, using the shared exit for unattributed requests. Strict drops unattributed requests. Split modes keep separate encrypted caches and connections per exit. No failover.",13);
         label(root,"Global / shared resolver exit (unused in Strict)",14);
         dnsRole=spinner(root,new String[]{"Exit A","Exit B"},draft.getInt("dnsRole",0));
         label(root,"Provider address",14);
@@ -422,7 +437,8 @@ public final class NativeAppRoutingActivity extends Activity {
         label(root,"Local network access",18);
         localLanReceipt=label(root,"Off · approve the current Wi-Fi for the next manual connection",14);
         localLanButton=button(root,"Allow local network access",this::chooseLocalLan);
-        label(root,"Optional direct IPv4 TCP/UDP to approved connected devices. Separate from remote Home. Save a LAN range and approve it on the current Wi-Fi. Saved approval can be reused for manual reconnects only while this exact Wi-Fi link is continuously observed. A changed or unobserved link requires approval again. Never enabled by Android lockdown or automatic recovery. No local DNS, discovery or IPv6.",13);
+        label(root,"Direct IPv4 access to approved devices on your current Wi-Fi. Off during lockdown or automatic startup.",13);
+        label(fold(root,"How LAN approval works"),"Separate from remote Home. Save a LAN range and approve the live Wi-Fi link for manual connections. Approval is reusable only while the exact link is continuously observed; changes or loss of observation require reapproval. No local DNS, discovery or IPv6. Never enabled by Android lockdown or automatic recovery.",13);
         label(root,"Default Internet exit · change in Tunnels",14);
         LinearLayout routingBackup=fold(root,"Back up or restore routing rules");
         button(routingBackup,"Export routing rules (JSON)",()->{save();startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-routing-v1.json"),EXPORT_RULES);});
@@ -430,19 +446,20 @@ public final class NativeAppRoutingActivity extends Activity {
         LinearLayout routingRoot=root;
         root=fold(routingRoot,"Category routes");
         label(root,"Categories",18);
-        label(root,"Explicit blocks win, then authorized Home destinations. Assign categories to Exit A or B, inherit default, or block traffic.",14);
+        label(root,"Assign categories to either exit, inherit, or block. Blocks win, then authorized Home destinations.",13);
         for(int i=0;i<categories.length;i++){
             label(root,AppUseCategories.LABELS[i],14);categories[i]=spinner(root,CHOICES,draft.getInt("cat"+i,0));
         }
         root=fold(routingRoot,"Protocol overrides");
         label(root,"Protocol overrides",18);
-        label(root,"Public TCP/UDP destination-port rules override category and app routes. Explicit blocks win; managed DNS follows the Protection routing strategy. Port names are hints, not protocol detection.",14);
+        label(root,"Public TCP/UDP port rules override app and category routes. Explicit blocks and managed DNS policy take priority.",13);
+        label(fold(root,"About port rules"),"Port names are hints, not protocol detection. Managed DNS follows the Protection routing strategy.",13);
         for(int i=0;i<protocols.length;i++){
             label(root,NativeAppRoutingPolicy.SELECTOR_NAMES[i],14);protocols[i]=spinner(root,CHOICES,draft.getInt("proto"+i,0));
         }
         root=routingRoot;
         label(root,"Installed applications",18);
-        label(root,"All-app mode needs no checked apps. Open Routing preferences to edit a category or exit. Checkboxes select apps only in limited capture mode. Changes apply at next Start.",14);
+        label(root,"Select apps only in limited capture mode. Edit categories or exits in Routing preferences. Changes apply next Connect.",13);
         LinearLayout appTools=fold(root,"App selection tools");
         button(appTools,"Use recommended all-app capture",()->{if(!allApps.isChecked())allApps.setChecked(true);});
         button(appTools,"Clear selected apps",()->{for(AppRow a:apps)a.selected.setChecked(false);});
@@ -543,6 +560,21 @@ public final class NativeAppRoutingActivity extends Activity {
         else if(view instanceof CheckBox){CheckBox c=(CheckBox)view;c.setTextColor(INK);c.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));}
         if(view instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)view;for(int i=0;i<g.getChildCount();i++)styleInputs(g.getChildAt(i));}
     }
+    // Small vector-like navigation marks; no animation or external artwork.
+    private android.graphics.drawable.Drawable navIcon(int index,int color){
+        int size=dp(20);android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(size,size,android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas=new android.graphics.Canvas(bitmap);canvas.scale(size/24f,size/24f);
+        android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);paint.setColor(color);paint.setStyle(android.graphics.Paint.Style.STROKE);paint.setStrokeWidth(1.8f);paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        android.graphics.Path path=new android.graphics.Path();
+        switch(index){
+            case 0:path.moveTo(3,11);path.lineTo(12,3);path.lineTo(21,11);path.moveTo(6,9);path.lineTo(6,21);path.lineTo(18,21);path.lineTo(18,9);break;
+            case 1:canvas.drawCircle(12,5,2.5f,paint);canvas.drawCircle(5,18,2.5f,paint);canvas.drawCircle(19,18,2.5f,paint);path.moveTo(10.5f,7.5f);path.lineTo(6.5f,15.5f);path.moveTo(13.5f,7.5f);path.lineTo(17.5f,15.5f);break;
+            case 2:path.moveTo(4,20);path.lineTo(4,12);path.lineTo(20,12);path.moveTo(16,8);path.lineTo(20,12);path.lineTo(16,16);path.moveTo(4,12);path.lineTo(4,4);path.lineTo(12,4);path.moveTo(8,1);path.lineTo(12,4);path.lineTo(8,7);break;
+            case 3:path.moveTo(12,3);path.lineTo(20,6);path.lineTo(19,14);path.quadTo(18,19,12,22);path.quadTo(6,19,5,14);path.lineTo(4,6);path.close();break;
+            default:path.moveTo(2,12);path.lineTo(7,12);path.lineTo(10,5);path.lineTo(14,19);path.lineTo(17,12);path.lineTo(22,12);break;
+        }
+        canvas.drawPath(path,paint);return new android.graphics.drawable.BitmapDrawable(getResources(),bitmap);
+    }
     private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
     private android.graphics.drawable.GradientDrawable round(int color,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     private TextView label(LinearLayout root,String value,int size){TextView v=new TextView(this);v.setText(value);v.setTextColor(INK);v.setTextSize(size);v.setLineSpacing(dp(2),1f);if(size>=18)v.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));else if(size<=13)v.setTextColor(MUTED);v.setPadding(0,dp(6),0,dp(6));root.addView(v);return v;}
@@ -555,7 +587,7 @@ public final class NativeAppRoutingActivity extends Activity {
         b.setTextColor(new android.content.res.ColorStateList(states,new int[]{MUTED,foreground}));
     }
     private Button button(LinearLayout root,String value,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(value);b.setTextColor(INK);styleButton(b,SURFACE,INK);b.setMinHeight(dp(48));b.setPadding(dp(12),dp(8),dp(12),dp(8));b.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(3),0,dp(3));root.addView(b,lp);return b;}
-    private void showPage(int next){page=next;for(int i=0;i<pages.length;i++){pages[i].setVisibility(i==next?View.VISIBLE:View.GONE);tabs[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==next?ACCENT:SURFACE));tabs[i].setTextColor(i==next?PRIMARY_TEXT:INK);}scroll.scrollTo(0,0);updateLive();}
+    private void showPage(int next){page=next;for(int i=0;i<pages.length;i++){pages[i].setVisibility(i==next?View.VISIBLE:View.GONE);tabs[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==next?ACCENT:SURFACE));tabs[i].setTextColor(i==next?PRIMARY_TEXT:INK);tabs[i].setCompoundDrawablesWithIntrinsicBounds(null,navIcon(i,i==next?PRIMARY_TEXT:INK),null,null);}scroll.scrollTo(0,0);updateLive();}
     @Override protected void onResume(){
         super.onResume();ui.removeCallbacks(tick);ui.post(tick);
         if(returningFromVpnSettings){
@@ -594,7 +626,17 @@ public final class NativeAppRoutingActivity extends Activity {
             else if(state.equals("FAILED")||state.equals("BLOCKED")||state.equals("CAPTURE_LOST")||state.equals("INACTIVE")||state.equals("STALE")||state.equals("STOPPED"))notice.setText(headline.getText());
         }
         if(connectionMode!=null)connectionMode.setText(active?"CURRENT CONNECTION":(rootGuardSelected()?"ENHANCED":"STANDARD")+" · NEXT CONNECTION");
-        if(tunnelOverview!=null){int ready=active?prefs.getInt("readyPeerMask",0):0;int total=active?prefs.getInt("activePeerCount",0):0;StringBuilder overview=new StringBuilder(active?Integer.bitCount(ready)+" / "+total+" tunnels verified":"Tunnel status · not connected");for(int i=0;i<total&&i<3;i++)overview.append("\n").append(NativePeerProfiles.SLOTS[i]).append(" · ").append((ready&(1<<i))!=0?"Authenticated":"Not verified");tunnelOverview.setText(overview.toString());}
+        if(tunnelOverview!=null){
+            int ready=active?prefs.getInt("readyPeerMask",0):0;
+            int total=active?prefs.getInt("activePeerCount",0):0;
+            tunnelOverview.setText(active?Integer.bitCount(ready)+" / "+total+" tunnels verified":"Tunnel status · not connected");
+            for(int i=0;i<tunnelBadges.length;i++){
+                TextView badge=tunnelBadges[i];if(badge==null)continue;
+                badge.setVisibility(active&&i<total?View.VISIBLE:View.GONE);
+                String peerState=heldRole==i&&holdSeconds>0?"Held":(ready&(1<<i))!=0?"Authenticated":"Not verified";
+                badge.setText(NativePeerProfiles.SLOTS[i]+"\n"+peerState);
+            }
+        }
         boolean freshGuard=active&&prefs.getString("egressGuardStatus","").startsWith("Verified");
         if(homeHealth!=null)homeHealth.setText("Session · "+(active?(prefs.getBoolean("standardLockdownProof",false)?"Standard · Android lockdown active":prefs.getBoolean("androidLockdown",false)&&freshGuard?"Enhanced · persistent protection reported active":freshGuard?"Enhanced · root guard verified":"Connected · see Protection for guard status"):"No fresh active connection")
             +"\nPhysical network · "+(active?prefs.getString("underlay","Unknown"):"Not active")

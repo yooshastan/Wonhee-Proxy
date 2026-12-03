@@ -741,6 +741,12 @@ assert 'if(active)notice.setText("");' in ui_activity
 assert ui_activity.index('tunnelOverview=label(dashboard,') < ui_activity.index('underlayStatus=label(dashboard,')
 assert 'Advanced connection diagnostics' in ui_activity and 'Developer connection tests' not in ui_activity
 assert 'appearance_v1' in ui_activity and 'PRIMARY_TEXT' in ui_activity
+assert 'How LAN approval works' in ui_activity and 'No local DNS, discovery or IPv6.' in ui_activity
+assert 'two guarded transient-hold restarts per boot' not in ui_activity
+assert 'DNS routing explained' in ui_activity and 'Strict drops unattributed requests' in ui_activity
+assert 'navIcon(i,i==next?PRIMARY_TEXT:INK)' in ui_activity
+assert 'badge.setVisibility(active&&i<total?View.VISIBLE:View.GONE)' in ui_activity
+assert 'heldRole==i&&holdSeconds>0?"Held"' in ui_activity
 # Appearance is independent of VPN and LAN authorization state. In-place repaint
 # must preserve current views, selected tab, spinner choices and live approvals.
 appearance=ui_activity.split('private void chooseAppearance(){',1)[1].split('private static final String[] SECTIONS=',1)[0]
