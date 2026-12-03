@@ -44,7 +44,9 @@ final class NativeTrustedLan {
     // One bounded, network-specific observation. Default callback dispatch is
     // on Android's connectivity thread, not the calling Activity's main thread.
     // Never scan, persist WifiInfo, or request another physical network.
+    @android.annotation.TargetApi(31)
     private static WifiInfo observe(ConnectivityManager cm,NativeLocalLanLink link)throws Exception{
+        if(Build.VERSION.SDK_INT<31)throw new IdentityFailure("Remembered Wi-Fi requires Android 12 or newer");
         CountDownLatch ready=new CountDownLatch(1);
         AtomicReference<WifiInfo> observed=new AtomicReference<>();
         ConnectivityManager.NetworkCallback callback=new ConnectivityManager.NetworkCallback(
@@ -74,6 +76,7 @@ final class NativeTrustedLan {
         }
     }
     private static String fingerprint(Context c,NativeLocalLanLink link,String salt)throws Exception{
+        if(Build.VERSION.SDK_INT<31)throw new IdentityFailure("Remembered Wi-Fi requires Android 12 or newer");
         if(!permission(c))throw new IdentityFailure("Precise location permission unavailable");
         LocationManager lm=c.getSystemService(LocationManager.class);
         if(lm==null||!lm.isLocationEnabled())throw new IdentityFailure("Android Location is off");

@@ -21,7 +21,7 @@ jobs:
           java-version: '17'
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version: '1.27.4'
       - name: Verify and compile strict root-bound encrypted DNS helper
         run: |
           bash -n scripts/build-root-doh-helper.sh
@@ -451,7 +451,7 @@ jobs:
       - uses: android-actions/setup-android@v4
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android 16 SDK
-        run: sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370"
       - name: Verify local persistent development signing and update helper
         run: |
           bash -n scripts/wonhee-dev-update.sh scripts/wonhee-stock-preflight.sh scripts/test-wonhee-stock-preflight.sh
@@ -464,7 +464,7 @@ jobs:
         run: |
           set -euo pipefail
           apk="app/build/outputs/apk/debug/app-debug.apk"
-          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
           badging="$("$aapt" dump badging "$apk")"
           printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy.rootlab01562triple1native160' versionCode='214' versionName='0.35.0-customer-experience-preview'"
           launchers="$(printf '%s\n' "$badging" | grep '^launchable-activity:')"
@@ -494,13 +494,13 @@ jobs:
           java-version: '17'
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version: '1.27.4'
       - name: Verify and compile strict root-bound encrypted DNS helper
         run: bash scripts/build-root-doh-helper.sh
       - uses: android-actions/setup-android@v4
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android SDK
-        run: sdkmanager --install "platforms;android-36" "build-tools;35.0.0"
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
       - name: Restore persistent release keystore
         env:
           SIGNING_B64: ${{ secrets.WONHEE_SIGNING_STORE_B64 }}
@@ -533,7 +533,7 @@ jobs:
             exit 1
           fi
           apk="app/build/outputs/apk/release/app-release.apk"
-          tools="$ANDROID_HOME/build-tools/35.0.0"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
           output="$("$tools/apksigner" verify --verbose --print-certs "$apk")"
           actual="$(printf '%s\n' "$output" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
           actual="${actual//:/}"

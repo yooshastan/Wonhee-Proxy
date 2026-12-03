@@ -106,7 +106,7 @@ type QuicDNSClient struct {
  parent context.Context
  stop func() bool
  closeOnce sync.Once
- doq quic.Connection
+ doq *quic.Conn
  h3 *http3.Transport
  httpClient *http.Client
  used bool
@@ -122,7 +122,7 @@ func NewQuicDNSClient(parent context.Context,pc net.PacketConn,ep DnsEndpoint,ro
  if ep.Mode==1 { c.tls.NextProtos=[]string{"doq"} } else {
   c.tls.NextProtos=[]string{http3.NextProtoH3}
   c.h3=&http3.Transport{TLSClientConfig:c.tls,QUICConfig:c.cfg,DisableCompression:true,
-   Dial:func(ctx context.Context,destination string,t *tls.Config,q *quic.Config)(quic.EarlyConnection,error){
+   Dial:func(ctx context.Context,destination string,t *tls.Config,q *quic.Config)(*quic.Conn,error){
     if c.used||destination!=net.JoinHostPort(ep.Host,"443"){return nil,errors.New("unexpected HTTP/3 redial")}
     c.used=true
     conn,err:=quic.DialEarly(ctx,boundedPacketConn{pc},c.addr,t,q);if err!=nil{return nil,handshakeError(err)}
@@ -171,7 +171,7 @@ func ExchangeQuicDNS(parent context.Context,pc net.PacketConn,ep DnsEndpoint,roo
  c,err:=NewQuicDNSClient(parent,pc,ep,roots);if err!=nil{return nil,err};defer c.Close()
  return c.Exchange(query)
 }
-func exchangeDoQStream(ctx context.Context,conn quic.Connection,q []byte)([]byte,error){
+func exchangeDoQStream(ctx context.Context,conn *quic.Conn,q []byte)([]byte,error){
  stream,err:=conn.OpenStreamSync(ctx);if err!=nil{return nil,err}
  stop:=context.AfterFunc(ctx,func(){stream.CancelRead(0);stream.CancelWrite(0)});defer stop()
  deadline,_:=ctx.Deadline();_ = stream.SetDeadline(deadline)

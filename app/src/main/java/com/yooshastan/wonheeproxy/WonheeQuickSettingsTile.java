@@ -22,10 +22,16 @@ public final class WonheeQuickSettingsTile extends TileService {
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 startActivityAndCollapse(pending);
             } else {
-                startActivityAndCollapse(open);
+                collapseLegacy(open);
             }
         } catch (RuntimeException | LinkageError unavailable) {
             // Optional shortcut must never interfere with the VPN.
         }
+    }
+    // API 34 requires PendingIntent; API 29–33 only expose the Intent overload.
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
+    @SuppressWarnings("deprecation")
+    private void collapseLegacy(Intent open){
+        if(Build.VERSION.SDK_INT<34)startActivityAndCollapse(open);
     }
 }

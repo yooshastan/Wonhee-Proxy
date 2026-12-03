@@ -1,0 +1,58 @@
+name: Modern Android tooling compatibility probe
+on:
+  push:
+    branches: [feature/modern-android-tooling]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tooling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.5'
+          cache: false
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install pinned Android SDK and NDK
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370"
+      - name: Compile production variant (probe only, never distribute)
+        env:
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/30.0.16248370
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          mkdir -p modernization-evidence
+          set -o pipefail
+          ./gradlew :app:assembleReleaseCandidate --no-daemon --console=plain --warning-mode all 2>&1 | tee modernization-evidence/assemble.txt
+      - name: Check APK alignment and SDK identity
+        run: |
+          apk="$(find app/build/outputs/apk/releaseCandidate -name '*.apk' -type f -print -quit)"
+          test -n "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > modernization-evidence/badging.txt
+      - name: Production Android lint inventory
+        run: |
+          set -o pipefail
+          ./gradlew :app:lintReleaseCandidate --no-daemon --console=plain --warning-mode all 2>&1 | tee modernization-evidence/lint.txt
+      - name: Print complete lint error inventory
+        if: always()
+        run: |
+          report=$(find app/build -name 'lint-results-releaseCandidate.txt' -type f -print -quit)
+          if [[ -n "$report" ]]; then grep -E 'Error:|Fatal:|errors, [0-9]+ warnings' "$report" || true; fi
+      - name: Preserve reports only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-tooling-review
+          path: |
+            modernization-evidence/
+            app/build/reports/lint-results-releaseCandidate.*
+            app/build/intermediates/lint_intermediate_text_report/releaseCandidate/lintReportReleaseCandidate/lint-results-releaseCandidate.txt
+          if-no-files-found: warn
