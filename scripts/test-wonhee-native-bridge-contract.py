@@ -364,7 +364,8 @@ assert 'peerEvidence=evidence.toString()' in app_routing
 assert '"PEER_HANDSHAKE_TIMEOUT".equals(why)?"; peers: "+peerEvidence' in app_routing
 assert app_routing.index('if(ready())break;', app_routing.index('stage="handshakes";')) < app_routing.index('if(!captured){tun=establishCapture(')
 assert 'return missing==null;' in app_routing
-assert 'Overrides apply only to hostname profiles' in ui_activity
+assert 'Overrides are numeric addresses for hostname profiles only.' in ui_activity
+assert 'Re-import a numeric endpoint profile to change its address.' in ui_activity
 assert 'state.equals("FAILED")&&report.contains("PEER_HANDSHAKE_TIMEOUT")' in ui_activity
 
 # 0.27.3: require both Internet peers and deny unverified Home traffic.
