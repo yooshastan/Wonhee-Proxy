@@ -46,3 +46,7 @@ The Standard VPN service no longer contains the active guard object, validation 
 ## Physically retired sources
 
 NativeValidationDnsBridge.java and NativeGuardProof.java, and the historical NativeGuardProofTest.java fixture, are removed from the active source tree. Their original implementation and fixture are retained at the pinned RC3.1 archive commit 56d8ab3e4b4825ed8017b840187087126b10eb01. Historical root proof scheduling and loopback listener assertions are retired with them; Standard lockdown, LAN proof, DNS transport and exact-owned journal recovery tests remain. NativeValidationDnsPlan and NativeValidationDnsPolicy are retained for historical journal decoding and exact rule recovery; these are not the removed listener. The larger legacy source inventory still needs a separately validated retirement of its build/test consumers.
+
+## Standalone lab source retirement
+
+All 20 retired standalone debug-lab Java classes are removed from the active tree. The original root experiments and the synthetic TUN classifier fixture and source-only preview contract remain at the pinned RC3.1 archive. Debug and candidate manifests now share the Standard component boundary; the debug package suffix is intentionally retained for side-by-side installs. The native bridge and active app-routing, DNS, LAN, profile, and lockdown tests are retained. Legacy main-source classes and their build consumers remain for the next isolated retirement step. This change requires exact-head Android and production packaging CI.

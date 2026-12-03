@@ -4,7 +4,7 @@
     <!-- Debug-only: resolve local UID ownership for explicit all-app preview. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <application
-        android:name=".RootlabApplication"
+        android:name="android.app.Application"
         tools:replace="android:name">
         <!-- No legacy normal VPN or root recovery jobs. Android Always-on may
              start only the native app routing service with an opted-in snapshot. -->
@@ -22,38 +22,16 @@
             tools:node="remove" />
         <receiver android:name=".RootMultiRecoveryBootReceiver"
             tools:node="remove" />
-        <activity android:name=".VpnActivity"
-            android:exported="false"
-            tools:replace="android:exported" />
-        <!-- Disable the ordinary Connect/Start dashboard in this diagnostic
-             variant. This is NOT the live multi-exit beta yet. -->
-        <activity
-            android:name=".WonheeDashboardPreviewActivity"
-            android:enabled="false" android:exported="false" tools:node="replace" />
-        <!-- Explicitly opted-in, debug-only independent WireGuard link pilot.
-             Neither its label nor its controls claim Android app routing. -->
-        <activity
-            android:name=".RootlabTwoPeerActivity"
-            android:exported="false"
-            android:label="Wonhee Two Exits + Home Lab">
-        </activity>
-        <!-- RootLab-only separate launcher icon. The official release
-             does not include this activity or any new root capability. -->
-        <!-- Debug-only TUN ingress experiment. It captures only this package
-             and one synthetic IPv4 benchmark route; never a default route. -->
-        <activity
-            android:name=".RootlessNativePeerActivity"
-            android:exported="false"
-            android:label="Wonhee Combined Transfer Test">
-        </activity>
-        <service android:name=".RootlessNativePeerService"
-            android:permission="android.permission.BIND_VPN_SERVICE"
-            android:exported="false" android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-initiated debug test: own-package IPv4 host routes, bounded credential-free HTTP and fixed UDP DNS probes, no default route" />
-            <!-- Explicit diagnostic starts only; not an Always-on candidate. -->
-        </service>
+        <!-- Retired kernel lab entry points must not be registered in production. -->
+        <activity android:name=".RootDualKernelActivity" tools:node="remove" />
+        <activity android:name=".RootMultiKernelActivity" tools:node="remove" />
+        <activity android:name=".VpnActivity" tools:node="remove" />
+        <activity android:name=".WonheeDashboardPreviewActivity" tools:node="remove" />
+        <activity android:name=".TunnelProfileSettingsActivity" tools:node="remove" />
+        <activity android:name=".AppRoutingActivity" tools:node="remove" />
+        <activity android:name=".AppProtocolRulesActivity" tools:node="remove" />
+        <activity android:name=".MainActivity" tools:node="remove" />
+
         <activity android:name=".NativeAppRoutingActivity"
             android:exported="true" android:label="Wonhee VPN Preview">
             <intent-filter>
@@ -73,15 +51,11 @@
             android:exported="false" android:foregroundServiceType="specialUse">
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true" />
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-initiated debug VPN for selected or all apps in current Android user, two independent encrypted exits and optional private Home route" />
+                android:value="User-initiated VPN for selected or all apps in current Android user, two independent encrypted exits and optional private Home route" />
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
-        <activity
-            android:name=".RootlabReadinessActivity"
-            android:exported="false"
-            android:label="Wonhee Multi-Exit Readiness">
-        </activity>
+        
     </application>
 </manifest>

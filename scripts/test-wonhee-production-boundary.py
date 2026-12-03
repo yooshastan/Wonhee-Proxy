@@ -46,6 +46,7 @@ def main():
              for p in (SRC / kind / "java").rglob("*.java")}
     source = {name: p.read_text() for name, p in files.items()}
     retired_names = {name for name in files if retired(name)}
+    assert not retired_names, sorted(retired_names)
     # Token-level inventory deliberately overestimates dependency closure.
     graph = {name: (set(re.findall(r"\b[A-Z][A-Za-z0-9_]*\b", data)) & files.keys()) - {name}
              for name, data in source.items()}
