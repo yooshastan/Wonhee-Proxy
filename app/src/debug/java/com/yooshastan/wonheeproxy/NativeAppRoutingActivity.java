@@ -457,13 +457,7 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Simulate tunnel failure (test guard)",()->new android.app.AlertDialog.Builder(this).setTitle("Test failure guard?").setMessage("This deliberately interrupts captured traffic until you press Stop.").setPositiveButton("Test",(d,b)->startService(new Intent(this,NativeAppRoutingService.class).setAction(NativeAppRoutingService.GUARD_TEST))).setNegativeButton("Cancel",null).show());
         root=activityRoot;
         button(root,"Return home",()->showPage(0));
-        if((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0) button(root,"Advanced diagnostics",()->new android.app.AlertDialog.Builder(this)
-            .setTitle("Advanced diagnostics — stop VPN first")
-            .setItems(new String[]{"Native transfer regression","Read-only readiness","Legacy kernel lab / Safe Stop"},(dialog,index)->{
-                Class<?> target=index==0?RootlessNativePeerActivity.class:index==1?RootlabReadinessActivity.class:RootlabTwoPeerActivity.class;
-                if(index==2)new android.app.AlertDialog.Builder(this).setTitle("Legacy kernel laboratory").setMessage("This is not the current connection screen. Use only for deliberate diagnostics or exact-owned Safe Stop of old root links. Do not start it while protected routing is active.").setPositiveButton("Open legacy lab",(d,b)->startActivity(new Intent(this,target))).setNegativeButton("Cancel",null).show();
-                else startActivity(new Intent(this,target));
-            }).setNegativeButton("Cancel",null).show());
+        // Historical lab screens are retired from the everyday VPN navigation.
         styleInputs(shell);setContentView(shell);wireDraftAutosave();showPage(0);refresh();
     }
     private LinearLayout panel(LinearLayout parent,int color){
