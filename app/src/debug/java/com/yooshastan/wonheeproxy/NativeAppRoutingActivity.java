@@ -69,7 +69,7 @@ public final class NativeAppRoutingActivity extends Activity {
         }
     }
     private void recolorAppearance(View view,int oldCard,int oldSurface,int oldPink,int oldMuted){
-        if(view instanceof Button){
+        if(view instanceof Button&&!(view instanceof CompoundButton)){
             Button button=(Button)view;
             for(Button tab:tabs)if(tab==button)return;
             styleButton(button,button==startButton?ACCENT:SURFACE,button==startButton?PRIMARY_TEXT:INK);
