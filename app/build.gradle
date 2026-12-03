@@ -44,12 +44,19 @@ android {
         // Keep historical Java paths stable for research fixtures. The old
         // release/debug variants retain their source inventory; the production
         // candidate compiles only the reviewed subset of the common sources.
-        main { java.setSrcDirs([]) }
+        main {
+            java.setSrcDirs([])
+            assets.exclude "wonhee-doh-arm64"
+        }
         debug {
             java.srcDir "src/main/java"
+            assets.srcDir "src/main/assets"
             jniLibs.srcDir "$buildDir/generated/wonheeNativeJniLibs"
         }
-        release { java.srcDir "src/main/java" }
+        release {
+            java.srcDir "src/main/java"
+            assets.srcDir "src/main/assets"
+        }
         // Reuse the accepted native implementation without copying or rewriting it.
         // This is a packaging experiment; review lab entry points before promotion.
         releaseCandidate {
