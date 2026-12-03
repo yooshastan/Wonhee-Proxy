@@ -41,6 +41,11 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew :app:lintReleaseCandidate --no-daemon --console=plain --warning-mode all 2>&1 | tee modernization-evidence/lint.txt
+      - name: Print complete lint error inventory
+        if: always()
+        run: |
+          report=$(find app/build -name 'lint-results-releaseCandidate.txt' -type f -print -quit)
+          if [[ -n "$report" ]]; then grep -E 'Error:|Fatal:|errors, [0-9]+ warnings' "$report" || true; fi
       - name: Preserve reports only
         if: always()
         uses: actions/upload-artifact@v4
@@ -49,4 +54,5 @@ jobs:
           path: |
             modernization-evidence/
             app/build/reports/lint-results-releaseCandidate.*
+            app/build/intermediates/lint_intermediate_text_report/releaseCandidate/lintReportReleaseCandidate/lint-results-releaseCandidate.txt
           if-no-files-found: warn

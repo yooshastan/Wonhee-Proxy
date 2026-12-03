@@ -27,20 +27,20 @@ android {
         }
         release {
             if (hasReleaseSigning) {
-                signingConfig signingConfigs.wonheeRelease
+                signingConfig = signingConfigs.wonheeRelease
             }
         }
         // Internal unsigned production-identity qualification only. Never distribute this variant.
         releaseCandidate {
             initWith release
             debuggable false
-            signingConfig null
+            signingConfig = null
             matchingFallbacks = ['release']
         }
     }
-    namespace 'com.yooshastan.wonheeproxy'
-    compileSdk 36
-    buildToolsVersion '36.0.0'
+    namespace = 'com.yooshastan.wonheeproxy'
+    compileSdk = 36
+    buildToolsVersion = '36.0.0'
     sourceSets {
         // Keep historical Java paths stable for research fixtures. The old
         // release/debug variants retain their source inventory; the production
@@ -222,15 +222,16 @@ android {
 
     defaultConfig {
         applicationId 'com.yooshastan.wonheeproxy'
-        minSdk 26
-        targetSdk 35
+        // Native VPN already refuses API <29; advertise the actual supported floor.
+        minSdk = 29
+        targetSdk = 35
         versionCode 108
         versionName '0.15.61-connection-setup'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
-        coreLibraryDesugaringEnabled true
+        coreLibraryDesugaringEnabled = true
     }
 }
 
