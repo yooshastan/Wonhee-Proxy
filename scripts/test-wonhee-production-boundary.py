@@ -85,6 +85,8 @@ def main():
                        re.escape(p[:-5].replace("/", ".")) + r"(?![\w.])", dex)]
             assert not present, present
             print("Explicit retired common-source DEX class absence PASS")
+    for retired_file in ("NativeValidationDnsBridge", "NativeGuardProof"):
+        assert retired_file not in files, retired_file + " must remain archived"
     assert "NativeEgressGuard" in reachable, "legacy journal safety must remain"
     print("Production boundary source checks PASS; APK absence requires packaging CI.")
 

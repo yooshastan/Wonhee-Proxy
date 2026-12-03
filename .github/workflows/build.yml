@@ -111,8 +111,6 @@ jobs:
           javac -d /tmp/wonhee-egress app/src/main/java/com/yooshastan/wonheeproxy/RootTcpProbeTarget.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardPlan.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeEgressGuardRuntime.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeValidationDnsPlan.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeValidationDnsPolicy.java app/src/debug/java/com/yooshastan/wonheeproxy/NativeProtectedDnsMessage.java core-tests/NativeValidationDnsPolicyTest.java core-tests/NativeEgressGuardPlanTest.java core-tests/NativeEgressGuardRuntimeTest.java
           java -cp /tmp/wonhee-egress com.yooshastan.wonheeproxy.NativeEgressGuardPlanTest
           java -cp /tmp/wonhee-egress com.yooshastan.wonheeproxy.NativeEgressGuardRuntimeTest
-          javac -d /tmp/wonhee-guard-proof app/src/debug/java/com/yooshastan/wonheeproxy/NativeGuardProof.java core-tests/NativeGuardProofTest.java
-          java -cp /tmp/wonhee-guard-proof com.yooshastan.wonheeproxy.NativeGuardProofTest
           javac -d /tmp/wonhee-lifecycle app/src/debug/java/com/yooshastan/wonheeproxy/NativeGuardLifecycle.java core-tests/NativeGuardLifecycleTest.java
           java -cp /tmp/wonhee-lifecycle com.yooshastan.wonheeproxy.NativeGuardLifecycleTest
           java -cp /tmp/wonhee-egress com.yooshastan.wonheeproxy.NativeValidationDnsPolicyTest

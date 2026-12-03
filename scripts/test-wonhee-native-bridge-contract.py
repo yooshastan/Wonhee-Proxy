@@ -342,13 +342,10 @@ assert 'publishUidEvidence(state,now)' in app_routing
 # 0.26.3: narrow validation bridge; no direct resolver exception.
 validation_policy = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeValidationDnsPolicy.java").read_text()
 validation_plan = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeValidationDnsPlan.java").read_text()
-validation_bridge = (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeValidationDnsBridge.java").read_text()
 assert 'VALIDATION_REQUIRES_ROOT_GUARD_AND_STRICT_DNS' in app_routing and 'VALIDATION_REQUIRES_ROOT_GUARD_AND_STRICT_DNS' in ui_activity
 assert 'NETWORK_STACK_UID=1073' in validation_policy and 'new int[]{4}' in validation_plan
 assert '-o wlan0 -p ' in validation_plan and '--dport 53 -m owner --uid-owner ' in validation_plan and '-j REDIRECT --to-ports ' in validation_plan
 assert '-j ACCEPT' not in validation_plan and '-j ACCEPT' not in egress_plan
-assert 'new byte[]{127,0,0,1}' in validation_bridge and 'active.resolveValidation(canonical,result::complete)' in validation_bridge
-assert 'result.get(3500,TimeUnit.MILLISECONDS)' in validation_bridge and 'relay!=active' in validation_bridge
 assert 'validationBridge' not in app_routing and 'NativeRoutingSafety.held(' in app_routing
 assert 'runtime.installValidation(' not in egress and 'runtime.remove(p.validationPlan())' in egress
 assert 'runtime.remove(p.validationPlan())' in egress
@@ -368,9 +365,6 @@ assert 'return rootOwner?0:NativeValidationDnsPolicy.NETWORK_STACK_UID' in valid
 assert 'dual?new int[]{4,6}:new int[]{4}' in validation_plan
 assert 'validationDual=1' in egress_plan and 'validationPlan().owner()' in egress_plan
 assert 'family==4?"127.0.0.1":"::1"' in egress_plan
-assert 'new byte[]{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}' in validation_bridge
-assert 'u6.bind(new InetSocketAddress(loop6,t.getLocalPort()))' in validation_bridge
-assert 'udpWorker6,tcpWorker6' in validation_bridge
 
 # 0.26.6: missing IPv6 NAT is not fatal to the base VPN.
 assert 'validationRoot=1' in egress_plan and 'rootOnly||dual' in egress_plan
@@ -378,7 +372,6 @@ assert 'static boolean validationDualAvailable' not in egress
 assert 'NativeEgressGuard.validationDualAvailable(this)' not in app_routing
 assert 'new NativeValidationDnsBridge(' not in app_routing
 assert 'report(stats(blockedReason))' in app_routing
-assert 'if(udp6!=null)udp6.close()' in validation_bridge
 
 # 0.26.7: no resolver dependency on current physical network type.
 assert 'validationWifi' not in app_routing
@@ -386,7 +379,6 @@ assert 'validationRelayAllowed(' not in app_routing
 assert 'validationBridge.setRelay(' not in app_routing
 assert 'dnsGeneration++;startupProbePending=true;' in app_routing
 assert 'migrationSettle(false,androidValidated,targetWifi,usable(candidate))' in app_routing
-assert 'noRelay=' in validation_bridge and 'upstreamError=' in validation_bridge and 'UDP received/sent=' in validation_bridge and 'workers=' in validation_bridge
 
 # 0.27.0: separate strict-IP crash-survival trial, narrow mode unchanged.
 assert 'getBooleanExtra("strictIpGuard",false)' in app_routing
