@@ -770,6 +770,12 @@ public final class NativeAppRoutingService extends VpnService {
         return false;
     }
     private synchronized Network vpnNetwork(){
+        // Persistent startup alone owns initial pinning. Diagnostic readers
+        // cannot accidentally pin the pre-lockdown network agent.
+        if(persistentSession&&captureNetwork==null)return null;
+        return observeVpnNetwork(true);
+    }
+    private synchronized Network observeVpnNetwork(boolean pin){
         if(tun==null||captureLossLatched||revoked)return null;
         Network found=null;
         for(Network n:cm().getAllNetworks()){
@@ -784,8 +790,33 @@ public final class NativeAppRoutingService extends VpnService {
                 found=n;break;
             }
         }
-        if(found!=null&&captureNetwork==null)captureNetwork=found;
+        if(pin){if(found!=null&&captureNetwork==null)captureNetwork=found;}
         return found;
+    }
+    private boolean awaitInitialLockdownCapture()throws InterruptedException{
+        NativeInitialCaptureGate gate=new NativeInitialCaptureGate();
+        long until=SystemClock.elapsedRealtime()+20000;
+        while(!stopping&&!revoked&&SystemClock.elapsedRealtime()<until){
+            discardCaptured();
+            // Never treat a pre-lockdown observation as the initial pin.
+            // No endpoint resolution, peer sockets, or forwarding yet.
+            Network candidate=observeVpnNetwork(false);
+            boolean authorized=lockdownActive()&&VpnService.prepare(this)==null;
+            if(gate.observe(SystemClock.elapsedRealtime(),
+                    candidate==null?0L:candidate.getNetworkHandle(),authorized)){
+                synchronized(this){
+                    if(!stopping&&!revoked&&!captureLossLatched&&captureNetwork==null
+                            &&lockdownActive()&&VpnService.prepare(this)==null
+                            &&candidate!=null&&candidate.equals(observeVpnNetwork(false))){
+                        captureNetwork=candidate;
+                        return startupCaptureIntact();
+                    }
+                }
+                gate.reset();
+            }
+            publishMetrics("STARTING");Thread.sleep(100);
+        }
+        return false;
     }
     private ParcelFileDescriptor establishCapture(boolean home,String homeCidr,String[] apps)throws Exception{
             Builder builder=new Builder().setSession(allApps?"Wonhee all-app preview":"Wonhee selected apps").setMtu(1280).setBlocking(false)
@@ -943,11 +974,9 @@ public final class NativeAppRoutingService extends VpnService {
                 if(stopping||!noVpn()||VpnService.prepare(this)!=null)throw new NativePeerProfiles.Rejected("LOCKDOWN_CAPTURE_REFUSED");
                 tun=establishCapture(home,homeCidr,apps);captured=true;qualificationEvent("TUN_ESTABLISHED_PERSISTENT");
                 report("STARTING — all-app capture held; verifying Android lockdown");
-                long until=SystemClock.elapsedRealtime()+20000;
-                while(!stopping&&!startupCaptureIntact()&&SystemClock.elapsedRealtime()<until){
-                    discardCaptured();publishMetrics("STARTING");Thread.sleep(100);
-                }
+                boolean initialProof=awaitInitialLockdownCapture();
                 if(stopping)return;
+                if(!initialProof)throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE");
                 if(!startupCaptureIntact())throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE");
                 Log.i(TAG,"LOCKDOWN — held capture established; Always-on and lockdown confirmed");
             }

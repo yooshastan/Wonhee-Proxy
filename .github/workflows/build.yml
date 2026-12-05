@@ -113,6 +113,8 @@ jobs:
           java -cp /tmp/wonhee-egress com.yooshastan.wonheeproxy.NativeEgressGuardRuntimeTest
           javac -d /tmp/wonhee-lifecycle app/src/debug/java/com/yooshastan/wonheeproxy/NativeGuardLifecycle.java core-tests/NativeGuardLifecycleTest.java
           java -cp /tmp/wonhee-lifecycle com.yooshastan.wonheeproxy.NativeGuardLifecycleTest
+          javac -d /tmp/wonhee-initial-capture app/src/debug/java/com/yooshastan/wonheeproxy/NativeInitialCaptureGate.java core-tests/NativeInitialCaptureGateTest.java
+          java -cp /tmp/wonhee-initial-capture com.yooshastan.wonheeproxy.NativeInitialCaptureGateTest
           java -cp /tmp/wonhee-egress com.yooshastan.wonheeproxy.NativeValidationDnsPolicyTest
       - name: Verify native Android JNI and scoped TUN ingress contract
         run: python3 scripts/test-wonhee-native-bridge-contract.py

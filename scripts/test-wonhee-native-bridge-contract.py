@@ -870,3 +870,10 @@ assert 'new java.util.concurrent.FutureTask<>(()->inspectRememberedLan(candidate
 assert 'FOREGROUND_SERVICE_LOCATION' in manifest and 'ACCESS_BACKGROUND_LOCATION' not in manifest
 assert 'status.setText(formatActivity(report))' not in ui_activity
 assert 'View detailed counters' in ui_activity and 'Developer diagnostics' in ui_activity
+
+# Initial persistent capture is held and unpinned until lockdown settles.
+assert 'if(persistentSession&&captureNetwork==null)return null;' in app_routing
+assert 'boolean initialProof=awaitInitialLockdownCapture();' in app_routing
+assert 'candidate.equals(observeVpnNetwork(false))' in app_routing
+assert 'NativeInitialCaptureGate gate=new NativeInitialCaptureGate();' in app_routing
+assert app_routing.index('boolean initialProof=awaitInitialLockdownCapture();') < app_routing.index('stage="bootstrap";')
