@@ -12,6 +12,11 @@ public final class NativeRecoveryPlanTest {
   for(int i=1;i<5;i++)a.attempt(60100+i*100000);
   if(a.canAttempt())throw new AssertionError();
   a.reset();if(a.pending||!a.canAttempt())throw new AssertionError();
-  System.out.println("Bounded full and independent recovery backoff PASS");
+  NativeRecoveryPlan.CandidateWait wait=new NativeRecoveryPlan.CandidateWait(1000);
+  if(wait.mayPoll(1499)||!wait.mayPoll(1500)||wait.mayPoll(1501))throw new AssertionError("poll cadence");
+  // The old recovery would have consumed all five attempts after 31 seconds.
+  if(!wait.mayPoll(32000)||!wait.mayPoll(91000))throw new AssertionError("late network");
+  if(wait.mayWait(90999)||wait.mayWait(121000)||wait.mayPoll(121000))throw new AssertionError("bounded wait");
+  System.out.println("Bounded full and independent recovery backoff and candidate wait PASS");
  }
 }

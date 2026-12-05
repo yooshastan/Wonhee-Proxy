@@ -13,6 +13,19 @@ final class NativeRecoveryPlan {
         void attempt(long now){next=now+delay(attempts++);}
         void waitHandshake(long now){next=now+60000L;}
     }
+    // Separate from the actual handshake-attempt budget. Each absent-link
+    // interval is bounded; no permission or validation gate is relaxed.
+    static final class CandidateWait {
+        static final long MAX_MS=120000L,POLL_MS=500L;
+        private final long start;
+        private long lastPoll;
+        CandidateWait(long now){start=now;lastPoll=now;}
+        boolean mayWait(long now){return now>=start&&now>=lastPoll&&now-start<MAX_MS;}
+        boolean mayPoll(long now){
+            if(!mayWait(now)||now-lastPoll<POLL_MS)return false;
+            lastPoll=now;return true;
+        }
+    }
     static long delay(int attempt){
         if(attempt<0||attempt>=5)throw new IllegalArgumentException();
         return 1000L<<attempt;

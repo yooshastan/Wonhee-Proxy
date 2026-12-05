@@ -2,7 +2,7 @@ name: Wonhee Android CI · Debug Build and Guarded Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'investigate/rc55-lockdown-startup']
   pull_request:
   workflow_dispatch:
 

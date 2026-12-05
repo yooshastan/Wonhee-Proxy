@@ -719,9 +719,26 @@ public final class NativeAppRoutingService extends VpnService {
                 if(!captureIntact()||(persistentSession&&!lockdownActive())||(standardPersistent&&!standardLockdownProof()))return false;discardCaptured();Thread.sleep(50);
             }
             if(stopping||guardTest||!captureIntact()||(persistentSession&&!lockdownActive())||(standardPersistent&&!standardLockdownProof())||!dnsOff())return false;
-            recoveryAttempts++;
             Network next=recoveryCandidate(attempt);
-            if(next==null)continue;
+            // Waiting for Android to supply an eligible underlay is not a
+            // failed socket/handshake trial. Hold the existing capture and
+            // give link validation a separate bounded wait budget.
+            if(next==null){
+                NativeRecoveryPlan.CandidateWait candidateWait=new NativeRecoveryPlan.CandidateWait(SystemClock.elapsedRealtime());
+                Log.i(TAG,"UNDERLAY WAIT — no eligible candidate; forwarding held");
+                report(stats("RECOVERING — waiting for eligible physical network; traffic held"));
+                while(next==null&&!stopping&&!guardTest&&candidateWait.mayWait(SystemClock.elapsedRealtime())){
+                    if(!captureIntact()||(persistentSession&&!lockdownActive())||(standardPersistent&&!standardLockdownProof())||!dnsOff())return false;
+                    discardCaptured();
+                    Thread.sleep(100);
+                    long checkNow=SystemClock.elapsedRealtime();
+                    if(candidateWait.mayPoll(checkNow))next=recoveryCandidate(attempt);
+                }
+                if(next==null){Log.i(TAG,"UNDERLAY WAIT — ended without eligible candidate");return false;}
+                Log.i(TAG,"UNDERLAY WAIT — eligible candidate appeared");
+            }
+            if(stopping||guardTest||!captureIntact()||(persistentSession&&!lockdownActive())||(standardPersistent&&!standardLockdownProof())||!dnsOff())return false;
+            recoveryAttempts++;
             underlay=next;
             boolean speculative=protectedUnderlayTrials()&&recoveryFrom!=null&&!next.equals(recoveryFrom);
             long budget=NativeUnderlayPolicy.handshakeBudget(speculative);
