@@ -82,7 +82,7 @@ jobs:
           analyzer="$(find "$ANDROID_HOME/cmdline-tools" -type f -name apkanalyzer -print -quit)"
           test -x "$analyzer"
           "$analyzer" manifest print "$apk" > /tmp/wonhee-candidate-manifest.xml
-          python3 scripts/test-wonhee-foreground-service-contract.py /tmp/wonhee-candidate-manifest.xml
+          python3 scripts/test-wonhee-foreground-service-contract.py /tmp/wonhee-candidate-manifest.xml /tmp/wonhee-candidate-manifest.txt
           "$analyzer" dex packages --defined-only "$apk" > /tmp/wonhee-candidate-dex.txt
           if grep -E 'Rootlab[A-Za-z]+|RootlessNative(Peer|Transport|TunPump)[A-Za-z]+|RootlessTunTestPacketRouter' /tmp/wonhee-candidate-dex.txt; then
             echo "Retired standalone lab class still defined in production DEX" >&2
