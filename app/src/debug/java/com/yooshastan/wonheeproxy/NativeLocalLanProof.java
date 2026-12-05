@@ -7,6 +7,9 @@ final class NativeLocalLanProof {
     private long generation,verifiedGeneration=-1,verifiedAt=-1;
     synchronized long generation(){return generation;}
     synchronized void invalidate(){generation++;verifiedGeneration=-1;}
+    // An uncertain observation retires the previous proof even before expiry.
+    // A result already in flight cannot authorize the replacement generation.
+    synchronized void hold(){invalidate();verifiedAt=-1;}
     synchronized boolean sameGeneration(long expected){return generation==expected;}
     synchronized boolean publish(long expected,long began,long now){
         if(expected!=generation||began<0||now<began||now-began>=MAX_AGE_MS||began<verifiedAt)return false;

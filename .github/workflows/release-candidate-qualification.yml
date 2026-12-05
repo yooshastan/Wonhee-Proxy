@@ -2,7 +2,7 @@ name: Wonhee production-identity candidate qualification
 
 on:
   push:
-    branches: ['fix/rc3-lan-security-qualification']
+    branches: ['feature/batch-m-production-cleanup']
   workflow_dispatch:
 
 permissions:
@@ -12,6 +12,9 @@ jobs:
   unsigned-candidate:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: off
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -20,20 +23,37 @@ jobs:
           java-version: '17'
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23.5'
+          go-version: '1.27.4'
           cache: false
       - uses: android-actions/setup-android@v4
       - uses: gradle/actions/setup-gradle@v4
       - name: Install pinned Android toolchain
-        run: sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
-      - name: Build existing encrypted DNS helper
-        run: bash scripts/build-root-doh-helper.sh
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370"
       - name: Validate local qualification helpers
         run: |
-          bash -n scripts/wonhee-sign-rc3.1-local.sh
+          bash -n scripts/wonhee-sign-rc5.5-local.sh
           python3 -m py_compile scripts/wonhee-device-acceptance.py
+      - name: Verify production source boundary and inventory dependencies
+        run: |
+          python3 scripts/test-wonhee-production-boundary.py
+          python3 scripts/test-wonhee-foreground-service-contract.py
+      - name: Audit locked native dependency graph
+        working-directory: native
+        run: |
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
       - name: Compile unsigned production-identity candidate
         run: ./gradlew :app:assembleReleaseCandidate --no-daemon --console=plain
+      - name: Enforce production Android lint
+        run: ./gradlew :app:lintReleaseCandidate --no-daemon --console=plain
+      - name: Preserve lint error inventory
+        if: always()
+        run: |
+          report=$(find app/build -name 'lint-results-releaseCandidate.txt' -type f -print -quit)
+          if [[ -n "$report" ]]; then grep -E 'Error:|Fatal:|errors, [0-9]+ warnings' "$report" || true; fi
       - name: Verify APK identity, launcher, service, native payload and unsigned state
         shell: bash
         run: |
@@ -41,9 +61,9 @@ jobs:
           mapfile -t apks < <(find app/build/outputs/apk/releaseCandidate -maxdepth 1 -type f -name '*.apk')
           test "${#apks[@]}" -eq 1
           apk="${apks[0]}"
-          tools="$ANDROID_HOME/build-tools/35.0.0"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
           badging="$("$tools/aapt" dump badging "$apk")"
-          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy' versionCode='220' versionName='0.36.0-rc3.1'"
+          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy' versionCode='230' versionName='0.36.0-rc5.5'"
           launchers="$(printf '%s\n' "$badging" | grep '^launchable-activity:')"
           test "$(printf '%s\n' "$launchers" | wc -l)" -eq 1
           printf '%s\n' "$launchers" | grep -F "name='com.yooshastan.wonheeproxy.NativeAppRoutingActivity'"
@@ -54,22 +74,43 @@ jobs:
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/wonhee-candidate-manifest.txt
           grep -F 'NativeAppRoutingService' /tmp/wonhee-candidate-manifest.txt
           grep -F 'android.permission.BIND_VPN_SERVICE' /tmp/wonhee-candidate-manifest.txt
-          grep -F 'RootlabApplication' /tmp/wonhee-candidate-manifest.txt
-          if grep -E 'RootlabTwoPeerActivity|RootlessNativePeer(Activity|Service)|RootlabReadinessActivity' /tmp/wonhee-candidate-manifest.txt; then
+          grep -F 'android.app.Application' /tmp/wonhee-candidate-manifest.txt
+          if grep -E 'Rootlab[A-Za-z]+|RootlessNative(Peer|Transport|TunPump)(Activity|Service)|RootDualKernelActivity|RootMultiKernelActivity|WonheeDashboardPreviewActivity|\\.(VpnActivity|TunnelProfileSettingsActivity|AppRoutingActivity|AppProtocolRulesActivity|MainActivity)"' /tmp/wonhee-candidate-manifest.txt; then
             echo "Unexpected legacy lab component in candidate" >&2
+            exit 1
+          fi
+          analyzer="$(find "$ANDROID_HOME/cmdline-tools" -type f -name apkanalyzer -print -quit)"
+          test -x "$analyzer"
+          "$analyzer" manifest print "$apk" > /tmp/wonhee-candidate-manifest.xml
+          python3 scripts/test-wonhee-foreground-service-contract.py /tmp/wonhee-candidate-manifest.xml /tmp/wonhee-candidate-manifest.txt
+          "$analyzer" dex packages --defined-only "$apk" > /tmp/wonhee-candidate-dex.txt
+          if grep -E 'Rootlab[A-Za-z]+|RootlessNative(Peer|Transport|TunPump)[A-Za-z]+|RootlessTunTestPacketRouter' /tmp/wonhee-candidate-dex.txt; then
+            echo "Retired standalone lab class still defined in production DEX" >&2
+            exit 1
+          fi
+          python3 scripts/test-wonhee-production-boundary.py /tmp/wonhee-candidate-dex.txt
+          if unzip -Z1 "$apk" | grep -Fx 'assets/wonhee-doh-arm64'; then
+            echo "Legacy root-only DNS helper packaged in production" >&2
             exit 1
           fi
           "$tools/zipalign" -c -P 16 4 "$apk"
           unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libwonhee_native.so'
+          unzip -p "$apk" lib/arm64-v8a/libwonhee_native.so > "$RUNNER_TEMP/wonhee-native-qualified.so"
+          go version -m "$RUNNER_TEMP/wonhee-native-qualified.so"
+          "$(go env GOPATH)/bin/govulncheck" -mode binary "$RUNNER_TEMP/wonhee-native-qualified.so"
+          printf '%s\n' "$badging" | grep -Fx "sdkVersion:'29'"
+          printf '%s\n' "$badging" | grep -Fx "targetSdkVersion:'35'"
           if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
             echo "Unexpected signature: refusing unsigned-only qualification artifact" >&2
             exit 1
           fi
           mkdir -p qualification
-          cp "$apk" qualification/wonhee-0.36.0-rc3.1-UNSIGNED.apk
+          cp "$apk" qualification/wonhee-0.36.0-rc5.5-UNSIGNED.apk
+          go version -m "$RUNNER_TEMP/wonhee-native-qualified.so" > qualification/NATIVE_MODULES.txt
+          git diff --exit-code -- native/go.mod native/go.sum
           (
             cd qualification
-            sha256sum wonhee-0.36.0-rc3.1-UNSIGNED.apk > SHA256SUMS
+            sha256sum wonhee-0.36.0-rc5.5-UNSIGNED.apk > SHA256SUMS
             git rev-parse HEAD > SOURCE_COMMIT
           )
           {
@@ -79,8 +120,9 @@ jobs:
             echo "- Runtime equivalence, lab-entry-point review, signing, device qualification and release approval remain outstanding."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/feature/batch-m-production-cleanup'
         with:
-          name: wonhee-0.36.0-rc3.1-unsigned-qualification
+          name: wonhee-0.36.0-rc5.5-unsigned-qualification
           path: qualification/
           if-no-files-found: error
           retention-days: 14

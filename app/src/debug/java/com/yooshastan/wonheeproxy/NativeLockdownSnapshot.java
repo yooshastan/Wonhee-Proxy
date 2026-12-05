@@ -29,7 +29,7 @@ final class NativeLockdownSnapshot {
             intent.getBooleanExtra("rootLocalDiscovery",true));
     }
     static boolean standard(Intent intent){return mode(intent)==NativeGuardLifecycle.PersistentMode.STANDARD_CANDIDATE;}
-    static boolean eligible(Intent intent){return intent!=null&&!intent.hasExtra("localLanRanges")&&(strict(intent)||standard(intent));}
+    static boolean eligible(Intent intent){return intent!=null&&!intent.hasExtra("localLanRanges")&&!intent.hasExtra("localLanAutoRestore")&&standard(intent);}
     static boolean present(Context c){return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).contains(KEY);}
     static void forget(Context c){c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().remove(KEY).commit();}
     private static String profileFingerprint(Context c,boolean home,boolean single)throws Exception{
@@ -85,6 +85,7 @@ final class NativeLockdownSnapshot {
         if(single){
             if(!standard(intent)||intent.getBooleanExtra("home",false)||intent.getIntExtra("default",-1)!=0||intent.getIntExtra("dnsRole",-1)!=0)throw new IllegalArgumentException();
         }else if(!NativeGuardLifecycle.schemaMatches(schema,mode(intent)))throw new IllegalArgumentException();
+        if(!eligible(intent))throw new NativePeerProfiles.Rejected("EXPERIMENTAL_ROOT_DISABLED_RESAVE_STANDARD");
         intent.putExtra("singleExit",single);
         if(!MessageDigest.isEqual(j.getString("profileFingerprint").getBytes(StandardCharsets.UTF_8),
             profileFingerprint(c,intent.getBooleanExtra("home",false),single).getBytes(StandardCharsets.UTF_8)))throw new IllegalArgumentException();
