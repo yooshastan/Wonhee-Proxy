@@ -770,7 +770,7 @@ public final class NativeAppRoutingActivity extends Activity {
             finishDisconnectButton.setVisibility(needsCleanup?View.VISIBLE:View.GONE);
             finishDisconnectButton.setEnabled(needsCleanup&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);
         }
-        startButton.setVisibility(busy||needsCleanup?View.GONE:View.VISIBLE);stopButton.setVisibility(busy?View.VISIBLE:View.GONE);status.setText(active?"Connected\n"+Integer.bitCount(prefs.getInt("readyPeerMask",0))+" / "+prefs.getInt("activePeerCount",0)+" tunnels verified\n↓ "+NativeRoutingMetrics.rate(prefs.getLong("downRate",0))+"    ↑ "+NativeRoutingMetrics.rate(prefs.getLong("upRate",0))+"\nBlocked DNS · "+prefs.getLong("blocked",0)+"\nLocal LAN · "+prefs.getString("localLanSummary","Not reported"):headline.getText().toString());
+        startButton.setVisibility(busy||needsCleanup?View.GONE:View.VISIBLE);stopButton.setVisibility(busy?View.VISIBLE:View.GONE);status.setText(active?headline.getText().toString()+"\n"+Integer.bitCount(prefs.getInt("readyPeerMask",0))+" / "+prefs.getInt("activePeerCount",0)+" tunnels verified\n↓ "+NativeRoutingMetrics.rate(prefs.getLong("downRate",0))+"    ↑ "+NativeRoutingMetrics.rate(prefs.getLong("upRate",0))+"\nBlocked DNS · "+prefs.getLong("blocked",0)+"\nLocal LAN · "+prefs.getString("localLanSummary","Not reported"):headline.getText().toString());
     }
     private static String formatActivity(String report){
         return report.replace("\nDNS provider=","\n\nDNS relay\nDNS provider=")

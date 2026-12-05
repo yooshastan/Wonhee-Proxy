@@ -77,13 +77,17 @@ public final class NativeAppRoutingService extends VpnService {
     private String localLanSummary(){
         NativeLocalLanRelay relay=localLan;
         if(relay!=null&&!relay.closed())return relay.summary();
-        if(!lanSavedToken.isEmpty())return "Waiting for remembered Wi-Fi";
+        if(!lanSavedToken.isEmpty()){
+            try{if(isAlwaysOn()||isLockdownEnabled())return "Unavailable · Android VPN protection";}
+            catch(RuntimeException e){return "Unavailable · checking protection";}
+            return "Waiting for remembered Wi-Fi";
+        }
         return relay==null?lanStartStatus:relay.summary();
     }
     private final Object lanRestoreLock=new Object();
     private long lanEpoch;
-    private long lanNextCheck,lanAttemptEpoch=-1;
-    private String lanSavedToken="";
+    private long lanNextCheck,lanAttemptEpoch=-1,lanLastAttempt,lanNextTokenCheck;
+    private volatile String lanSavedToken="";
     private java.util.concurrent.FutureTask<LanRestore> lanAttempt;
     private final AtomicBoolean lanRefreshRequested=new AtomicBoolean();
     private static final class LanRestore{
@@ -122,8 +126,12 @@ public final class NativeAppRoutingService extends VpnService {
     // the network-event epoch lock, with a short freshness limit.
     private void restoreRememberedLan(long now){
         if(lanSavedToken.isEmpty()||persistentSession||stopping||revoked||captureLossLatched)return;
-        if(!lanSavedToken.equals(NativeTrustedLan.authorizationToken(this))){
-            retireLocalLan();lanSavedToken="";lanReceipt("Off · remembered approval removed");return;
+        // No preferences allocation on every packet-pump iteration.
+        if(now>=lanNextTokenCheck){
+            lanNextTokenCheck=now+1000;
+            if(!lanSavedToken.equals(NativeTrustedLan.authorizationToken(this))){
+                retireLocalLan();lanSavedToken="";lanReceipt("Off · remembered approval removed");return;
+            }
         }
         if(localLan!=null&&!localLan.closed())return;
         if(lanRefreshRequested.getAndSet(false))lanNextCheck=0;
@@ -149,10 +157,10 @@ public final class NativeAppRoutingService extends VpnService {
         long epoch;
         synchronized(lanRestoreLock){epoch=lanEpoch;}
         if(epoch!=lanAttemptEpoch)lanNextCheck=0;
-        if(now<lanNextCheck||!localLanFast(underlay)||!callbacksRegistered)return;
+        if(now<lanNextCheck||now-lanLastAttempt<1000||!localLanFast(underlay)||!callbacksRegistered)return;
         final Network candidate=underlay;
         final String token=lanSavedToken;
-        lanAttemptEpoch=epoch;lanNextCheck=now+15000;
+        lanAttemptEpoch=epoch;lanLastAttempt=now;lanNextCheck=now+15000;
         lanAttempt=new java.util.concurrent.FutureTask<>(()->inspectRememberedLan(candidate,token));
         Thread checker=new Thread(lanAttempt,"WonheeRememberedLan");checker.setDaemon(true);checker.start();
     }
