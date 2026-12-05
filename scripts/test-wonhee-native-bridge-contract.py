@@ -762,7 +762,17 @@ assert 'if(persistentSession){' in app_routing and 'chosen=NativeLockdownSnapsho
 # Explicit retry must refuse before capture if OS lockdown is absent.
 startup=app_routing.split('private void run(Intent intent){',1)[1]
 assert startup.index('if(manualRetry&&!lockdownActive())') < startup.index('tun=establishCapture(')
-assert 'discardCaptured();publishMetrics("STARTING");Thread.sleep(100);' in startup
+# Initial persistent capture now waits in its own held-capture helper.
+initial_capture=app_routing.split('private boolean awaitInitialLockdownCapture()',1)[1].split('private ParcelFileDescriptor establishCapture(',1)[0]
+assert 'discardCaptured();' in initial_capture
+assert 'publishMetrics("STARTING");Thread.sleep(100);' in initial_capture
+assert initial_capture.index('discardCaptured();') < initial_capture.index('observeVpnNetwork(false)')
+assert 'while(!stopping&&!revoked&&SystemClock.elapsedRealtime()<until)' in initial_capture
+assert 'lockdownActive()&&VpnService.prepare(this)==null' in initial_capture
+assert initial_capture.index('candidate.equals(observeVpnNetwork(false))') < initial_capture.index('captureNetwork=candidate;')
+assert 'return startupCaptureIntact();' in initial_capture
+assert startup.index('tun=establishCapture(') < startup.index('boolean initialProof=awaitInitialLockdownCapture();') < startup.index('stage="bootstrap";')
+assert 'if(!initialProof)throw new NativePeerProfiles.Rejected("LOCKDOWN_NOT_CONFIRMED_AFTER_CAPTURE");' in startup
 assert 'publishMetrics("STARTING");Thread.sleep(500);underlay=initialNetwork();' in startup
 assert 'LOCKDOWN_SWITCHES_NOT_ENABLED' in ui_activity
 
