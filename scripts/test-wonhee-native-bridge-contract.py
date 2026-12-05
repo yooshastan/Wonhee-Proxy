@@ -647,7 +647,7 @@ assert 'if(!rememberedLan)throw new NativePeerProfiles.Rejected("LAN_MANUAL_STAN
 assert 'lanRanges=null;' in app_routing
 assert '!isAlwaysOn()&&!isLockdownEnabled()&&captureIntact()' in app_routing
 assert 'localLanLive(n)||!super.protect(fd)' in app_routing and 'n.bindSocket(copy.getFileDescriptor());return localLanLive(n)' in app_routing
-assert 'if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.stream().noneMatch(h->h.contains(key.remote)))' in app_routing
+assert 'if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&!policy.homeContains(key.remote))' in app_routing
 assert 'continue; // never fall through to an Internet exit or Home' in app_routing
 assert 'retireLocalLan();' in app_routing and 'relay.linkChanged(n,true)' in app_routing
 assert 'native' in (root / "app/src/debug/java/com/yooshastan/wonheeproxy/NativeLocalLanBridge.java").read_text()
@@ -907,3 +907,7 @@ assert 'cm().unregisterNetworkCallback(captureCallback)' in app_routing
 assert 'if(captureLossLatched||revoked||stopping)return false;' in app_routing
 assert 'if(now>=nextHealth||networkDirty.getAndSet(false))' in app_routing
 assert 'if(!captureIntact()){captureLossLatched=true;' in app_routing
+
+# Reject unsupported input before allocating an owned packet; preserve bounded parser.
+packet_pump=app_routing.split('private boolean pump(long now)',1)[1].split('private boolean closePeers()',1)[0]
+assert packet_pump.index('NativeAppRoutingPolicy.key(buffer,n,false)') < packet_pump.index('if(key==null){unsupported++') < packet_pump.index('byte[] p=Arrays.copyOf(buffer,n);')

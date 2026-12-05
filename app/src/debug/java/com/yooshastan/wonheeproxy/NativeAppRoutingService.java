@@ -1290,12 +1290,15 @@ public final class NativeAppRoutingService extends VpnService {
         for(int k=0;k<64;k++){
             int n;try{n=Os.read(tun.getFileDescriptor(),buffer,0,buffer.length);}catch(ErrnoException e){if(e.errno==OsConstants.EAGAIN)break;throw e;}
             if(n<=0)throw new IllegalStateException();
-            work=true;byte[] p=Arrays.copyOf(buffer,n);
-            NativeAppRoutingPolicy.Key key=NativeAppRoutingPolicy.key(p,false);
-            if(key==null){unsupported++;if((p[0]&0xf0)==0x60)ipv6Drops++;else{otherUnsupported++;if((p[0]&0xf0)==0x40&&p.length>=20){int proto=p[9]&255;if(proto==6||proto==17)unsupportedIpv4TcpUdp++;else unsupportedIpv4Other++;}else unsupportedVersion++;}continue;}
+            work=true;
+            // Parse only the bytes returned by read; stale buffer tail is not
+            // packet data. Dropped packets never need an owned byte array.
+            NativeAppRoutingPolicy.Key key=NativeAppRoutingPolicy.key(buffer,n,false);
+            if(key==null){unsupported++;if((buffer[0]&0xf0)==0x60)ipv6Drops++;else{otherUnsupported++;if((buffer[0]&0xf0)==0x40&&n>=20){int proto=buffer[9]&255;if(proto==6||proto==17)unsupportedIpv4TcpUdp++;else unsupportedIpv4Other++;}else unsupportedVersion++;}continue;}
+            byte[] p=Arrays.copyOf(buffer,n);
             boolean syn=NativeAppRoutingPolicy.syn(p);
             NativeLocalLanRelay lan=localLan;
-            if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&policy.home.stream().noneMatch(h->h.contains(key.remote))){
+            if(lan!=null&&NativeAppRoutingPolicy.privateIp(key.remote)&&!policy.homeContains(key.remote)){
                 // Same TCP ownership rule as the existing tunnel ledger: only
                 // an existing exact tuple may reuse its verified UID; every
                 // SYN and every UDP datagram receives a fresh Android lookup.

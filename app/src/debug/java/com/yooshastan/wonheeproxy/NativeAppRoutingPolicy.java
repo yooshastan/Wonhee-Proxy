@@ -73,6 +73,10 @@ final class NativeAppRoutingPolicy {
         for(int r:categories)if(!choice(r))throw new IllegalArgumentException();
         for(int r:protocols)if(!choice(r))throw new IllegalArgumentException();
     }
+    boolean homeContains(int address){
+        for(int i=0;i<home.size();i++)if(home.get(i).contains(address))return true;
+        return false;
+    }
     static int selector(Key key){for(int i=0;i<SELECTORS.length;i++)if(SELECTORS[i][0]==key.proto&&SELECTORS[i][1]==key.remotePort)return i;return -1;}
     int choose(Key key,App app,boolean systemDns){
         int role=assigned(key,app,systemDns);
@@ -83,7 +87,7 @@ final class NativeAppRoutingPolicy {
         if(app==null&&(!systemDns||!key.fixedDns()))return DROP;
         if(app!=null&&(app.role==DROP||categories[app.category]==DROP))return DROP;
         if(privateIp(key.remote)){
-            if(app!=null)for(Prefix prefix:home)if(prefix.contains(key.remote))return HOME;
+            if(app!=null&&homeContains(key.remote))return HOME;
             return DROP;
         }
         if(!publicIp(key.remote))return DROP;
@@ -119,10 +123,13 @@ final class NativeAppRoutingPolicy {
     static int u16(byte[] b,int i){return ((b[i]&255)<<8)|(b[i+1]&255);}
     static int ip(byte[] b,int i){return (u16(b,i)<<16)|u16(b,i+2);}
     static Key key(byte[] b,boolean reply){
-        if(b==null||b.length<28||b.length>1280||b[0]!=0x45||u16(b,2)!=b.length||(u16(b,6)&0xbfff)!=0)return null;
+        return b==null?null:key(b,b.length,reply);
+    }
+    static Key key(byte[] b,int length,boolean reply){
+        if(b==null||length<28||length>1280||length>b.length||b[0]!=0x45||u16(b,2)!=length||(u16(b,6)&0xbfff)!=0)return null;
         int proto=b[9]&255;
-        if(proto==6){if(b.length<40||((b[32]&255)>>>4)<5||20+((b[32]&255)>>>4)*4>b.length)return null;}
-        else if(proto==17){if(u16(b,24)!=b.length-20)return null;}else return null;
+        if(proto==6){if(length<40||((b[32]&255)>>>4)<5||20+((b[32]&255)>>>4)*4>length)return null;}
+        else if(proto==17){if(u16(b,24)!=length-20)return null;}else return null;
         int local=reply?ip(b,16):ip(b,12),remote=reply?ip(b,12):ip(b,16);
         int lp=u16(b,reply?22:20),rp=u16(b,reply?20:22);
         if(local!=TUN||remote==TUN||lp==0||rp==0)return null;
