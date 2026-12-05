@@ -241,8 +241,8 @@ android {
 androidComponents {
     onVariants(selector().withBuildType('releaseCandidate')) { variant ->
         variant.outputs.forEach { output ->
-            output.versionCode.set(230)
-            output.versionName.set('0.36.0-rc5.5')
+            output.versionCode.set(231)
+            output.versionName.set('0.36.0')
         }
     }
     onVariants(selector().withBuildType('debug')) { variant ->

@@ -2,7 +2,7 @@ name: December 2 evidence schema regression
 
 on:
   push:
-    branches: [feature/rc31-dec02-qualification]
+    branches: [feature/rc31-dec02-qualification, 'release/wonhee-0.36.0-qualification']
   pull_request:
   workflow_dispatch:
 

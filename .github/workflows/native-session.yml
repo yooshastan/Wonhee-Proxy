@@ -1,6 +1,8 @@
 name: Wonhee Native Dual-WireGuard Session Experiment
 
 on:
+  push:
+    branches: ['release/wonhee-0.36.0-qualification']
   pull_request:
   workflow_dispatch:
 
