@@ -48,8 +48,8 @@ public final class NativeAppRoutingService extends VpnService {
     private final NativeUnderlayPolicy.Debounce migration=new NativeUnderlayPolicy.Debounce();
     private final AtomicBoolean networkDirty=new AtomicBoolean(true);
     private volatile Network systemBest;
-    private ConnectivityManager.NetworkCallback physicalCallback,bestCallback;
-    private volatile boolean callbacksRegistered,bestRegistered;
+    private ConnectivityManager.NetworkCallback physicalCallback,bestCallback,captureCallback;
+    private volatile boolean callbacksRegistered,bestRegistered,captureCallbackRegistered;
     private long networkMigrations,lastRecoveryMs,recoveryStarted;
     private String lastRecoveryReason="none";
     private Network recoveryFrom,recoveryRequested;
@@ -414,7 +414,7 @@ public final class NativeAppRoutingService extends VpnService {
     // Duplicate the descriptor; binding/closing the duplicate does not close the native socket.
     @Override public boolean protect(int fd){
         Network n=underlay;
-        if(stopping||(persistentSession&&!startupCaptureIntact())||!physical(n)||!super.protect(fd))return false;
+        if(stopping||revoked||captureLossLatched||(persistentSession&&!startupCaptureIntact())||!physical(n)||!super.protect(fd))return false;
         try(ParcelFileDescriptor copy=ParcelFileDescriptor.fromFd(fd)){
             n.bindSocket(copy.getFileDescriptor());
             return n.equals(underlay)&&physical(n)&&!stopping;
@@ -510,7 +510,23 @@ public final class NativeAppRoutingService extends VpnService {
         }
         return b.length()==0?"Not verified":b.toString();
     }
+    // Loss of the exact already-pinned VPN is terminal, never a reason
+    // to adopt a different network handle.
+    private synchronized void observedCaptureLoss(Network n){
+        if(stopping||revoked||captureLossLatched||captureNetwork==null||!captureNetwork.equals(n))return;
+        captureLossLatched=true;
+        networkDirty.set(true);
+        qualificationEvent("CAPTURE_CALLBACK_LOST");
+    }
     private void watchNetworks(){
+        NetworkRequest vpnRequest=new NetworkRequest.Builder().clearCapabilities()
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN).build();
+        captureCallback=new ConnectivityManager.NetworkCallback(){
+            @Override public void onLost(Network n){observedCaptureLoss(n);}
+            @Override public void onAvailable(Network n){networkDirty.set(true);}
+        };
+        try{cm().registerNetworkCallback(vpnRequest,captureCallback);captureCallbackRegistered=true;}
+        catch(RuntimeException e){Log.i(TAG,"CAPTURE WATCH — callback unavailable; existing proof polling retained");}
         NetworkRequest request=new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
@@ -536,6 +552,7 @@ public final class NativeAppRoutingService extends VpnService {
         }
     }
     private void unwatchNetworks(){
+        if(captureCallbackRegistered){try{cm().unregisterNetworkCallback(captureCallback);}catch(RuntimeException ignored){}captureCallbackRegistered=false;}
         if(callbacksRegistered){try{cm().unregisterNetworkCallback(physicalCallback);}catch(RuntimeException ignored){}callbacksRegistered=false;}
         if(bestRegistered){try{cm().unregisterNetworkCallback(bestCallback);}catch(RuntimeException ignored){}bestRegistered=false;}
         systemBest=null;
@@ -1066,6 +1083,7 @@ public final class NativeAppRoutingService extends VpnService {
             long nextReport=0,nextHealth=0,lastPacketWork=SystemClock.elapsedRealtime();
             while(!stopping){
                 long now=SystemClock.elapsedRealtime();
+                if(captureLossLatched){stage="vpn-capture-lost";qualificationEvent("CAPTURE_PROOF_LOST");throw new IllegalStateException();}
                 if(persistentSession&&!lockdownActive()){stage="android-lockdown-changed";throw new IllegalStateException();}
                 if(standardPersistent&&!standardLockdownProof()){stage="standard-lockdown-proof-lost";throw new IllegalStateException();}
                 String reason=null;Network requestedMigration=null;
@@ -1257,6 +1275,7 @@ public final class NativeAppRoutingService extends VpnService {
         return -1;
     }
     private boolean pump(long now)throws Exception{
+        if(captureLossLatched||revoked||stopping)return false;
         if(persistentSession&&!lockdownActive())return false;
         if(standardPersistent&&!standardLockdownProof())return false;
         boolean work=false;

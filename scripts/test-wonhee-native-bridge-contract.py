@@ -887,3 +887,15 @@ assert 'boolean initialProof=awaitInitialLockdownCapture();' in app_routing
 assert 'candidate.equals(observeVpnNetwork(false))' in app_routing
 assert 'NativeInitialCaptureGate gate=new NativeInitialCaptureGate();' in app_routing
 assert app_routing.index('boolean initialProof=awaitInitialLockdownCapture();') < app_routing.index('stage="bootstrap";')
+
+# Pinned VPN loss observer supplements, never replaces proof polling.
+capture_observer=app_routing.split('private synchronized void observedCaptureLoss(Network n)',1)[1].split('private void watchNetworks()',1)[0]
+assert 'captureNetwork==null||!captureNetwork.equals(n))return;' in capture_observer
+assert capture_observer.index('captureLossLatched=true;') < capture_observer.index('networkDirty.set(true);')
+assert 'qualificationEvent("CAPTURE_CALLBACK_LOST")' in capture_observer
+assert '.clearCapabilities()' in app_routing and '.addTransportType(NetworkCapabilities.TRANSPORT_VPN)' in app_routing
+assert 'onLost(Network n){observedCaptureLoss(n);}' in app_routing
+assert 'cm().unregisterNetworkCallback(captureCallback)' in app_routing
+assert 'if(captureLossLatched||revoked||stopping)return false;' in app_routing
+assert 'if(now>=nextHealth||networkDirty.getAndSet(false))' in app_routing
+assert 'if(!captureIntact()){captureLossLatched=true;' in app_routing
