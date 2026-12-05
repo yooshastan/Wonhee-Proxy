@@ -901,7 +901,10 @@ capture_observer=app_routing.split('private synchronized void observedCaptureLos
 assert 'captureNetwork==null||!captureNetwork.equals(n))return;' in capture_observer
 assert capture_observer.index('captureLossLatched=true;') < capture_observer.index('networkDirty.set(true);')
 assert 'qualificationEvent("CAPTURE_CALLBACK_LOST")' in capture_observer
-assert '.clearCapabilities()' in app_routing and '.addTransportType(NetworkCapabilities.TRANSPORT_VPN)' in app_routing
+capture_watch=app_routing.split('private void watchNetworks()',1)[1].split('NetworkRequest request=',1)[0]
+assert capture_watch.index('if(Build.VERSION.SDK_INT>=30)') < capture_watch.index('.clearCapabilities()') < capture_watch.index('cm().registerNetworkCallback(vpnRequest,captureCallback)')
+assert '.addTransportType(NetworkCapabilities.TRANSPORT_VPN)' in capture_watch
+assert 'Android 10; existing proof polling retained' in capture_watch
 assert 'onLost(Network n){observedCaptureLoss(n);}' in app_routing
 assert 'cm().unregisterNetworkCallback(captureCallback)' in app_routing
 assert 'if(captureLossLatched||revoked||stopping)return false;' in app_routing

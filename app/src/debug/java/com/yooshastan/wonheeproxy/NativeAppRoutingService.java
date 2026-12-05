@@ -526,14 +526,20 @@ public final class NativeAppRoutingService extends VpnService {
         qualificationEvent("CAPTURE_CALLBACK_LOST");
     }
     private void watchNetworks(){
-        NetworkRequest vpnRequest=new NetworkRequest.Builder().clearCapabilities()
-            .addTransportType(NetworkCapabilities.TRANSPORT_VPN).build();
-        captureCallback=new ConnectivityManager.NetworkCallback(){
-            @Override public void onLost(Network n){observedCaptureLoss(n);}
-            @Override public void onAvailable(Network n){networkDirty.set(true);}
-        };
-        try{cm().registerNetworkCallback(vpnRequest,captureCallback);captureCallbackRegistered=true;}
-        catch(RuntimeException e){Log.i(TAG,"CAPTURE WATCH — callback unavailable; existing proof polling retained");}
+        // clearCapabilities() was introduced in API 30. Android 10 retains
+        // the established exact-network proof polling; never call the newer
+        // method on API 29 or silently weaken the pinned-handle checks.
+        if(Build.VERSION.SDK_INT>=30){
+            try{
+                NetworkRequest vpnRequest=new NetworkRequest.Builder().clearCapabilities()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_VPN).build();
+                captureCallback=new ConnectivityManager.NetworkCallback(){
+                    @Override public void onLost(Network n){observedCaptureLoss(n);}
+                    @Override public void onAvailable(Network n){networkDirty.set(true);}
+                };
+                cm().registerNetworkCallback(vpnRequest,captureCallback);captureCallbackRegistered=true;
+            }catch(RuntimeException e){Log.i(TAG,"CAPTURE WATCH — callback unavailable; existing proof polling retained");}
+        }else Log.i(TAG,"CAPTURE WATCH — Android 10; existing proof polling retained");
         NetworkRequest request=new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
