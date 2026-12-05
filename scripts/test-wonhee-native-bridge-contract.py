@@ -873,7 +873,15 @@ assert 'config.putExtra("localLanAutoRestore",true)' in ui_activity
 assert '!intent.hasExtra("localLanAutoRestore")' in lockdown
 assert 'if(lanSavedToken.isEmpty()||persistentSession||stopping||revoked||captureLossLatched)return;' in app_routing
 assert 'NativeTrustedLan.Match match=NativeTrustedLan.check(this,link);' in app_routing
-assert 'lanEpoch!=lanAttemptEpoch' in app_routing and 'now-result.began>=2000' in app_routing
+assert 'lanEpoch!=lanAttemptEpoch' in app_routing
+restore=app_routing.split('private void restoreRememberedLan(long now)',1)[1].split('private boolean localLanFast',1)[0]
+assert restore.count('NativeLanRestoreTiming.fresh(result.began,SystemClock.elapsedRealtime())')==2
+assert restore.index('lanEpoch!=lanAttemptEpoch') < restore.index('localLan=new NativeLocalLanRelay')
+assert 'lanNextCheck=0;lanReceipt("Waiting · Wi-Fi recognition changed before activation")' in restore
+assert 'NativeLanRestoreTiming.due(now,lanNextCheck,lanLastAttempt)' in restore
+assert 'if(result.link==null){lanReceipt("Waiting · "+result.reason);return;}' in restore
+assert 'NativeLanRestoreTiming.NORMAL_RECHECK_MS' in restore
+assert '!localLanLive(approved)||!result.link.same(NativeLocalLanLink.read(cm(),approved))' in restore.replace('\n','').replace(' ','') or ('!localLanLive(approved)' in restore and '!result.link.same(NativeLocalLanLink.read(cm(),approved))' in restore)
 assert 'new NativeLocalLanPolicy.Scope(candidate.getNetworkHandle(),1,match.range,link.ranges,sessionHomeCidr)' in app_routing
 assert 'restoreRememberedLan(now);' in app_routing
 assert 'new java.util.concurrent.FutureTask<>(()->inspectRememberedLan(candidate,token))' in app_routing

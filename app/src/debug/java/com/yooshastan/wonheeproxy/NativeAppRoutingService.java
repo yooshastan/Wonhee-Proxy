@@ -144,11 +144,18 @@ public final class NativeAppRoutingService extends VpnService {
             if(result==null){lanReceipt("Waiting · Wi-Fi recognition unavailable");return;}
             if(result.link==null){lanReceipt("Waiting · "+result.reason);return;}
             final Network approved=result.link.network;
-            if(now-result.began<0||now-result.began>=2000||!localLanLive(approved)||
-                !result.link.same(NativeLocalLanLink.read(cm(),approved)))return;
+            // A packet-loop timestamp can precede the asynchronous check.
+            // Use current time and recheck after potentially slow Binder reads.
+            if(!NativeLanRestoreTiming.fresh(result.began,SystemClock.elapsedRealtime())||
+                !localLanLive(approved)||!result.link.same(NativeLocalLanLink.read(cm(),approved))){
+                lanNextCheck=0;lanReceipt("Waiting · Wi-Fi or protection observation changed");return;
+            }
             synchronized(lanRestoreLock){
                 if(lanEpoch!=lanAttemptEpoch||!localLanFast(approved)||!callbacksRegistered||
-                    !lanSavedToken.equals(NativeTrustedLan.authorizationToken(this)))return;
+                    !lanSavedToken.equals(NativeTrustedLan.authorizationToken(this))||
+                    !NativeLanRestoreTiming.fresh(result.began,SystemClock.elapsedRealtime())){
+                    lanNextCheck=0;lanReceipt("Waiting · Wi-Fi recognition changed before activation");return;
+                }
                 localLan=new NativeLocalLanRelay(this,result.link,result.scope,policy,()->localLanLive(approved),()->localLanFast(approved));
                 localLan.startVerifier();
                 lanReceipt("Remembered Wi-Fi restored · awaiting live verification");
@@ -158,10 +165,10 @@ public final class NativeAppRoutingService extends VpnService {
         long epoch;
         synchronized(lanRestoreLock){epoch=lanEpoch;}
         if(epoch!=lanAttemptEpoch)lanNextCheck=0;
-        if(now<lanNextCheck||now-lanLastAttempt<1000||!localLanFast(underlay)||!callbacksRegistered)return;
+        if(!NativeLanRestoreTiming.due(now,lanNextCheck,lanLastAttempt)||!localLanFast(underlay)||!callbacksRegistered)return;
         final Network candidate=underlay;
         final String token=lanSavedToken;
-        lanAttemptEpoch=epoch;lanLastAttempt=now;lanNextCheck=now+15000;
+        lanAttemptEpoch=epoch;lanLastAttempt=now;lanNextCheck=now+NativeLanRestoreTiming.NORMAL_RECHECK_MS;
         lanAttempt=new java.util.concurrent.FutureTask<>(()->inspectRememberedLan(candidate,token));
         Thread checker=new Thread(lanAttempt,"WonheeRememberedLan");checker.setDaemon(true);checker.start();
     }
