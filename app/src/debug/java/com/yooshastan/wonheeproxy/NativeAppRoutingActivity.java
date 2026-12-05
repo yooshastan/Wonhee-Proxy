@@ -472,7 +472,7 @@ public final class NativeAppRoutingActivity extends Activity {
         localLanReceipt=label(root,"Off · approve the current Wi-Fi for the next manual connection",14);
         localLanButton=button(root,"Allow local network access",this::chooseLocalLan);
         label(root,"Direct IPv4 access to approved devices. Remember one secured Wi-Fi for future manual connects. Off during lockdown.",13);
-        label(fold(root,"How LAN approval works"),"Separate from remote Home. Remembering a Wi-Fi requires optional precise location permission to recognize the secured network and access point; only a private fingerprint and range stay on this device. Network recognition is not cryptographic device authentication. A fresh verified link is required on every manual Connect. No local DNS, discovery or IPv6. Never enabled by Android lockdown or automatic recovery.",13);
+        label(fold(root,"How LAN approval works"),"Separate from remote Home. Remembering a Wi-Fi requires optional precise location permission to recognize the secured network and access point; only a private fingerprint and range stay on this device. Network recognition is not cryptographic device authentication. A fresh identity and live link check is required before LAN access. During a manually started VPN session, remembered Wi-Fi can be restored after returning to the same approved access point. Android may display a location-use indicator; no location updates or tracking. No local DNS, discovery or IPv6. Never enabled in Android lockdown or system-started VPN.",13);
         forgetTrustedLanButton=button(root,"Forget remembered Wi-Fi",()->{
             if(NativeAppRoutingService.running())return;
             new android.app.AlertDialog.Builder(this).setMessage("Remove remembered Wi-Fi authorization? Saved range presets are kept.")
@@ -548,10 +548,17 @@ public final class NativeAppRoutingActivity extends Activity {
         button(root,"Save & return home",()->{try{confirmHomeSelection();save();notice.setText("Saved. Stop and Start to apply changes.");showPage(0);}catch(Exception e){notice.setText("Home route not saved: "+preflightReason(e));showPage(0);}});
         root=pages[4];
         label(root,"Activity",23);
-        label(root,"Review connection activity and export redacted diagnostics. Flow counts show admitted connections, not verified remote identities.",13);
+        label(root,"Your connection activity at a glance.",13);
         LinearLayout activityRoot=root;
-        root=fold(activityRoot,"Detailed connection counters");
-        status=label(root,"",14);
+        status=label(panel(root,CARD),"Not connected",14);
+        root=fold(activityRoot,"Developer diagnostics");
+        button(root,"View detailed counters",()->{
+            android.content.SharedPreferences p=getSharedPreferences(NativeAppRoutingService.PREFS,MODE_PRIVATE);
+            String raw=p.getString("status","Not started");
+            long age=android.os.SystemClock.elapsedRealtime()-p.getLong("heartbeat",0);
+            if(!NativeAppRoutingService.running()||age<0||age>8000)raw="Last recorded diagnostics — NOT current protection evidence\n"+raw;
+            new android.app.AlertDialog.Builder(this).setTitle("Detailed connection counters").setMessage(formatActivity(raw)).setPositiveButton("Close",null).show();
+        });
         root=activityRoot;
         button(root,"Export health report (redacted)",()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"wonhee-health.txt"),EXPORT_DIAGNOSTICS));
         button(root,"Copy redacted diagnostics",()->{
@@ -629,7 +636,7 @@ public final class NativeAppRoutingActivity extends Activity {
     private Button button(LinearLayout root,String value,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(value);b.setTextColor(INK);styleButton(b,SURFACE,INK);b.setMinHeight(dp(48));b.setPadding(dp(12),dp(8),dp(12),dp(8));b.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(3),0,dp(3));root.addView(b,lp);return b;}
     private void showPage(int next){page=next;for(int i=0;i<pages.length;i++){pages[i].setVisibility(i==next?View.VISIBLE:View.GONE);tabs[i].setBackgroundTintList(android.content.res.ColorStateList.valueOf(i==next?ACCENT:SURFACE));tabs[i].setTextColor(i==next?PRIMARY_TEXT:INK);tabs[i].setCompoundDrawablesWithIntrinsicBounds(null,navIcon(i,i==next?PRIMARY_TEXT:INK),null,null);}scroll.scrollTo(0,0);updateLive();}
     @Override protected void onResume(){
-        super.onResume();ui.removeCallbacks(tick);ui.post(tick);
+        super.onResume();ui.removeCallbacks(tick);ui.post(tick);NativeAppRoutingService.recheckRememberedLan();
         if(returningFromVpnSettings){
             returningFromVpnSettings=false;
             // Only the foreground user-authorized workflow may continue here.
@@ -651,7 +658,7 @@ public final class NativeAppRoutingActivity extends Activity {
         if(approvedLan!=null&&busy&&prefs.getString("localLanStatus","").startsWith("Suspended")&&!disconnectInProgress)clearLanApproval();
         if(localLanButton!=null){localLanButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);localLanButton.setText(approvedLan==null?"Select / approve saved LAN":"Review / remove LAN approval");}
         if(forgetTrustedLanButton!=null){forgetTrustedLanButton.setVisibility(NativeTrustedLan.saved(this)?View.VISIBLE:View.GONE);forgetTrustedLanButton.setEnabled(!busy&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);}
-        if(localLanReceipt!=null)localLanReceipt.setText(busy?"Local LAN · "+getSharedPreferences(NativeAppRoutingService.PREFS,MODE_PRIVATE).getString("localLanStatus","Not active"):approvedLan==null?(NativeTrustedLan.saved(this)?"Remembered Wi-Fi · rechecked on manual Connect":"Off · "+savedLanRanges().size()+" saved LAN range(s) · select and approve"):"Next Connect · approved "+approvedLanRanges+(trustedLan?" · remembered Wi-Fi":rememberLan?" · current live link":" · once"));
+        if(localLanReceipt!=null)localLanReceipt.setText(busy?"Local LAN · "+prefs.getString("localLanSummary","Not active"):approvedLan==null?(NativeTrustedLan.saved(this)?"Remembered Wi-Fi · restored when recognized during manual VPN":"Off · "+savedLanRanges().size()+" saved LAN range(s) · select and approve"):"Next Connect · approved "+approvedLanRanges+(trustedLan?" · remembered Wi-Fi":rememberLan?" · current live link":" · once"));
         int heldRole=prefs.getInt("isolationRole",-1);
         long holdSeconds=Math.max(0,(prefs.getLong("isolationUntil",0)-android.os.SystemClock.elapsedRealtime()+999)/1000);
         headline.setText(state.equals("ACTIVE")?(prefs.getBoolean("homeUnavailable",false)?"Partially connected · Home blocked":heldRole>=0&&heldRole<3&&holdSeconds>0?"Connected · "+NativePeerProfiles.SLOTS[heldRole]+" held · "+holdSeconds+" s":"Connected"):state.equals("BLOCKED")?"Traffic blocked":state.equals("RECOVERING")?"Recovering · traffic held":state.equals("CAPTURE_LOST")?"Capture lost · protection unconfirmed":state.equals("STARTING")?"Connecting…":state.equals("STOPPING")?"Disconnecting · cleaning up":state.equals("STALE")?"Status stale":state.equals("FAILED")?"Connection refused":state.equals("INACTIVE")?"Service ended · protection unconfirmed":"Disconnected");
@@ -763,7 +770,7 @@ public final class NativeAppRoutingActivity extends Activity {
             finishDisconnectButton.setVisibility(needsCleanup?View.VISIBLE:View.GONE);
             finishDisconnectButton.setEnabled(needsCleanup&&!rootRecoveryBusy&&!archiveBusy&&!disconnectInProgress);
         }
-        startButton.setVisibility(busy||needsCleanup?View.GONE:View.VISIBLE);stopButton.setVisibility(busy?View.VISIBLE:View.GONE);status.setText(formatActivity(report));
+        startButton.setVisibility(busy||needsCleanup?View.GONE:View.VISIBLE);stopButton.setVisibility(busy?View.VISIBLE:View.GONE);status.setText(active?"Connected\n"+Integer.bitCount(prefs.getInt("readyPeerMask",0))+" / "+prefs.getInt("activePeerCount",0)+" tunnels verified\n↓ "+NativeRoutingMetrics.rate(prefs.getLong("downRate",0))+"    ↑ "+NativeRoutingMetrics.rate(prefs.getLong("upRate",0))+"\nBlocked DNS · "+prefs.getLong("blocked",0)+"\nLocal LAN · "+prefs.getString("localLanSummary","Not reported"):headline.getText().toString());
     }
     private static String formatActivity(String report){
         return report.replace("\nDNS provider=","\n\nDNS relay\nDNS provider=")
@@ -1466,7 +1473,7 @@ public final class NativeAppRoutingActivity extends Activity {
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(16),0,dp(16),0);content.addView(ranges);content.addView(remember);content.addView(trust);
         TextView identityStatus=new TextView(this);identityStatus.setTextColor(INK);identityStatus.setTextSize(14);content.addView(identityStatus);
         android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Allow local devices?")
-            .setMessage("Wi-Fi: "+link.ranges+"\nLAN traffic is direct, not encrypted. Remembering Wi-Fi requires optional precise location permission and replaces the previous remembered network. No tracking.")
+            .setMessage("Wi-Fi: "+link.ranges+"\nLAN traffic is direct, not encrypted. Remembering Wi-Fi uses optional precise location permission to recognize this access point while a manually started VPN is running, including returning home. It replaces the previous remembered network. No GPS updates or tracking.")
             .setView(content).setPositiveButton("Approve",null).setNegativeButton("Cancel",null).create();
         dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             try{
@@ -1578,7 +1585,7 @@ public final class NativeAppRoutingActivity extends Activity {
         }
         return e instanceof IllegalArgumentException?"Check Home CIDR, routing and DNS selections.":e.getClass().getSimpleName();
     }
-    private void launch(){if(rootRecoveryBusy||disconnectInProgress)return;try{restoreTrustedLanForManualConnect();Intent config=makeIntent();if(!lanRestoreReason.isEmpty())config.putExtra("localLanRestoreReason",lanRestoreReason);if(!NativeRecoveryMonitor.resumeAfterExplicitConnect(this))throw new IllegalStateException("Recovery resume not saved");startForegroundService(config);if(!rememberLan)clearLanApproval();notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
+    private void launch(){if(rootRecoveryBusy||disconnectInProgress)return;try{restoreTrustedLanForManualConnect();Intent config=makeIntent();if(!lanRestoreReason.isEmpty())config.putExtra("localLanRestoreReason",lanRestoreReason);if(manualLanDraftEligible()&&NativeTrustedLan.saved(this)&&(approvedLan==null||trustedLan))config.putExtra("localLanAutoRestore",true);if(!NativeRecoveryMonitor.resumeAfterExplicitConnect(this))throw new IllegalStateException("Recovery resume not saved");startForegroundService(config);if(!rememberLan)clearLanApproval();notice.setText("Starting…");}catch(Exception e){showSetupFailure(e);}}
     private void renameProfile(int slot){
         if(slot<0||slot>=3||!profileInventoryReady||!profilePresent[slot]||NativeAppRoutingService.running()||rootRecoveryBusy||archiveBusy||disconnectInProgress)return;
         final String identity=profileIdentities[slot];

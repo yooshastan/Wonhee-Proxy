@@ -73,9 +73,89 @@ public final class NativeAppRoutingService extends VpnService {
     private volatile boolean captureLossLatched;
     private volatile String lanStartStatus="Off · not requested";
     private void lanReceipt(String status){lanStartStatus=status;Log.i(TAG,"LAN START — "+status);}
-    private String localLanStatus(){NativeLocalLanRelay relay=localLan;return relay==null?lanStartStatus:relay.status();}
-    private String localLanSummary(){NativeLocalLanRelay relay=localLan;return relay==null?lanStartStatus:relay.summary();}
-    private void retireLocalLan(){NativeLocalLanRelay relay=localLan;if(relay!=null)relay.close();}
+    private String localLanStatus(){NativeLocalLanRelay relay=localLan;return relay==null?lanStartStatus:relay.status()+(relay.closed()&&!lanSavedToken.isEmpty()?" · restore: "+lanStartStatus:"");}
+    private String localLanSummary(){
+        NativeLocalLanRelay relay=localLan;
+        if(relay!=null&&!relay.closed())return relay.summary();
+        if(!lanSavedToken.isEmpty())return "Waiting for remembered Wi-Fi";
+        return relay==null?lanStartStatus:relay.summary();
+    }
+    private final Object lanRestoreLock=new Object();
+    private long lanEpoch;
+    private long lanNextCheck,lanAttemptEpoch=-1;
+    private String lanSavedToken="";
+    private java.util.concurrent.FutureTask<LanRestore> lanAttempt;
+    private final AtomicBoolean lanRefreshRequested=new AtomicBoolean();
+    private static final class LanRestore{
+        final NativeLocalLanLink link;final NativeLocalLanPolicy.Scope scope;final String reason;final long began;
+        LanRestore(NativeLocalLanLink l,NativeLocalLanPolicy.Scope s,String r,long b){link=l;scope=s;reason=r;began=b;}
+    }
+    static void recheckRememberedLan(){
+        NativeAppRoutingService s=currentService;
+        if(s!=null)s.lanRefreshRequested.set(true);
+    }
+    private NativeLocalLanRelay lanNetworkEvent(){
+        synchronized(lanRestoreLock){lanEpoch++;return localLan;}
+    }
+    private void retireLocalLan(){
+        NativeLocalLanRelay relay=lanNetworkEvent();if(relay!=null)relay.close();
+        if(lanAttempt!=null){lanAttempt.cancel(true);lanAttempt=null;}
+        lanNextCheck=0;
+    }
+    private LanRestore inspectRememberedLan(Network candidate,String token){
+        long began=SystemClock.elapsedRealtime();
+        if(!callbacksRegistered||!localLanLive(candidate)||!token.equals(NativeTrustedLan.authorizationToken(this)))
+            return new LanRestore(null,null,"Waiting for protected connection",began);
+        NativeLocalLanLink link=NativeLocalLanLink.read(cm(),candidate);
+        if(link==null)return new LanRestore(null,null,"Waiting for remembered Wi-Fi",began);
+        NativeTrustedLan.Match match=NativeTrustedLan.check(this,link);
+        if(match.range==null)return new LanRestore(null,null,match.reason,began);
+        try{
+            NativeLocalLanPolicy.Scope scope=new NativeLocalLanPolicy.Scope(candidate.getNetworkHandle(),1,match.range,link.ranges,sessionHomeCidr);
+            if(!token.equals(NativeTrustedLan.authorizationToken(this))||!localLanLive(candidate)||!link.same(NativeLocalLanLink.read(cm(),candidate)))
+                return new LanRestore(null,null,"Wi-Fi or protection changed",began);
+            return new LanRestore(link,scope,"Matched",began);
+        }catch(RuntimeException e){return new LanRestore(null,null,"Connected range or Home overlap refused",began);}
+    }
+    // Only called by the forwarding worker. Identity lookup is bounded and
+    // runs off the packet pump. A completed result is consumed once, under
+    // the network-event epoch lock, with a short freshness limit.
+    private void restoreRememberedLan(long now){
+        if(lanSavedToken.isEmpty()||persistentSession||stopping||revoked||captureLossLatched)return;
+        if(!lanSavedToken.equals(NativeTrustedLan.authorizationToken(this))){
+            retireLocalLan();lanSavedToken="";lanReceipt("Off · remembered approval removed");return;
+        }
+        if(localLan!=null&&!localLan.closed())return;
+        if(lanRefreshRequested.getAndSet(false))lanNextCheck=0;
+        if(lanAttempt!=null){
+            if(!lanAttempt.isDone())return;
+            LanRestore result=null;
+            try{result=lanAttempt.get();}catch(Exception ignored){}
+            lanAttempt=null;
+            if(result==null){lanReceipt("Waiting · Wi-Fi recognition unavailable");return;}
+            if(result.link==null){lanReceipt("Waiting · "+result.reason);return;}
+            final Network approved=result.link.network;
+            if(now-result.began<0||now-result.began>=2000||!localLanLive(approved)||
+                !result.link.same(NativeLocalLanLink.read(cm(),approved)))return;
+            synchronized(lanRestoreLock){
+                if(lanEpoch!=lanAttemptEpoch||!localLanFast(approved)||!callbacksRegistered||
+                    !lanSavedToken.equals(NativeTrustedLan.authorizationToken(this)))return;
+                localLan=new NativeLocalLanRelay(this,result.link,result.scope,policy,()->localLanLive(approved),()->localLanFast(approved));
+                localLan.startVerifier();
+                lanReceipt("Remembered Wi-Fi restored · awaiting live verification");
+            }
+            return;
+        }
+        long epoch;
+        synchronized(lanRestoreLock){epoch=lanEpoch;}
+        if(epoch!=lanAttemptEpoch)lanNextCheck=0;
+        if(now<lanNextCheck||!localLanFast(underlay)||!callbacksRegistered)return;
+        final Network candidate=underlay;
+        final String token=lanSavedToken;
+        lanAttemptEpoch=epoch;lanNextCheck=now+15000;
+        lanAttempt=new java.util.concurrent.FutureTask<>(()->inspectRememberedLan(candidate,token));
+        Thread checker=new Thread(lanAttempt,"WonheeRememberedLan");checker.setDaemon(true);checker.start();
+    }
     private boolean localLanFast(Network n){
         return !stopping&&!revoked&&!captureLossLatched&&!persistentSession&&n!=null&&n.equals(underlay)&&tun!=null
             &&internetReady()&&isolationRole<0&&!roleRetry[0].pending&&!roleRetry[1].pending;
@@ -245,7 +325,21 @@ public final class NativeAppRoutingService extends VpnService {
         }
         currentService=this;serviceRunning=true;
         Notification n=notification();
-        if(Build.VERSION.SDK_INT>=34)startForeground(8402,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(8402,n);
+        // Only a visible, explicit manual Connect with remembered Wi-Fi
+        // opts into location-sensitive identity recognition. No background
+        // location permission or location updates. If Android refuses the
+        // optional type, continue ordinary VPN operation.
+        boolean recognize=!persistentSession&&!systemStart&&!userRetry&&START.equals(action)&&intent!=null
+            &&intent.getBooleanExtra("localLanAutoRestore",false)&&NativeTrustedLan.permission(this)&&NativeTrustedLan.saved(this);
+        if(Build.VERSION.SDK_INT>=34){
+            int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            if(recognize)try{startForeground(8402,n,type|ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
+            catch(SecurityException e){startForeground(8402,n,type);}
+            else startForeground(8402,n,type);
+        }else if(Build.VERSION.SDK_INT>=29&&recognize){
+            try{startForeground(8402,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
+            catch(SecurityException e){startForeground(8402,n,0);}
+        }else startForeground(8402,n,0);
         report((systemStart||userRetry)?"STARTING — restoring saved configuration for held VPN capture":persistentSession?"STARTING — Android lockdown requested; restoring saved configuration":"STARTING — apps are not captured until VPN establishment");
         worker=new Thread(()->{
             Intent chosen=intent;
@@ -401,10 +495,10 @@ public final class NativeAppRoutingService extends VpnService {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR).build();
         physicalCallback=new ConnectivityManager.NetworkCallback(){
-            @Override public void onAvailable(Network n){networkDirty.set(true);}
-            @Override public void onLost(Network n){networkDirty.set(true);NativeLocalLanRelay relay=localLan;if(relay!=null)relay.linkChanged(n,true);}
-            @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){networkDirty.set(true);NativeLocalLanRelay relay=localLan;if(relay!=null)relay.capabilitiesChanged(n,c);}
-            @Override public void onLinkPropertiesChanged(Network n,LinkProperties p){networkDirty.set(true);NativeLocalLanRelay relay=localLan;if(relay!=null)relay.propertiesChanged(n,p);}
+            @Override public void onAvailable(Network n){networkDirty.set(true);lanNetworkEvent();}
+            @Override public void onLost(Network n){networkDirty.set(true);NativeLocalLanRelay relay=lanNetworkEvent();if(relay!=null)relay.linkChanged(n,true);}
+            @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){networkDirty.set(true);NativeLocalLanRelay relay=lanNetworkEvent();if(relay!=null)relay.capabilitiesChanged(n,c);}
+            @Override public void onLinkPropertiesChanged(Network n,LinkProperties p){networkDirty.set(true);NativeLocalLanRelay relay=lanNetworkEvent();if(relay!=null)relay.propertiesChanged(n,p);}
         };
         try{cm().registerNetworkCallback(request,physicalCallback);callbacksRegistered=true;}
         catch(RuntimeException e){Log.i(TAG,"UNDERLAY WATCH — callback unavailable; polling retained");}
@@ -740,6 +834,11 @@ public final class NativeAppRoutingService extends VpnService {
             policy=NativeAppRoutingPolicy.forHomeRanges(home?homeCidr:null,intent.getIntExtra("default",0),intent.getIntArrayExtra("categories"),intent.getIntArrayExtra("protocols"),requestedCount);
             String lanRanges=intent.getStringExtra("localLanRanges");
             boolean rememberedLan=intent.getBooleanExtra("localLanTrusted",false);
+            // Only the explicit launch path attaches this opt-in. It is never
+            // included in a persistent snapshot or system-started session.
+            if(!persistentSession&&!rootGuard&&intent.getBooleanExtra("allApps",false)
+                &&START.equals(intent.getAction())&&intent.getBooleanExtra("localLanAutoRestore",false)
+                &&!isAlwaysOn()&&!isLockdownEnabled())lanSavedToken=NativeTrustedLan.authorizationToken(this);
             NativeLocalLanLink lanLink=null;
             NativeLocalLanPolicy.Scope lanScope=null;
             String uiLanReason=intent.getStringExtra("localLanRestoreReason");
@@ -961,6 +1060,7 @@ public final class NativeAppRoutingService extends VpnService {
                 if(functionalTest.getAndSet(false))runDnsTests(true,now);
                 webTest.set(false); // retired root-only web probe
                 if(localLan!=null&&!localLan.closed()&&!localLanFast(localLan.link.network))localLan.close("session protection changed");
+                restoreRememberedLan(now);
                 if(pump(now))lastPacketWork=SystemClock.elapsedRealtime();
                 // Prime configured encrypted relays after the pump is running;
                 // skip any held role and never use the physical resolver.

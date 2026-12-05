@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <application
         android:name="android.app.Application"
         tools:replace="android:name">
@@ -52,7 +53,7 @@
         <receiver android:name=".NativeRecoveryMonitor" android:exported="false" />
         <service android:name=".NativeAppRoutingService"
             android:permission="android.permission.BIND_VPN_SERVICE"
-            android:exported="false" android:foregroundServiceType="specialUse">
+            android:exported="false" android:foregroundServiceType="specialUse|location">
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true" />
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated VPN for selected or all apps in current Android user, two independent encrypted exits and optional private Home route" />

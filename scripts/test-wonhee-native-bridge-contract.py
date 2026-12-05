@@ -18,7 +18,7 @@ assert 'crypto/ecdh' in config and 'private_key=%x' in config and 'public_key=%x
 assert 'endpoint=' not in config and 'encoding/base64' not in go
 assert 'C.int64_t' in go and 'return -4' in go and 'return -5' in go
 assert 'System.loadLibrary("wonhee_native")' in java
-assert 'foregroundServiceType="specialUse"' in manifest
+assert 'foregroundServiceType="specialUse|location"' in manifest
 assert 'PROPERTY_SPECIAL_USE_FGS_SUBTYPE' in manifest
 assert 'RootlessNativeTransportService' not in manifest
 assert manifest.count('<action android:name="android.net.VpnService" />') == 1
@@ -857,3 +857,16 @@ assert 'proof.hold();' in hold and 'retire(f);flows.clear();' in hold and 'shutd
 assert 'if(lost)close("approved Wi-Fi lost");' in lan_relay
 assert 'if(!NativeLocalLanLink.validCapabilities(caps))close(' in lan_relay
 assert 'return isAlwaysOn()||isLockdownEnabled();' in app_routing
+
+# RC5.4: only an explicit remembered manual session may reauthorize after recovery.
+assert 'config.putExtra("localLanAutoRestore",true)' in ui_activity
+assert '!intent.hasExtra("localLanAutoRestore")' in lockdown
+assert 'if(lanSavedToken.isEmpty()||persistentSession||stopping||revoked||captureLossLatched)return;' in app_routing
+assert 'NativeTrustedLan.Match match=NativeTrustedLan.check(this,link);' in app_routing
+assert 'lanEpoch!=lanAttemptEpoch' in app_routing and 'now-result.began>=2000' in app_routing
+assert 'new NativeLocalLanPolicy.Scope(candidate.getNetworkHandle(),1,match.range,link.ranges,sessionHomeCidr)' in app_routing
+assert 'restoreRememberedLan(now);' in app_routing
+assert 'new java.util.concurrent.FutureTask<>(()->inspectRememberedLan(candidate,token))' in app_routing
+assert 'FOREGROUND_SERVICE_LOCATION' in manifest and 'ACCESS_BACKGROUND_LOCATION' not in manifest
+assert 'status.setText(formatActivity(report))' not in ui_activity
+assert 'View detailed counters' in ui_activity and 'Developer diagnostics' in ui_activity

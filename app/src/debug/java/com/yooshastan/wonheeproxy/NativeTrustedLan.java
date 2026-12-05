@@ -32,6 +32,13 @@ final class NativeTrustedLan {
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);}
     static boolean permission(Context c){return Build.VERSION.SDK_INT>=31&&c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
     static boolean saved(Context c){return prefs(c).contains(ID)&&prefs(c).contains(SALT)&&prefs(c).contains(RANGE);}
+    // Internal-only binding of a running manual session to the exact saved
+    // authorization. Never log, export or transmit this token.
+    static String authorizationToken(Context c){
+        SharedPreferences p=prefs(c);
+        if(!saved(c))return "";
+        return p.getString(SALT,"")+":"+p.getString(ID,"")+":"+p.getString(RANGE,"");
+    }
     static boolean forget(Context c){return prefs(c).edit().clear().commit();}
     private static String hex(byte[] b){
         StringBuilder result=new StringBuilder(b.length*2);
