@@ -88,6 +88,7 @@ public final class NativeAppRoutingService extends VpnService {
     private long lanEpoch;
     private long lanNextCheck,lanAttemptEpoch=-1,lanLastAttempt,lanNextTokenCheck;
     private volatile String lanSavedToken="";
+    private volatile boolean lanForegroundRecognition;
     private java.util.concurrent.FutureTask<LanRestore> lanAttempt;
     private final AtomicBoolean lanRefreshRequested=new AtomicBoolean();
     private static final class LanRestore{
@@ -339,15 +340,27 @@ public final class NativeAppRoutingService extends VpnService {
         // optional type, continue ordinary VPN operation.
         boolean recognize=!persistentSession&&!systemStart&&!userRetry&&START.equals(action)&&intent!=null
             &&intent.getBooleanExtra("localLanAutoRestore",false)&&NativeTrustedLan.permission(this)&&NativeTrustedLan.saved(this);
-        if(Build.VERSION.SDK_INT>=34){
-            int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
-            if(recognize)try{startForeground(8402,n,type|ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
-            catch(SecurityException e){startForeground(8402,n,type);}
-            else startForeground(8402,n,type);
-        }else if(Build.VERSION.SDK_INT>=29&&recognize){
-            try{startForeground(8402,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);}
-            catch(SecurityException e){startForeground(8402,n,0);}
-        }else startForeground(8402,n,0);
+        lanForegroundRecognition=false;
+        int baseType=Build.VERSION.SDK_INT>=34?ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE:0;
+        if(Build.VERSION.SDK_INT>=29&&recognize){
+            try{
+                startForeground(8402,n,baseType|ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+                lanForegroundRecognition=true;
+            }catch(SecurityException|IllegalArgumentException e){
+                Log.w(TAG,"LAN TRUST — optional location foreground type refused; continuing VPN without automatic LAN restoration",e);
+            }
+        }
+        if(!lanForegroundRecognition){
+            try{startForeground(8402,n,baseType);}
+            catch(SecurityException|IllegalArgumentException e){
+                Log.e(TAG,"VPN foreground service promotion refused",e);
+                report("NOT STARTED — Android refused VPN foreground service");
+                started.set(false);serviceRunning=false;
+                if(currentService==this)currentService=null;
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+        }
         report((systemStart||userRetry)?"STARTING — restoring saved configuration for held VPN capture":persistentSession?"STARTING — Android lockdown requested; restoring saved configuration":"STARTING — apps are not captured until VPN establishment");
         worker=new Thread(()->{
             Intent chosen=intent;
@@ -844,7 +857,7 @@ public final class NativeAppRoutingService extends VpnService {
             boolean rememberedLan=intent.getBooleanExtra("localLanTrusted",false);
             // Only the explicit launch path attaches this opt-in. It is never
             // included in a persistent snapshot or system-started session.
-            if(!persistentSession&&!rootGuard&&intent.getBooleanExtra("allApps",false)
+            if(lanForegroundRecognition&&!persistentSession&&!rootGuard&&intent.getBooleanExtra("allApps",false)
                 &&START.equals(intent.getAction())&&intent.getBooleanExtra("localLanAutoRestore",false)
                 &&!isAlwaysOn()&&!isLockdownEnabled())lanSavedToken=NativeTrustedLan.authorizationToken(this);
             NativeLocalLanLink lanLink=null;

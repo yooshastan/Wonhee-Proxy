@@ -31,10 +31,12 @@ jobs:
         run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370"
       - name: Validate local qualification helpers
         run: |
-          bash -n scripts/wonhee-sign-rc5.4-local.sh
+          bash -n scripts/wonhee-sign-rc5.5-local.sh
           python3 -m py_compile scripts/wonhee-device-acceptance.py
       - name: Verify production source boundary and inventory dependencies
-        run: python3 scripts/test-wonhee-production-boundary.py
+        run: |
+          python3 scripts/test-wonhee-production-boundary.py
+          python3 scripts/test-wonhee-foreground-service-contract.py
       - name: Audit locked native dependency graph
         working-directory: native
         run: |
@@ -61,7 +63,7 @@ jobs:
           apk="${apks[0]}"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           badging="$("$tools/aapt" dump badging "$apk")"
-          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy' versionCode='229' versionName='0.36.0-rc5.4'"
+          printf '%s\n' "$badging" | grep -F "package: name='com.yooshastan.wonheeproxy' versionCode='230' versionName='0.36.0-rc5.5'"
           launchers="$(printf '%s\n' "$badging" | grep '^launchable-activity:')"
           test "$(printf '%s\n' "$launchers" | wc -l)" -eq 1
           printf '%s\n' "$launchers" | grep -F "name='com.yooshastan.wonheeproxy.NativeAppRoutingActivity'"
@@ -79,6 +81,8 @@ jobs:
           fi
           analyzer="$(find "$ANDROID_HOME/cmdline-tools" -type f -name apkanalyzer -print -quit)"
           test -x "$analyzer"
+          "$analyzer" manifest print "$apk" > /tmp/wonhee-candidate-manifest.xml
+          python3 scripts/test-wonhee-foreground-service-contract.py /tmp/wonhee-candidate-manifest.xml
           "$analyzer" dex packages --defined-only "$apk" > /tmp/wonhee-candidate-dex.txt
           if grep -E 'Rootlab[A-Za-z]+|RootlessNative(Peer|Transport|TunPump)[A-Za-z]+|RootlessTunTestPacketRouter' /tmp/wonhee-candidate-dex.txt; then
             echo "Retired standalone lab class still defined in production DEX" >&2
@@ -101,12 +105,12 @@ jobs:
             exit 1
           fi
           mkdir -p qualification
-          cp "$apk" qualification/wonhee-0.36.0-rc5.4-UNSIGNED.apk
+          cp "$apk" qualification/wonhee-0.36.0-rc5.5-UNSIGNED.apk
           go version -m "$RUNNER_TEMP/wonhee-native-qualified.so" > qualification/NATIVE_MODULES.txt
           git diff --exit-code -- native/go.mod native/go.sum
           (
             cd qualification
-            sha256sum wonhee-0.36.0-rc5.4-UNSIGNED.apk > SHA256SUMS
+            sha256sum wonhee-0.36.0-rc5.5-UNSIGNED.apk > SHA256SUMS
             git rev-parse HEAD > SOURCE_COMMIT
           )
           {
@@ -118,7 +122,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/feature/batch-m-production-cleanup'
         with:
-          name: wonhee-0.36.0-rc5.4-unsigned-qualification
+          name: wonhee-0.36.0-rc5.5-unsigned-qualification
           path: qualification/
           if-no-files-found: error
           retention-days: 14
